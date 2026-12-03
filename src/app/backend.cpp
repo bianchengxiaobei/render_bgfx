@@ -242,6 +242,23 @@ std::optional<render::DebugDisplayMode> parseDebugDisplayMode(std::string_view t
     if (key == "lightmap" || key == "baked-lightmap" || key == "baked-gi" || key == "lightmap-debug") {
         return render::DebugDisplayMode::Lightmap;
     }
+    if (key == "reflection-probe" || key == "reflection-probes" || key == "probe") {
+        return render::DebugDisplayMode::ReflectionProbe;
+    }
+    if (key == "volumetric-fog" || key == "fog-vbuffer" || key == "vbuffer" ||
+        key == "volumetric-fog-lighting" || key == "fog-vbuffer-lighting" || key == "vbuffer-lighting") {
+        return render::DebugDisplayMode::VolumetricFog;
+    }
+    if (key == "volumetric-fog-density" || key == "fog-vbuffer-density" || key == "vbuffer-density") {
+        return render::DebugDisplayMode::VolumetricFogDensity;
+    }
+    if (key == "volumetric-fog-extinction" || key == "fog-vbuffer-extinction" || key == "vbuffer-extinction") {
+        return render::DebugDisplayMode::VolumetricFogExtinction;
+    }
+    if (key == "volumetric-fog-light-count" || key == "fog-vbuffer-light-count" ||
+        key == "vbuffer-light-count" || key == "fog-vbuffer-lights") {
+        return render::DebugDisplayMode::VolumetricFogLightCount;
+    }
     if (key == "albedo") {
         return render::DebugDisplayMode::Albedo;
     }
@@ -550,6 +567,45 @@ void applyVolumetricFogOverrides(const VolumetricFogOverrides& overrides,
     if (overrides.localVolumes) {
         settings.localVolumes = *overrides.localVolumes;
     }
+    if (overrides.vBuffer) {
+        settings.vBuffer = *overrides.vBuffer;
+    }
+    if (overrides.vBufferWidth) {
+        settings.vBufferWidth = *overrides.vBufferWidth;
+    }
+    if (overrides.vBufferHeight) {
+        settings.vBufferHeight = *overrides.vBufferHeight;
+    }
+    if (overrides.vBufferDepth) {
+        settings.vBufferDepth = *overrides.vBufferDepth;
+    }
+    if (overrides.vBufferDepthDistribution) {
+        settings.vBufferDepthDistribution = *overrides.vBufferDepthDistribution;
+    }
+    if (overrides.vBufferDepthExtent) {
+        settings.vBufferDepthExtent = *overrides.vBufferDepthExtent;
+    }
+    if (overrides.vBufferMaxLights) {
+        settings.vBufferMaxLights = *overrides.vBufferMaxLights;
+    }
+    if (overrides.vBufferFiltering) {
+        settings.vBufferFiltering = *overrides.vBufferFiltering;
+    }
+    if (overrides.vBufferTemporal) {
+        settings.vBufferTemporal = *overrides.vBufferTemporal;
+    }
+    if (overrides.vBufferHistoryWeight) {
+        settings.vBufferHistoryWeight = *overrides.vBufferHistoryWeight;
+    }
+    if (overrides.vBufferMultipleScattering) {
+        settings.vBufferMultipleScattering = *overrides.vBufferMultipleScattering;
+    }
+    if (overrides.vBufferFallbackScreenSpace) {
+        settings.vBufferFallbackScreenSpace = *overrides.vBufferFallbackScreenSpace;
+    }
+    if (overrides.vBufferBudgetMB) {
+        settings.vBufferBudgetMB = *overrides.vBufferBudgetMB;
+    }
 }
 
 void applyShadowOverrides(const ShadowOverrides& overrides, render::ShadowSettings& settings) {
@@ -832,6 +888,10 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             result.options.vfxTransparentSort = true;
             continue;
         }
+        if (arg == "--vfx-particle-sort") {
+            result.options.vfxParticleSort = true;
+            continue;
+        }
         if (const auto value = optionValue(arg, "--vfx-instance-batch")) {
             std::uint32_t batchSize = 0;
             if (!parseUInt(*value, batchSize) || batchSize > 65535u) {
@@ -850,6 +910,20 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             result.options.clusterStatsReadback = true;
             continue;
         }
+        if (arg == "--fog-vbuffer-debug-readback") {
+            result.options.fogVBufferDebugReadback = true;
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--fog-vbuffer-debug-slice")) {
+            int slice = -1;
+            if (!parseInt(*value, slice) || slice < 0 || slice >= 128) {
+                HBG_LOGE("invalid --fog-vbuffer-debug-slice value '{}' (expected 0..127)", *value);
+                result.ok = false;
+            } else {
+                result.options.fogVBufferDebugSlice = slice;
+            }
+            continue;
+        }
         if (arg == "--debug-light-data") {
             result.options.debugLightData = true;
             result.options.debugDisplayMode = render::DebugDisplayMode::LightData;
@@ -866,7 +940,9 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
                          "depth-pyramid, light-cluster, directional-shadow-atlas, punctual-shadow-atlas, "
                          "shadow-cascade, shadow-filter, albedo, roughness, metallic, ao, emissive, ssao, "
                          "ssao-raw, ssao-history, ssr, ssr-raw, ssr-history, ssgi, ssgi-raw, ssgi-history, "
-                         "decals, exposure, color-grading, bloom, taa-history, dof, fxaa or lightmap)",
+                         "decals, exposure, color-grading, bloom, taa-history, dof, fxaa, lightmap, "
+                         "reflection-probe, volumetric-fog, volumetric-fog-density, volumetric-fog-extinction, "
+                         "volumetric-fog-light-count)",
                          *value);
                 result.ok = false;
             } else {
@@ -1012,6 +1088,22 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             result.options.reflectionProbes = false;
             continue;
         }
+        if (arg == "--probe-capture") {
+            result.options.probeCapture = true;
+            continue;
+        }
+        if (arg == "--no-probe-capture") {
+            result.options.probeCapture = false;
+            continue;
+        }
+        if (arg == "--probe-gpu-convolve") {
+            result.options.probeGpuConvolve = true;
+            continue;
+        }
+        if (arg == "--no-probe-gpu-convolve") {
+            result.options.probeGpuConvolve = false;
+            continue;
+        }
         if (arg == "--volumetric-fog" || arg == "--fog") {
             result.options.volumetricFogOverrides.enabled = true;
             continue;
@@ -1066,6 +1158,110 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
         }
         if (arg == "--no-fog-local-volumes") {
             result.options.volumetricFogOverrides.localVolumes = false;
+            continue;
+        }
+        if (arg == "--fog-vbuffer") {
+            result.options.volumetricFogOverrides.vBuffer = true;
+            continue;
+        }
+        if (arg == "--no-fog-vbuffer") {
+            result.options.volumetricFogOverrides.vBuffer = false;
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--fog-vbuffer-resolution")) {
+            uint32_t width = 0;
+            uint32_t height = 0;
+            uint32_t depth = 0;
+            if (!render::parseVBufferResolution(*value, width, height, depth)) {
+                HBG_LOGE("invalid --fog-vbuffer-resolution '{}' (expected WxHxD)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.vBufferWidth = width;
+                result.options.volumetricFogOverrides.vBufferHeight = height;
+                result.options.volumetricFogOverrides.vBufferDepth = depth;
+            }
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--fog-vbuffer-depth")) {
+            render::VBufferDepthDistribution distribution = render::VBufferDepthDistribution::Uniform;
+            if (!render::parseVBufferDepthDistribution(*value, distribution)) {
+                HBG_LOGE("invalid --fog-vbuffer-depth '{}' (expected uniform or log)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.vBufferDepthDistribution = distribution;
+            }
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--fog-vbuffer-depth-extent")) {
+            float extent = 0.0f;
+            if (!parseFloat(*value, extent) || extent < 0.1f || extent > 5000.0f) {
+                HBG_LOGE("invalid --fog-vbuffer-depth-extent value '{}'", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.vBufferDepthExtent = extent;
+            }
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--fog-vbuffer-max-lights")) {
+            int maxLights = 0;
+            if (!parseInt(*value, maxLights) || maxLights < 0 || maxLights > 32) {
+                HBG_LOGE("invalid --fog-vbuffer-max-lights value '{}' (expected 0..32)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.vBufferMaxLights = static_cast<uint32_t>(maxLights);
+            }
+            continue;
+        }
+        if (arg == "--fog-vbuffer-filtering") {
+            result.options.volumetricFogOverrides.vBufferFiltering = true;
+            continue;
+        }
+        if (arg == "--no-fog-vbuffer-filtering") {
+            result.options.volumetricFogOverrides.vBufferFiltering = false;
+            continue;
+        }
+        if (arg == "--fog-vbuffer-temporal") {
+            result.options.volumetricFogOverrides.vBufferTemporal = true;
+            continue;
+        }
+        if (arg == "--no-fog-vbuffer-temporal") {
+            result.options.volumetricFogOverrides.vBufferTemporal = false;
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--fog-vbuffer-history-weight")) {
+            float weight = 0.0f;
+            if (!parseFloat(*value, weight) || weight < 0.0f || weight > 0.95f) {
+                HBG_LOGE("invalid --fog-vbuffer-history-weight value '{}' (expected 0..0.95)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.vBufferHistoryWeight = weight;
+            }
+            continue;
+        }
+        if (arg == "--fog-vbuffer-multiple-scattering") {
+            result.options.volumetricFogOverrides.vBufferMultipleScattering = true;
+            continue;
+        }
+        if (arg == "--no-fog-vbuffer-multiple-scattering") {
+            result.options.volumetricFogOverrides.vBufferMultipleScattering = false;
+            continue;
+        }
+        if (arg == "--fog-vbuffer-fallback-screen-space") {
+            result.options.volumetricFogOverrides.vBufferFallbackScreenSpace = true;
+            continue;
+        }
+        if (arg == "--no-fog-vbuffer-fallback-screen-space") {
+            result.options.volumetricFogOverrides.vBufferFallbackScreenSpace = false;
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--fog-vbuffer-budget-mb")) {
+            float budget = 0.0f;
+            if (!parseFloat(*value, budget) || budget < 8.0f || budget > 256.0f) {
+                HBG_LOGE("invalid --fog-vbuffer-budget-mb value '{}' (expected 8..256)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.vBufferBudgetMB = budget;
+            }
             continue;
         }
         if (const auto value = optionValue(arg, "--fog-profile")) {
@@ -2009,6 +2205,22 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             result.options.transparentBackface = false;
             continue;
         }
+        if (arg == "--distortion") {
+            result.options.distortion = true;
+            continue;
+        }
+        if (arg == "--no-distortion") {
+            result.options.distortion = false;
+            continue;
+        }
+        if (arg == "--rough-distortion") {
+            result.options.roughDistortion = true;
+            continue;
+        }
+        if (arg == "--no-rough-distortion") {
+            result.options.roughDistortion = false;
+            continue;
+        }
         if (arg == "--transparent-prepass") {
             result.options.transparentPrepass = true;
             continue;
@@ -2025,6 +2237,14 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             result.options.transparentRefraction = false;
             continue;
         }
+        if (arg == "--per-pixel-refraction-sorting") {
+            result.options.perPixelRefractionSorting = true;
+            continue;
+        }
+        if (arg == "--no-per-pixel-refraction-sorting") {
+            result.options.perPixelRefractionSorting = false;
+            continue;
+        }
         if (arg == "--refraction-depth-rejection") {
             result.options.refractionDepthRejection = true;
             continue;
@@ -2039,6 +2259,22 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
         }
         if (arg == "--no-refraction-roughness") {
             result.options.refractionRoughness = false;
+            continue;
+        }
+        if (arg == "--refraction-proxy-raycast") {
+            result.options.refractionProxyRaycast = true;
+            continue;
+        }
+        if (arg == "--no-refraction-proxy-raycast") {
+            result.options.refractionProxyRaycast = false;
+            continue;
+        }
+        if (arg == "--water") {
+            result.options.water = true;
+            continue;
+        }
+        if (arg == "--no-water") {
+            result.options.water = false;
             continue;
         }
         if (arg == "--light-list-feature-flags") {
@@ -2245,6 +2481,92 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             continue;
         }
 
+        if (arg == "--no-volumes") {
+            result.options.volumesEnabled = false;
+            continue;
+        }
+
+        if (const auto value = optionValue(arg, "--volume-layer-mask")) {
+            const std::string text(*value);
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(text.c_str(), &end, 0);
+            if (text.empty() || end == text.c_str() || end != text.c_str() + text.size() || parsed > 0xfffffffful) {
+                HBG_LOGE("invalid --volume-layer-mask value '{}'", text);
+                result.ok = false;
+            } else {
+                result.options.volumeLayerMask = static_cast<uint32_t>(parsed);
+            }
+            continue;
+        }
+
+        if (const auto value = optionValue(arg, "--volume-trigger")) {
+            Vec3 trigger;
+            if (!parseVec3(*value, trigger)) {
+                HBG_LOGE("invalid --volume-trigger value '{}' (expected x,y,z)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumeTrigger = trigger;
+                result.options.hasVolumeTrigger = true;
+            }
+            continue;
+        }
+
+        if (arg == "--dump-volume-stack") {
+            result.options.dumpVolumeStack = true;
+            continue;
+        }
+        if (arg == "--dump-probes") {
+            result.options.dumpProbes = true;
+            continue;
+        }
+        if (arg == "--dump-fog") {
+            result.options.dumpFog = true;
+            continue;
+        }
+
+        if (const auto value = optionValue(arg, "--camera")) {
+            const std::string text(*value);
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(text.c_str(), &end, 0);
+            if (text.empty() || end == text.c_str() || end != text.c_str() + text.size() || parsed > 0xfffffffful) {
+                HBG_LOGE("invalid --camera value '{}'", text);
+                result.ok = false;
+            } else {
+                result.options.cameraIndex = static_cast<uint32_t>(parsed);
+            }
+            continue;
+        }
+
+        if (const auto value = optionValue(arg, "--volume-default-profile")) {
+            if (value->empty()) {
+                HBG_LOGE("--volume-default-profile requires a path");
+                result.ok = false;
+            } else {
+                result.options.volumeDefaultProfilePath = std::string(*value);
+            }
+            continue;
+        }
+
+        if (const auto value = optionValue(arg, "--volume-quality-profile")) {
+            if (value->empty()) {
+                HBG_LOGE("--volume-quality-profile requires a path");
+                result.ok = false;
+            } else {
+                result.options.volumeQualityProfilePath = std::string(*value);
+            }
+            continue;
+        }
+
+        if (const auto value = optionValue(arg, "--volume-custom-profile")) {
+            if (value->empty()) {
+                HBG_LOGE("--volume-custom-profile requires a path");
+                result.ok = false;
+            } else {
+                result.options.volumeCustomProfilePaths.push_back(std::string(*value));
+            }
+            continue;
+        }
+
         if (const auto value = optionValue(arg, "--pipeline-settings")) {
             if (value->empty()) {
                 HBG_LOGE("--pipeline-settings requires a path");
@@ -2428,6 +2750,7 @@ const char* usage() {
            "  --vfx-instancing                                  Group compatible scene VFX instances onto one simulation and batch visible draws\n"
            "  --vfx-instance-batch=<n>                          Split grouped VFX draws at n instances per indirect batch (0 = no split)\n"
            "  --vfx-transparent-sort                            Interleave VFX effects with scene transparent objects\n"
+           "  --vfx-particle-sort                               Interleave transparent VFX particles by camera-depth bands\n"
            "  --debug-ui / --no-debug-ui                        Enable/disable the interactive debug panel\n"
            "  --debug-light-data                                Start with the GPU light-data debug view\n"
            "  --debug-lightmap-mask                             Show the binary lightmap mask instead of baked radiance\n"
@@ -2435,7 +2758,9 @@ const char* usage() {
            "                directional-shadow-atlas|punctual-shadow-atlas|shadow-cascade|shadow-filter|\n"
            "                contact-shadows|albedo|roughness|metallic|ao|\n"
            "                emissive|ssao|ssao-raw|ssao-history|ssr|ssr-raw|ssr-history|\n"
-           "                ssgi|ssgi-raw|ssgi-history|decals|exposure|color-grading|bloom|taa-history|dof|fxaa|lightmap>\n"
+           "                ssgi|ssgi-raw|ssgi-history|decals|exposure|color-grading|bloom|taa-history|dof|fxaa|lightmap|\n"
+           "                reflection-probe|volumetric-fog|fog-vbuffer|volumetric-fog-density|\n"
+           "                volumetric-fog-extinction|volumetric-fog-light-count>\n"
            "                                                    Select a fullscreen debug view\n"
            "  --debug-light-cluster-slice=<n>                   Light-cluster debug slice (-2 = FPTL legacy, "
            "-1 = depth slice, 0..31 = fixed)\n"
@@ -2490,10 +2815,15 @@ const char* usage() {
            "  --depth-pyramid-compute / --no-depth-pyramid-compute  Enable/disable compute depth pyramid (default: enabled)\n"
            "  --gpu-driven / --no-gpu-driven                    Enable/disable GPU-driven opaque culling and Hi-Z (default: disabled)\n"
            "  --transparent-backface / --no-transparent-backface  Enable/disable transparent backface passes (default: disabled)\n"
+           "  --distortion / --no-distortion                    Enable/disable HDRP transparent distortion (default: disabled)\n"
+           "  --rough-distortion / --no-rough-distortion        Enable/disable HDRP rough distortion color pyramid (default: enabled when distortion is enabled)\n"
            "  --transparent-prepass / --no-transparent-prepass  Enable/disable the transparent depth prepass (default: disabled)\n"
            "  --transparent-refraction / --no-transparent-refraction  Enable/disable pre-refraction/refraction transparent queues (default: disabled)\n"
+           "  --per-pixel-refraction-sorting / --no-per-pixel-refraction-sorting  Enable/disable HDRP per-pixel pre-refraction sorting (default: disabled)\n"
            "  --refraction-depth-rejection / --no-refraction-depth-rejection  Enable/disable refraction source depth rejection (default: enabled)\n"
            "  --refraction-roughness / --no-refraction-roughness  Enable/disable HDRP-style screen-space Gaussian rough refraction (default: disabled)\n"
+           "  --refraction-proxy-raycast / --no-refraction-proxy-raycast  Enable/disable HDRP-style reflection-probe proxy raycast for refraction (default: disabled)\n"
+           "  --water / --no-water                              Enable/disable flat-plane water absorption from sidecar water data\n"
            "  --light-list-feature-flags / --no-light-list-feature-flags  Enable/disable tile feature-flag category gating (default: enabled)\n"
            "  --cookie-atlas / --no-cookie-atlas                Enable native cookie atlas / use legacy 8x8 tiles (default: enabled)\n"
            "  --cookie-atlas-size <512|1024|2048>               Cookie atlas resolution (default: 1024)\n"
@@ -2529,6 +2859,8 @@ const char* usage() {
            "  --ssgi / --no-ssgi                                Enable/disable deferred SSGI\n"
            "  --decals / --no-decals                            Enable/disable deferred DBuffer decals\n"
            "  --reflection-probes / --no-reflection-probes      Enable/disable static reflection probes\n"
+           "  --probe-capture / --no-probe-capture              Enable/disable realtime reflection probe capture (default: enabled)\n"
+           "  --probe-gpu-convolve / --no-probe-gpu-convolve    Enable/disable GPU probe convolution (default: enabled)\n"
            "  --volumetric-fog / --no-volumetric-fog            Enable/disable screen-space volumetric fog\n"
            "  --fog-profile=<path>                              Load VolumetricFogSettings JSON\n"
            "  --fog-mean-free-path=<meters>                     Fog attenuation distance (default 400)\n"
@@ -2547,10 +2879,33 @@ const char* usage() {
            "  --fog-punctual-shadows / --no-fog-punctual-shadows Enable/disable point/spot fog shadows\n"
            "  --fog-local-volumes / --no-fog-local-volumes      Include sidecar local fog volumes\n"
            "  --fog-max-punctual-lights=<0..16>                 Max point/spot lights per fog sample (default 8)\n"
+           "  --fog-vbuffer / --no-fog-vbuffer                  Enable/disable 3D VBuffer volumetric fog (default: disabled)\n"
+           "  --fog-vbuffer-resolution=<WxHxD>                  VBuffer resolution (default 160x90x64)\n"
+           "  --fog-vbuffer-depth=<uniform|log>                 VBuffer depth distribution (default uniform)\n"
+           "  --fog-vbuffer-depth-extent=<meters>               VBuffer depth extent (default 64)\n"
+           "  --fog-vbuffer-max-lights=<0..32>                  Max lights per VBuffer froxel (default 8)\n"
+           "  --fog-vbuffer-filtering / --no-fog-vbuffer-filtering  Enable/disable VBuffer filtering\n"
+           "  --fog-vbuffer-temporal / --no-fog-vbuffer-temporal    Enable/disable VBuffer temporal history\n"
+           "  --fog-vbuffer-history-weight=<0..0.95>            VBuffer temporal history weight (default 0.85)\n"
+           "  --fog-vbuffer-multiple-scattering / --no-fog-vbuffer-multiple-scattering  Enable/disable multiple scattering\n"
+           "  --fog-vbuffer-fallback-screen-space / --no-fog-vbuffer-fallback-screen-space  Fall back to screen-space fog when unsupported\n"
+           "  --fog-vbuffer-budget-mb=<8..256>                  VBuffer memory budget in MB (default 64)\n"
+           "  --fog-vbuffer-debug-readback                      Read back a VBuffer slice and compare with CPU\n"
+           "  --fog-vbuffer-debug-slice=<0..127>                VBuffer slice for debug readback (default: middle)\n"
            "  --screenshot=<path>                               Write the last frame to a PNG file\n"
            "  --pipeline-settings=<path>                        Load PipelineSettings JSON\n"
            "  --frame-settings=<path>                           Load FrameSettings JSON\n"
            "  --postprocess-profile=<path>                      Load a PostProcessProfile JSON\n"
+           "  --no-volumes                                      Ignore scene Volume blends (use the default profile)\n"
+           "  --volume-layer-mask=<uint>                        Layer mask used to filter scene Volumes (default 0xffffffff)\n"
+           "  --volume-trigger=<x,y,z>                          Override the Volume blend trigger (default: camera position)\n"
+           "  --dump-volume-stack                               Print the evaluated Volume stack once\n"
+           "  --dump-probes                                     Print probe residency/selection stats when it changes\n"
+           "  --dump-fog                                        Print resolved volumetric fog/VBuffer state once\n"
+           "  --camera=<index>                                  Render scene camera index (default 0)\n"
+           "  --volume-default-profile=<path>                   Global default Volume profile (applied to stack defaults)\n"
+           "  --volume-quality-profile=<path>                   Quality default Volume profile (applied after global)\n"
+           "  --volume-custom-profile=<path>                    Custom default Volume profile (repeatable, applied in order)\n"
            "  --aa=<off|taa|fxaa>                               Select post-process antialiasing\n"
            "  --taa / --no-taa                                  Enable/disable temporal antialiasing\n"
            "  --taa-upscale / --no-taa-upscale                  Enable TAA temporal upsampling (requires render-scale < 1)\n"

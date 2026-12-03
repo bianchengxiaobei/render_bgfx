@@ -42,6 +42,11 @@ enum class DebugDisplayMode : uint8_t {
     ShadowCascade,
     ShadowFilter,
     Lightmap,
+    ReflectionProbe,
+    VolumetricFog,
+    VolumetricFogDensity,
+    VolumetricFogExtinction,
+    VolumetricFogLightCount,
 };
 
 struct DebugDisplaySettings {

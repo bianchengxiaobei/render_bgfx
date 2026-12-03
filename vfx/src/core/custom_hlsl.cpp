@@ -1,5 +1,7 @@
 #include "custom_hlsl.h"
 
+#include "vfx/attribute_layout.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <string>
@@ -75,6 +77,17 @@ std::pair<std::size_t, std::size_t> lineColumn(std::string_view code, std::size_
 const AttributeDesc* findAttribute(const Graph& graph, std::string_view name) noexcept {
     if (const AttributeDesc* builtIn = findBuiltInAttribute(name)) {
         return builtIn;
+    }
+    if (name == kTexIndexAttribute) {
+        static const AttributeDesc texIndex{std::string(kTexIndexAttribute), AttributeType::Float, {}, {}};
+        return &texIndex;
+    }
+    if (name == kTexIndexBlendAttribute) {
+        static const AttributeDesc texIndexBlend{std::string(kTexIndexBlendAttribute),
+                                                 AttributeType::Float,
+                                                 {1.0f, 0.0f, 0.0f, 0.0f},
+                                                 {}};
+        return &texIndexBlend;
     }
     const auto found = std::find_if(graph.attributes.begin(), graph.attributes.end(),
                                     [name](const AttributeDesc& attribute) {

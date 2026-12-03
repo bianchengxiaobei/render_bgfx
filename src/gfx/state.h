@@ -38,6 +38,20 @@ inline constexpr uint32_t kDeferredLightingStencil = BGFX_STENCIL_TEST_EQUAL | B
                                                      BGFX_STENCIL_FUNC_RMASK(0x01) | BGFX_STENCIL_OP_FAIL_S_KEEP |
                                                      BGFX_STENCIL_OP_FAIL_Z_KEEP | BGFX_STENCIL_OP_PASS_Z_KEEP;
 
+// The sprite pass clears stencil once, then mask sources increment where their
+// alpha passes. The accumulated value (0..4) is the number of covering masks.
+inline constexpr uint32_t kSpriteMaskWrite = BGFX_STENCIL_TEST_ALWAYS | BGFX_STENCIL_FUNC_REF(0) |
+                                              BGFX_STENCIL_FUNC_RMASK(0xff) | BGFX_STENCIL_OP_FAIL_S_KEEP |
+                                              BGFX_STENCIL_OP_FAIL_Z_KEEP |
+                                              BGFX_STENCIL_OP_PASS_Z_INCRSAT;
+
+inline constexpr uint32_t spriteMaskTestState(const std::uint8_t depth, const bool inside) {
+    return (inside ? BGFX_STENCIL_TEST_LEQUAL : BGFX_STENCIL_TEST_GREATER) |
+           BGFX_STENCIL_FUNC_REF(depth) | BGFX_STENCIL_FUNC_RMASK(0xff) |
+           BGFX_STENCIL_OP_FAIL_S_KEEP | BGFX_STENCIL_OP_FAIL_Z_KEEP |
+           BGFX_STENCIL_OP_PASS_Z_KEEP;
+}
+
 inline constexpr uint64_t kPrepass = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
                                      BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_CULL_CW | BGFX_STATE_MSAA;
 

@@ -7,6 +7,8 @@
 #include "shader/shader_library.h"
 
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <vector>
 
 struct ImDrawData;
@@ -105,6 +107,11 @@ class DebugUI {
         return requested;
     }
 
+    void setEditorPanel(std::function<void()> panel) { m_editorPanel = std::move(panel); }
+    void setDockingEnabled(bool enabled) { m_dockingEnabled = enabled; }
+    void setVisible(bool visible) { m_visible = visible; }
+    bool wantsMouseCapture() const { return m_wantsMouseCapture; }
+
     void beginFrame(const WindowInput& input, uint16_t width, uint16_t height, double deltaSeconds);
     void endFrame(uint16_t width, uint16_t height);
 
@@ -121,8 +128,11 @@ class DebugUI {
 
     render::DebugDisplaySettings m_settings;
     Profiler m_profiler;
+    std::function<void()> m_editorPanel;
     bool m_valid = false;
     bool m_visible = true;
+    bool m_dockingEnabled = false;
+    bool m_wantsMouseCapture = false;
     bool m_renderDocLoaded = false;
     bool m_screenshotRequested = false;
     bool m_gpuLightListRequested = false;

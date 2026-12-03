@@ -66,6 +66,8 @@ TEST_CASE("pipeline defaults enable the validated GPU light-list buffer path") {
     CHECK_FALSE(pipeline.supportGpuShadowCulling);
     CHECK_FALSE(pipeline.supportGpuShadowIndirect);
     CHECK_FALSE(pipeline.supportAsyncGpuLightList);
+    CHECK_FALSE(pipeline.supportPerPixelRefractionSorting);
+    CHECK_FALSE(pipeline.supportDistortion);
 }
 
 TEST_CASE("FrameSettings defaults follow HDRP render types") {
@@ -73,6 +75,8 @@ TEST_CASE("FrameSettings defaults follow HDRP render types") {
     CHECK(camera.isEnabled(FrameSettingsField::ShadowMaps));
     CHECK(camera.isEnabled(FrameSettingsField::OpaqueObjects));
     CHECK(camera.isEnabled(FrameSettingsField::TransparentObjects));
+    CHECK(camera.isEnabled(FrameSettingsField::Distortion));
+    CHECK(camera.isEnabled(FrameSettingsField::RoughDistortion));
     CHECK(camera.isEnabled(FrameSettingsField::Postprocess));
     CHECK(camera.isEnabled(FrameSettingsField::MotionVectors));
     CHECK(camera.isEnabled(FrameSettingsField::SSAO));
@@ -175,6 +179,28 @@ TEST_CASE("FrameSettings sanitize applies reflection and MSAA rules") {
     CHECK(msaa.msaaMode == MSAAMode::None);
 }
 
+TEST_CASE("FrameSettings sanitize gates rough distortion behind distortion") {
+    PipelineSettings pipeline = PipelineSettings::defaults();
+    pipeline.supportDistortion = true;
+    FrameSettings settings = FrameSettings::defaults(FrameSettingsRenderType::Camera);
+    settings.setEnabled(FrameSettingsField::Distortion, false);
+    settings.setEnabled(FrameSettingsField::RoughDistortion, true);
+    settings.sanitize(pipeline);
+    CHECK_FALSE(settings.isEnabled(FrameSettingsField::Distortion));
+    CHECK_FALSE(settings.isEnabled(FrameSettingsField::RoughDistortion));
+
+    settings.setEnabled(FrameSettingsField::Distortion, true);
+    settings.setEnabled(FrameSettingsField::RoughDistortion, true);
+    settings.sanitize(pipeline);
+    CHECK(settings.isEnabled(FrameSettingsField::Distortion));
+    CHECK(settings.isEnabled(FrameSettingsField::RoughDistortion));
+
+    settings.setEnabled(FrameSettingsField::RoughDistortion, false);
+    settings.sanitize(pipeline);
+    CHECK(settings.isEnabled(FrameSettingsField::Distortion));
+    CHECK_FALSE(settings.isEnabled(FrameSettingsField::RoughDistortion));
+}
+
 TEST_CASE("FrameSettings keeps deferred when the pipeline supports both modes") {
     PipelineSettings pipeline = PipelineSettings::defaults();
     pipeline.supportedLitShaderMode = SupportedLitShaderMode::Both;
@@ -256,6 +282,18 @@ TEST_CASE("Pipeline light-list capacity uses supported tiers") {
     CHECK(roundTrip.supportTransparentRefraction);
     CHECK_FALSE(parsePipelineSettings(R"({"supportTransparentRefraction":"true"})", settings, error));
 
+    REQUIRE(parsePipelineSettings(R"({"supportPerPixelRefractionSorting":true})", settings, error));
+    CHECK(settings.supportPerPixelRefractionSorting);
+    REQUIRE(parsePipelineSettings(pipelineSettingsToJson(settings), roundTrip, error));
+    CHECK(roundTrip.supportPerPixelRefractionSorting);
+    CHECK_FALSE(parsePipelineSettings(R"({"supportPerPixelRefractionSorting":"true"})", settings, error));
+
+    REQUIRE(parsePipelineSettings(R"({"supportDistortion":true})", settings, error));
+    CHECK(settings.supportDistortion);
+    REQUIRE(parsePipelineSettings(pipelineSettingsToJson(settings), roundTrip, error));
+    CHECK(roundTrip.supportDistortion);
+    CHECK_FALSE(parsePipelineSettings(R"({"supportDistortion":"true"})", settings, error));
+
     REQUIRE(parsePipelineSettings(R"({"supportRefractionDepthRejection":false})", settings, error));
     CHECK_FALSE(settings.supportRefractionDepthRejection);
     REQUIRE(parsePipelineSettings(pipelineSettingsToJson(settings), roundTrip, error));
@@ -267,6 +305,18 @@ TEST_CASE("Pipeline light-list capacity uses supported tiers") {
     REQUIRE(parsePipelineSettings(pipelineSettingsToJson(settings), roundTrip, error));
     CHECK(roundTrip.supportRefractionRoughness);
     CHECK_FALSE(parsePipelineSettings(R"({"supportRefractionRoughness":"true"})", settings, error));
+
+    REQUIRE(parsePipelineSettings(R"({"supportRefractionProxyRaycast":true})", settings, error));
+    CHECK(settings.supportRefractionProxyRaycast);
+    REQUIRE(parsePipelineSettings(pipelineSettingsToJson(settings), roundTrip, error));
+    CHECK(roundTrip.supportRefractionProxyRaycast);
+    CHECK_FALSE(parsePipelineSettings(R"({"supportRefractionProxyRaycast":"true"})", settings, error));
+
+    REQUIRE(parsePipelineSettings(R"({"supportVFXTransparentParticleSort":true})", settings, error));
+    CHECK(settings.supportVFXTransparentParticleSort);
+    REQUIRE(parsePipelineSettings(pipelineSettingsToJson(settings), roundTrip, error));
+    CHECK(roundTrip.supportVFXTransparentParticleSort);
+    CHECK_FALSE(parsePipelineSettings(R"({"supportVFXTransparentParticleSort":"true"})", settings, error));
 }
 
 TEST_CASE("PipelineSettings JSON parses and round-trips") {
@@ -350,6 +400,28 @@ TEST_CASE("FrameSettings sanitize gates volumetric fog") {
     settings.setEnabled(FrameSettingsField::AtmosphericScattering, false);
     settings.sanitize(pipeline);
     CHECK_FALSE(settings.isEnabled(FrameSettingsField::Volumetrics));
+}
+
+TEST_CASE("FrameSettings sanitize gates water") {
+    PipelineSettings pipeline = PipelineSettings::defaults();
+    pipeline.supportWater = true;
+    FrameSettings settings = FrameSettings::defaults(FrameSettingsRenderType::Camera);
+    settings.setEnabled(FrameSettingsField::TransparentObjects, true);
+    settings.setEnabled(FrameSettingsField::Refraction, true);
+    settings.setEnabled(FrameSettingsField::Water, true);
+    settings.sanitize(pipeline);
+    CHECK(settings.isEnabled(FrameSettingsField::Water));
+
+    settings.setEnabled(FrameSettingsField::Refraction, false);
+    settings.setEnabled(FrameSettingsField::Water, true);
+    settings.sanitize(pipeline);
+    CHECK_FALSE(settings.isEnabled(FrameSettingsField::Water));
+
+    pipeline.supportWater = false;
+    settings.setEnabled(FrameSettingsField::Refraction, true);
+    settings.setEnabled(FrameSettingsField::Water, true);
+    settings.sanitize(pipeline);
+    CHECK_FALSE(settings.isEnabled(FrameSettingsField::Water));
 }
 
 TEST_CASE("pipeline settings parse and serialize supportVFX") {

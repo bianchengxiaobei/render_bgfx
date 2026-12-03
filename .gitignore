@@ -7,6 +7,7 @@ compile_commands.json
 gfx_test_screenshot.png
 *.log
 /shaders/build/
+/tests/shaders/build/
 __pycache__/
 *.pyc
 
@@ -33,3 +34,10 @@ tools/dawn-coordinator/obj/
 /web/node_modules/
 /web/dist/
 /web/.vite/
+
+# Local test scratch
+/$out
+/$out/
+/Testing/
+/virtual_texture*.sgb
+

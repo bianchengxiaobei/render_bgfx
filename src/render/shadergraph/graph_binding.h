@@ -7,6 +7,7 @@
 #include "gfx/texture.h"
 #include "render/scene/render_scene.h"
 #include "render/shadergraph/sgb_asset.h"
+#include "render/shadergraph/virtual_texture_cache.h"
 
 #include <cstdint>
 #include <string>
@@ -20,12 +21,14 @@ class GraphUniformCache {
   public:
     bool init(gfx::ResourceManager& resources);
     void shutdown(gfx::ResourceManager& resources);
-    gfx::UniformHandle uniform(std::string_view name, gfx::UniformType type);
+    gfx::UniformHandle uniform(std::string_view name, gfx::UniformType type,
+                               uint16_t count = 1);
 
   private:
     struct Entry {
         gfx::UniformHandle handle;
         gfx::UniformType type = gfx::UniformType::Vec4;
+        uint16_t count = 1;
     };
 
     gfx::ResourceManager* m_resources = nullptr;
@@ -52,10 +55,20 @@ class GraphBinding {
   public:
     bool init(gfx::ResourceManager& resources, GraphUniformCache& uniforms, const Asset& asset,
               const asset::Material& material, const RenderScene& scene, const GraphBindingFallbacks& fallbacks,
-              std::string* error = nullptr);
+              std::string* error = nullptr, uint32_t virtualTextureFeedbackId = 0);
     void destroy(gfx::ResourceManager& resources);
     void bind(gfx::Encoder& encoder) const;
     void setGlobalMipBias(float bias) { m_globalMipBias = bias; }
+    bool requestVirtualTexturePage(uint32_t stack, uint32_t pageX, uint32_t pageY, uint32_t mip);
+    bool flushVirtualTexturePages();
+    uint32_t virtualTextureFeedbackId() const { return m_virtualTextureFeedbackId; }
+    bool hasVirtualTexture() const { return m_virtualTexture.valid(); }
+    uint32_t virtualTextureResidentPages() const { return m_virtualTexture.residentPageCount(); }
+    uint32_t virtualTextureCapacity() const { return m_virtualTexture.pageCapacity(); }
+    uint32_t virtualTextureStackCapacity() const { return m_virtualTexture.stackCapacity(); }
+    uint32_t virtualTextureLayerCount() const { return m_virtualTexture.layerCount(); }
+    uint32_t virtualTextureMipCount() const { return m_virtualTexture.mipCount(); }
+    uint32_t virtualTextureEvictions() const { return m_virtualTexture.evictionCount(); }
 
     bool valid() const { return m_valid; }
     uint64_t variantKey() const { return m_variantKey; }
@@ -84,10 +97,20 @@ class GraphBinding {
 
     gfx::ResourceManager* m_resources = nullptr;
     gfx::UniformHandle m_globalMipBiasUniform;
+    gfx::UniformHandle m_vtPageTableSampler;
+    gfx::UniformHandle m_vtPhysicalSampler;
+    gfx::UniformHandle m_vtPageTableSizeUniform;
+    gfx::UniformHandle m_vtCacheSizeUniform;
+    gfx::UniformHandle m_vtLayerPageSizesUniform;
+    gfx::UniformHandle m_vtFeedbackIdUniform;
     float m_globalMipBias = 0.0f;
+    uint32_t m_virtualTextureFeedbackId = 0;
     std::vector<ValueBinding> m_values;
     std::vector<TextureBinding> m_textures;
+    std::vector<const asset::ImageAsset*> m_textureSources;
+    std::vector<uint16_t> m_virtualTextureStackMasks;
     std::vector<gfx::TextureHandle> m_ownedTextures;
+    VirtualTextureCache m_virtualTexture;
     uint64_t m_variantKey = 0;
     bool m_variantMissing = false;
     bool m_valid = false;

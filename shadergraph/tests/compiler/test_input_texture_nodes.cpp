@@ -314,9 +314,10 @@ TEST_CASE("SG-6 virtual texture nodes emit layer fallback samples") {
 
     const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
     REQUIRE(emitted.ok);
-    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer0,") != std::string::npos);
-    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer1,") != std::string::npos);
-    CHECK(emitted.source.find("hbgSGSampleTexture2DBias(s_sg__VT_Layer0,") !=
+    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer0,") == std::string::npos);
+    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer1,") == std::string::npos);
+    CHECK(emitted.source.find("SAMPLER2DARRAY(s_sg_vtPageTable, 3)") != std::string::npos);
+    CHECK(emitted.source.find("hbgSGVirtualTextureSample(s_sg_vtPageTable, s_sg_vtPhysical,") !=
           std::string::npos);
     CHECK(emitted.source.find("uniform vec4 u_sg_globalMipBias;") != std::string::npos);
     CHECK(emitted.source.find("u_sg_globalMipBias.x") != std::string::npos);
@@ -373,12 +374,39 @@ TEST_CASE("SG-6 VirtualTexture Property expands an explicit layer stack") {
 
     const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
     REQUIRE(emitted.ok);
-    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer0,") != std::string::npos);
-    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer1,") != std::string::npos);
-    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer2,") != std::string::npos);
-    CHECK(emitted.source.find("hbgSGSampleTexture2DBias(s_sg__VT_Layer2,") !=
+    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer0,") == std::string::npos);
+    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer1,") == std::string::npos);
+    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer2,") == std::string::npos);
+    CHECK(emitted.source.find("hbgSGVirtualTextureSample(s_sg_vtPageTable, s_sg_vtPhysical,") !=
           std::string::npos);
     CHECK(emitted.source.find("u_sg_globalMipBias.x") != std::string::npos);
+}
+
+TEST_CASE("SG-6 VirtualTexture supports four cache-only layers") {
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    sg::Graph graph;
+    graph.kind = sg::GraphKind::Graph;
+    graph.target.id = "lit";
+    sg::Property virtualTexture;
+    virtualTexture.name = "Virtual";
+    virtualTexture.refName = "_VT";
+    virtualTexture.type = sg::ValueType::VirtualTexture;
+    virtualTexture.vtLayers = 4;
+    virtualTexture.defaultValue = sg::Value::makeString(sg::ValueType::VirtualTexture, "");
+    graph.properties.push_back(virtualTexture);
+
+    sg::NodeInstance property = registry.instantiate("Property", 1);
+    property.settings["property"] = sg::Value::makeString(sg::ValueType::String, "_VT");
+    sg::NodeInstance sample = registry.instantiate("Sample Virtual Texture", 2);
+    graph.nodes.push_back(std::move(property));
+    graph.nodes.push_back(std::move(sample));
+    graph.edges.push_back(sg::Edge{1, 0, 2, 1});
+
+    const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+    REQUIRE(emitted.ok);
+    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer3,") == std::string::npos);
+    CHECK(emitted.source.find("SAMPLER2D(s_sg__VT_Layer0,") == std::string::npos);
+    CHECK(emitted.source.find("u_sg_vtLayerPageSizes[3]") != std::string::npos);
 }
 
 TEST_CASE("SG-6 VirtualTexture Property uses Unity fallback stack settings") {
@@ -432,7 +460,8 @@ TEST_CASE("SG-6 VirtualTexture Property uses Unity fallback stack settings") {
     const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
     REQUIRE(emitted.ok);
     CHECK(emitted.source.find("hbgSGVirtualTextureDerivativeLod(") != std::string::npos);
-    CHECK(emitted.source.find("texture2DLod(s_sg__VT_Normal,") != std::string::npos);
+    CHECK(emitted.source.find("hbgSGVirtualTextureSample(s_sg_vtPageTable, s_sg_vtPhysical,") !=
+          std::string::npos);
     CHECK(emitted.source.find("hbgSGSampleTexture2DGrad(s_sg__VT_Normal,") ==
           std::string::npos);
     CHECK(emitted.source.find("t_vt_2_1.rgb = hbgSGUnpackNormal(t_vt_2_1);") !=
@@ -440,6 +469,61 @@ TEST_CASE("SG-6 VirtualTexture Property uses Unity fallback stack settings") {
     CHECK(emitted.source.find("t_vt_2_2.rgb = t_vt_2_2.rgb * 2.0 - 1.0;") !=
           std::string::npos);
     CHECK(emitted.source.find("uniform vec4 u_sg_globalMipBias;") == std::string::npos);
+}
+
+TEST_CASE("SG-6 VirtualTexture feedback rotates across active samples") {
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    sg::Graph graph;
+    graph.kind = sg::GraphKind::Graph;
+    graph.target.id = "lit";
+
+    sg::NodeInstance pvt = registry.instantiate("Procedural Virtual Texture", 1);
+    pvt.settings["vtName"] = sg::Value::makeString(sg::ValueType::String, "_VT");
+    pvt.settings["layers"] = sg::Value::makeInteger(1);
+    graph.nodes.push_back(std::move(pvt));
+    for (sg::NodeId id = 2; id <= 3; ++id) {
+        sg::NodeInstance sample = registry.instantiate("Sample Virtual Texture", id);
+        graph.nodes.push_back(std::move(sample));
+        graph.edges.push_back(sg::Edge{1, 0, id, 1});
+    }
+
+    const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+    REQUIRE(emitted.ok);
+    CHECK(emitted.source.find("hbgSGVirtualTextureFeedbackSelected") != std::string::npos);
+    CHECK(emitted.source.find("gi.screenPos.xy, 0.0, 2.0)") != std::string::npos);
+    CHECK(emitted.source.find("gi.screenPos.xy, 1.0, 2.0)") != std::string::npos);
+}
+
+TEST_CASE("SG-6 VirtualTexture layers use global cache indices across stacks") {
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    sg::Graph graph;
+    graph.kind = sg::GraphKind::Graph;
+    graph.target.id = "lit";
+
+    sg::NodeInstance pvtA = registry.instantiate("Procedural Virtual Texture", 1);
+    pvtA.settings["vtName"] = sg::Value::makeString(sg::ValueType::String, "_VTA");
+    pvtA.settings["layers"] = sg::Value::makeInteger(1);
+    sg::NodeInstance pvtB = registry.instantiate("Procedural Virtual Texture", 2);
+    pvtB.settings["vtName"] = sg::Value::makeString(sg::ValueType::String, "_VTB");
+    pvtB.settings["layers"] = sg::Value::makeInteger(1);
+    graph.nodes.push_back(std::move(pvtA));
+    graph.nodes.push_back(std::move(pvtB));
+    for (sg::NodeId id = 3; id <= 4; ++id) {
+        sg::NodeInstance sample = registry.instantiate("Sample Virtual Texture", id);
+        graph.nodes.push_back(std::move(sample));
+        graph.edges.push_back(sg::Edge{id - 2, 0, id, 1});
+    }
+
+    const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+    REQUIRE(emitted.ok);
+    CHECK(emitted.source.find(", 0.0, u_sg_vtLayerPageSizes[0], u_sg_vtCacheSize, ") !=
+          std::string::npos);
+    CHECK(emitted.source.find(", 1.0, u_sg_vtLayerPageSizes[1], u_sg_vtCacheSize, ") !=
+          std::string::npos);
+    CHECK(emitted.source.find(", 0.0, 0.0, gi.screenPos.xy, 0.0, 2.0)") !=
+          std::string::npos);
+    CHECK(emitted.source.find(", 0.0, 1.0, gi.screenPos.xy, 1.0, 2.0)") !=
+          std::string::npos);
 }
 
 TEST_CASE("SG-6 VirtualTexture noFeedback LOD is required for vertex displacement") {
@@ -507,9 +591,9 @@ TEST_CASE("SG-6 VirtualTexture low quality bias uses the computed LOD") {
     const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
     REQUIRE(emitted.ok);
     CHECK(emitted.source.find("hbgSGVirtualTextureBiasLod(") != std::string::npos);
-    CHECK(emitted.source.find("texture2DLod(s_sg__VT_Layer0,") != std::string::npos);
-    CHECK(emitted.source.find("hbgSGSampleTexture2DBias(s_sg__VT_Layer0,") ==
+    CHECK(emitted.source.find("hbgSGVirtualTextureSample(s_sg_vtPageTable, s_sg_vtPhysical,") !=
           std::string::npos);
+    CHECK(emitted.source.find("texture2DLod(s_sg__VT_Layer0,") == std::string::npos);
 }
 
 TEST_CASE("SG-6 Split Texture Transform emits identity tiling and offset") {

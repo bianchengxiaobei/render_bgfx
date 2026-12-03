@@ -34,6 +34,9 @@ std::string textureDeclaration(const PropertyInfo& property, int stage) {
 }
 
 std::string propertyDeclaration(const PropertyInfo& property) {
+    if (property.virtualTextureLayer) {
+        return {};
+    }
     if (isTextureLike(property.type)) {
         std::string declaration = textureDeclaration(property, property.samplerStage);
         if (property.type != ValueType::Gradient) {
@@ -373,6 +376,7 @@ std::optional<VirtualTextureSourceInfo> virtualTextureSource(const Graph& graph,
             return std::nullopt;
         }
         info.name = property->refName;
+        info.propertyBacked = true;
         info.layers = std::clamp(property->vtLayers, 1, 4);
     } else {
         return std::nullopt;
@@ -564,6 +568,7 @@ PropertySet collectProperties(const Graph& graph, const ActiveGraph& active, con
                 info.refName = info.name;
                 info.type = ValueType::Texture2D;
                 info.implicit = true;
+                info.virtualTextureLayer = true;
                 info.samplerWrap = source->addressMode == "clamp" ? "clamp" : "repeat";
                 addProperty(result, std::move(info), refs, result.diagnostics);
             }
@@ -588,7 +593,9 @@ PropertySet collectProperties(const Graph& graph, const ActiveGraph& active, con
     int uniformCount = 0;
     int matrixCount = 0;
     for (PropertyInfo& property : result.properties) {
-        if (isTextureLike(property.type)) {
+        if (property.virtualTextureLayer) {
+            property.samplerStage = -1;
+        } else if (isTextureLike(property.type)) {
             if (textureStage >= target.textureBudget) {
                 Diagnostic diagnostic;
                 diagnostic.severity = Severity::Error;
@@ -624,6 +631,55 @@ PropertySet collectProperties(const Graph& graph, const ActiveGraph& active, con
         result.ok = !hasError(result.diagnostics);
     }
     return result;
+}
+
+std::vector<VirtualTextureStackInfo> collectVirtualTextureStacks(
+    const Graph& graph, const ActiveGraph& active, const PropertySet& properties) {
+    std::vector<VirtualTextureStackInfo> stacks;
+    std::set<std::string> seen;
+    for (NodeId id : active.order) {
+        const NodeInstance* node = graph.findNode(id);
+        if (node == nullptr || nodeTypeKey(node->type) != "SampleVirtualTexture") {
+            continue;
+        }
+        const auto source = virtualTextureSource(graph, *node);
+        if (!source) {
+            continue;
+        }
+        const std::string key = source->propertyBacked
+                                    ? "property:" + source->name
+                                    : "node:" + std::to_string(source->node);
+        if (!seen.insert(key).second) {
+            continue;
+        }
+
+        VirtualTextureStackInfo stack;
+        stack.layerMask = 0;
+        bool valid = true;
+        for (int layer = 0; layer < source->layers; ++layer) {
+            uint32_t layerIndex = 0;
+            bool found = false;
+            for (const PropertyInfo& property : properties.properties) {
+                if (!isTextureLike(property.type)) {
+                    continue;
+                }
+                if (property.refName == source->layerRefNames[layer]) {
+                    found = true;
+                    break;
+                }
+                ++layerIndex;
+            }
+            if (!found || layerIndex >= 16u) {
+                valid = false;
+                break;
+            }
+            stack.layerMask |= static_cast<std::uint16_t>(1u << layerIndex);
+        }
+        if (valid && stack.layerMask != 0u) {
+            stacks.push_back(stack);
+        }
+    }
+    return stacks;
 }
 
 } // namespace sg::detail

@@ -16,7 +16,7 @@ constexpr std::string_view kValidAsset = R"json(
   "properties": [
     {"name": "Tint", "type": "color", "default": [1.0, 0.8, 0.4, 1.0]},
     {"name": "MainTex", "type": "texture", "default": "textures/spark.png"},
-    {"name": "SizeCurve", "type": "curve", "keys": [[1.0, 0.0], [0.0, 1.0], [0.5, 0.4]]},
+    {"name": "SizeCurve", "type": "curve", "preWrapMode": 2, "postWrapMode": "pingPong", "keys": [[1.0, 0.0], [0.0, 1.0], [0.5, 0.4]]},
     {"name": "ColorRamp", "type": "gradient", "keys": [
       {"t": 1.0, "color": [1.0, 0.0, 0.0, 0.0]},
       {"t": 0.0, "color": [1.0, 1.0, 1.0, 1.0]}
@@ -78,6 +78,8 @@ TEST_CASE("vfx asset parses a complete graph") {
     CHECK(graph.properties[2].curve.size() == 3);
     CHECK(graph.properties[2].curve.front().time == doctest::Approx(0.0f));
     CHECK(graph.properties[2].curve.back().time == doctest::Approx(1.0f));
+    CHECK(graph.properties[2].preWrapMode == vfx::CurveWrapMode::Loop);
+    CHECK(graph.properties[2].postWrapMode == vfx::CurveWrapMode::PingPong);
     CHECK(graph.properties[3].gradient.size() == 2);
     CHECK(graph.properties[3].gradient.front().time == doctest::Approx(0.0f));
     CHECK(graph.attributes.size() == 1);
@@ -1039,4 +1041,460 @@ TEST_CASE("vfx asset validates custom HLSL field types") {
     REQUIRE_FALSE(nonStringWrite.ok());
     CHECK(nonStringWrite.errors[0].path == "systems[0].update.blocks[0].writes[0]");
     CHECK(nonStringWrite.errors[0].message.find("string") != std::string::npos);
+}
+TEST_CASE("vfx asset parses mesh and ribbon output types") {
+    const auto mesh = parse(R"json(
+    {"version":1,"name":"Mesh","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"mesh","mesh":"cube"}]}]}
+    )json");
+    REQUIRE(mesh.ok());
+    REQUIRE(mesh.graph->systems[0].outputs.size() == 1u);
+    CHECK(static_cast<int>(mesh.graph->systems[0].outputs[0].type) ==
+          static_cast<int>(vfx::OutputType::Mesh));
+    CHECK(mesh.graph->systems[0].outputs[0].mesh == "cube");
+    CHECK_FALSE(mesh.graph->systems[0].outputs[0].generateMotionVector);
+
+    const auto defaultMesh = parse(R"json(
+    {"version":1,"name":"Mesh","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"mesh"}]}]}
+    )json");
+    REQUIRE(defaultMesh.ok());
+    CHECK(defaultMesh.graph->systems[0].outputs[0].mesh == "cube");
+    CHECK(static_cast<int>(defaultMesh.graph->systems[0].outputs[0].uvMode) ==
+          static_cast<int>(vfx::UVMode::Default));
+    CHECK(defaultMesh.graph->systems[0].outputs[0].uvScale.x == doctest::Approx(1.0f));
+    CHECK(defaultMesh.graph->systems[0].outputs[0].uvScale.y == doctest::Approx(1.0f));
+
+    const auto uvScale = parse(R"json(
+    {"version":1,"name":"UVScale","properties":[{"name":"Scale","type":"vector2","default":[2,3]}],
+      "systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","uvMode":"scaleAndBias","uvScale":"Scale","uvBias":[0.1,0.2]}]}]}
+    )json");
+    REQUIRE(uvScale.ok());
+    CHECK(static_cast<int>(uvScale.graph->systems[0].outputs[0].uvMode) ==
+          static_cast<int>(vfx::UVMode::ScaleAndBias));
+    CHECK(uvScale.graph->systems[0].outputs[0].uvScaleProperty == "Scale");
+    CHECK(uvScale.graph->systems[0].outputs[0].uvBias.x == doctest::Approx(0.1f));
+    CHECK(uvScale.graph->systems[0].outputs[0].uvBias.y == doctest::Approx(0.2f));
+
+    const auto uvScaleWithoutMode = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","uvScale":[2,3]}]}]}
+    )json");
+    REQUIRE_FALSE(uvScaleWithoutMode.ok());
+    CHECK(uvScaleWithoutMode.errors[0].path == "systems[0].outputs[0].uvScale");
+
+    const auto flipbook = parse(R"json(
+    {"version":1,"name":"Flipbook","properties":[{"name":"Grid","type":"vector2","default":[2,3]}],
+      "systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","uvMode":"flipbook","flipbookSize":"Grid"}]}]}
+    )json");
+    REQUIRE(flipbook.ok());
+    CHECK(static_cast<int>(flipbook.graph->systems[0].outputs[0].uvMode) ==
+          static_cast<int>(vfx::UVMode::Flipbook));
+    CHECK(flipbook.graph->systems[0].outputs[0].flipbookSizeProperty == "Grid");
+
+    const auto flipbookConstant = parse(R"json(
+    {"version":1,"name":"FlipbookConstant","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","uvMode":"flipbook","flipbookSize":[2,2]}]}]}
+    )json");
+    REQUIRE(flipbookConstant.ok());
+    CHECK(flipbookConstant.graph->systems[0].outputs[0].flipbookSize.x ==
+          doctest::Approx(2.0f));
+    CHECK(flipbookConstant.graph->systems[0].outputs[0].flipbookSize.y ==
+          doctest::Approx(2.0f));
+
+    const auto flipbookSizeWithoutMode = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","flipbookSize":[2,2]}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookSizeWithoutMode.ok());
+    CHECK(flipbookSizeWithoutMode.errors[0].path == "systems[0].outputs[0].flipbookSize");
+
+    const auto zeroFlipbookSize = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","uvMode":"flipbook","flipbookSize":[0,2]}]}]}
+    )json");
+    REQUIRE_FALSE(zeroFlipbookSize.ok());
+    CHECK(zeroFlipbookSize.errors[0].path == "systems[0].outputs[0].flipbookSize");
+
+    const auto flipbookPlay = parse(R"json(
+    {"version":1,"name":"FlipbookPlay","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE(flipbookPlay.ok());
+    REQUIRE(flipbookPlay.graph->systems[0].updateBlocks.size() == 1u);
+    CHECK(flipbookPlay.graph->systems[0].updateBlocks[0].type == "flipbook_play");
+
+    const auto flipbookPlayBadMode = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"pingPong"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookPlayBadMode.ok());
+    CHECK(flipbookPlayBadMode.errors[0].path == "systems[0].update.blocks[0].mode");
+
+    const auto flipbookCyclesFrameRateMode = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"cycles","frameRateMode":"random",
+        "frameRate":[24,30]}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookCyclesFrameRateMode.ok());
+    CHECK(flipbookCyclesFrameRateMode.errors[0].path ==
+          "systems[0].update.blocks[0].frameRateMode");
+
+    const auto flipbookFrameRateCustomCurve = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"frameRate","customCurve":"Remap"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookFrameRateCustomCurve.ok());
+    CHECK(flipbookFrameRateCustomCurve.errors[0].path ==
+          "systems[0].update.blocks[0].customCurve");
+
+    const auto flipbookFrameRateClamp = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"frameRate","clampBlending":true}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookFrameRateClamp.ok());
+    CHECK(flipbookFrameRateClamp.errors[0].path ==
+          "systems[0].update.blocks[0].clampBlending");
+
+    const auto flipbookFrameRateRangeWithoutSwitch = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"frameRate","animationRange":"flipbookRow"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookFrameRateRangeWithoutSwitch.ok());
+    CHECK(flipbookFrameRateRangeWithoutSwitch.errors[0].path ==
+          "systems[0].update.blocks[0].useCustomRange");
+
+    const auto flipbookRange = parse(R"json(
+    {"version":1,"name":"FlipbookRange","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","animationRange":"startEndFrames",
+        "frameRange":[1,3],"clampBlending":true}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook","flipbookSize":[2,2],"flipbookBlend":true}]}]}
+    )json");
+    REQUIRE(flipbookRange.ok());
+    const vfx::Block& rangeBlock = flipbookRange.graph->systems[0].updateBlocks[0];
+    REQUIRE(rangeBlock.parameter("animationRange") != nullptr);
+    CHECK(rangeBlock.parameter("animationRange")->string == "startEndFrames");
+    REQUIRE(rangeBlock.parameter("frameRange") != nullptr);
+    CHECK(rangeBlock.parameter("frameRange")->array[0].number == doctest::Approx(1.0));
+    CHECK(rangeBlock.parameter("frameRange")->array[1].number == doctest::Approx(3.0));
+    REQUIRE(rangeBlock.parameter("clampBlending") != nullptr);
+    CHECK(rangeBlock.parameter("clampBlending")->boolean);
+
+    const auto flipbookFrameRateRange = parse(R"json(
+    {"version":1,"name":"FlipbookFrameRateRange","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"frameRate","frameRate":24.0,
+        "useCustomRange":true,"animationRange":"flipbookRow","index":1}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook","flipbookSize":[2,2],"flipbookBlend":true}]}]}
+    )json");
+    REQUIRE(flipbookFrameRateRange.ok());
+    const vfx::Block& frameRateRangeBlock =
+        flipbookFrameRateRange.graph->systems[0].updateBlocks[0];
+    REQUIRE(frameRateRangeBlock.parameter("useCustomRange") != nullptr);
+    CHECK(frameRateRangeBlock.parameter("useCustomRange")->boolean);
+
+    const auto flipbookRandomCycles = parse(R"json(
+    {"version":1,"name":"FlipbookRandomCycles","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","cyclesMode":"randomFullCycle",
+        "cycles":[1,2]}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE(flipbookRandomCycles.ok());
+    CHECK(flipbookRandomCycles.graph->systems[0].updateBlocks[0]
+              .parameter("cyclesMode")->string == "randomFullCycle");
+
+    const auto flipbookRandomFrameRate = parse(R"json(
+    {"version":1,"name":"FlipbookRandomFrameRate","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"frameRate",
+        "frameRateMode":"random","frameRate":[24,30]}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE(flipbookRandomFrameRate.ok());
+    CHECK(flipbookRandomFrameRate.graph->systems[0].updateBlocks[0]
+              .parameter("frameRateMode")->string == "random");
+
+    const auto flipbookSeed = parse(R"json(
+    {"version":1,"name":"FlipbookSeed","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","cyclesMode":"random",
+        "cycles":[1,2],"seed":7}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE(flipbookSeed.ok());
+    REQUIRE(flipbookSeed.graph->systems[0].updateBlocks[0].parameter("seed") != nullptr);
+    CHECK(flipbookSeed.graph->systems[0].updateBlocks[0].parameter("seed")->number ==
+          doctest::Approx(7.0));
+    const auto flipbookBadSeed = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","cyclesMode":"random",
+        "cycles":[1,2],"seed":1.5}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadSeed.ok());
+    CHECK(flipbookBadSeed.errors[0].path == "systems[0].update.blocks[0].seed");
+
+    const auto flipbookCustomCurve = parse(R"json(
+    {"version":1,"name":"FlipbookCustomCurve","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","cycles":2,"customCurve":"Remap",
+        "clampBlending":true}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook","flipbookBlend":true}]}]}
+    )json");
+    REQUIRE(flipbookCustomCurve.ok());
+    CHECK(flipbookCustomCurve.graph->systems[0].updateBlocks[0]
+              .parameter("customCurve")->string == "Remap");
+    const auto flipbookBadCustomCurve = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","customCurve":1}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadCustomCurve.ok());
+    CHECK(flipbookBadCustomCurve.errors[0].path ==
+          "systems[0].update.blocks[0].customCurve");
+
+    const auto flipbookCurveFrameRates = parse(R"json(
+    {"version":1,"name":"FlipbookCurveFrameRates","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[
+        {"type":"flipbook_play","mode":"frameRate","frameRateMode":"overLifetime",
+         "frameRate":"RateCurve"},
+        {"type":"flipbook_play","mode":"frameRate","frameRateMode":"bySpeed",
+         "frameRate":"RateCurve","speedRange":[0,10]},
+        {"type":"flipbook_play","mode":"frameRate","frameRateMode":"custom",
+         "frameRate":"RateCurve","sampleTime":0.25}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE(flipbookCurveFrameRates.ok());
+    REQUIRE(flipbookCurveFrameRates.graph->systems[0].updateBlocks.size() == 3u);
+    CHECK(flipbookCurveFrameRates.graph->systems[0].updateBlocks[0]
+              .parameter("frameRateMode")->string == "overLifetime");
+    CHECK(flipbookCurveFrameRates.graph->systems[0].updateBlocks[1]
+              .parameter("speedRange")->array[1].number == doctest::Approx(10.0));
+    CHECK(flipbookCurveFrameRates.graph->systems[0].updateBlocks[2]
+              .parameter("sampleTime")->number == doctest::Approx(0.25));
+
+    const auto flipbookBadCurveMode = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","frameRateMode":"curve"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadCurveMode.ok());
+    CHECK(flipbookBadCurveMode.errors[0].path ==
+          "systems[0].update.blocks[0].frameRateMode");
+
+    const auto flipbookBadCurveShape = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"frameRate",
+        "frameRateMode":"overLifetime","frameRate":24}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadCurveShape.ok());
+    CHECK(flipbookBadCurveShape.errors[0].path == "systems[0].update.blocks[0].frameRate");
+
+    const auto flipbookBadBySpeedShape = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"frameRate",
+        "frameRateMode":"bySpeed","frameRate":"RateCurve"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadBySpeedShape.ok());
+    CHECK(flipbookBadBySpeedShape.errors[0].path == "systems[0].update.blocks[0].speedRange");
+
+    const auto flipbookBadCustomShape = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","mode":"frameRate",
+        "frameRateMode":"custom","frameRate":"RateCurve"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadCustomShape.ok());
+    CHECK(flipbookBadCustomShape.errors[0].path == "systems[0].update.blocks[0].sampleTime");
+
+    const auto flipbookBadCyclesMode = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","cyclesMode":"pingPong"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadCyclesMode.ok());
+    CHECK(flipbookBadCyclesMode.errors[0].path == "systems[0].update.blocks[0].cyclesMode");
+
+    const auto flipbookBadRandomShape = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","cyclesMode":"random","cycles":1}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadRandomShape.ok());
+    CHECK(flipbookBadRandomShape.errors[0].path == "systems[0].update.blocks[0].cycles");
+    const auto flipbookBadCustomRange = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","useCustomRange":1}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadCustomRange.ok());
+    CHECK(flipbookBadCustomRange.errors[0].path == "systems[0].update.blocks[0].useCustomRange");
+    const auto flipbookBadRange = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","animationRange":"pingPong"}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadRange.ok());
+    CHECK(flipbookBadRange.errors[0].path == "systems[0].update.blocks[0].animationRange");
+
+    const auto flipbookBadFrameRange = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","frameRange":[3,1]}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadFrameRange.ok());
+    CHECK(flipbookBadFrameRange.errors[0].path == "systems[0].update.blocks[0].frameRange");
+
+    const auto flipbookBadClamp = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "update":{"blocks":[{"type":"flipbook_play","clampBlending":1}]},
+      "outputs":[{"type":"quad","uvMode":"flipbook"}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBadClamp.ok());
+    CHECK(flipbookBadClamp.errors[0].path == "systems[0].update.blocks[0].clampBlending");
+    const auto flipbookBlend = parse(R"json(
+    {"version":1,"name":"FlipbookBlend","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","uvMode":"flipbook","flipbookBlend":true}]}]}
+    )json");
+    REQUIRE(flipbookBlend.ok());
+    CHECK(flipbookBlend.graph->systems[0].outputs[0].flipbookBlend);
+
+    const auto flipbookBlendWithoutMode = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","flipbookBlend":true}]}]}
+    )json");
+    REQUIRE_FALSE(flipbookBlendWithoutMode.ok());
+    CHECK(flipbookBlendWithoutMode.errors[0].path == "systems[0].outputs[0].flipbookBlend");
+
+    const auto reservedTexIndex = parse(R"json(
+    {"version":1,"name":"Bad","attributes":[{"name":"texIndex","type":"float"}],
+      "systems":[{"name":"s","capacity":4,"outputs":[{"type":"quad"}]}]}
+    )json");
+    REQUIRE_FALSE(reservedTexIndex.ok());
+    CHECK(reservedTexIndex.errors[0].path == "attributes[0].name");
+
+    const auto reservedTexIndexBlend = parse(R"json(
+    {"version":1,"name":"Bad","attributes":[{"name":"texIndexBlend","type":"float"}],
+      "systems":[{"name":"s","capacity":4,"outputs":[{"type":"quad"}]}]}
+    )json");
+    REQUIRE_FALSE(reservedTexIndexBlend.ok());
+    CHECK(reservedTexIndexBlend.errors[0].path == "attributes[0].name");
+
+    const auto unknownUvMode = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","uvMode":"asymmetric"}]}]}
+    )json");
+    REQUIRE_FALSE(unknownUvMode.ok());
+    CHECK(unknownUvMode.errors[0].path == "systems[0].outputs[0].uvMode");
+
+    const auto ribbon = parse(R"json(
+    {"version":1,"name":"Ribbon","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon"}]}]}
+    )json");
+    REQUIRE(ribbon.ok());
+    CHECK(static_cast<int>(ribbon.graph->systems[0].outputs[0].type) ==
+          static_cast<int>(vfx::OutputType::Ribbon));
+    CHECK_FALSE(ribbon.graph->systems[0].outputs[0].generateMotionVector);
+    CHECK(static_cast<int>(ribbon.graph->systems[0].outputs[0].ribbonTiling) ==
+          static_cast<int>(vfx::RibbonTilingMode::Stretch));
+    CHECK_FALSE(ribbon.graph->systems[0].outputs[0].ribbonSwapUV);
+    CHECK(ribbon.graph->systems[0].outputs[0].ribbonSegments == 2u);
+
+    const auto ribbonUV = parse(R"json(
+    {"version":1,"name":"RibbonUV","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon","tilingMode":"repeatPerSegment","swapUV":true,"segments":7}]}]}
+    )json");
+    REQUIRE(ribbonUV.ok());
+    CHECK(static_cast<int>(ribbonUV.graph->systems[0].outputs[0].ribbonTiling) ==
+          static_cast<int>(vfx::RibbonTilingMode::RepeatPerSegment));
+    CHECK(ribbonUV.graph->systems[0].outputs[0].ribbonSwapUV);
+    CHECK(ribbonUV.graph->systems[0].outputs[0].ribbonSegments == 7u);
+
+    const auto ribbonCustom = parse(R"json(
+    {"version":1,"name":"RibbonCustom","properties":[{"name":"U","type":"float","default":0.25}],
+      "systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon","tilingMode":"custom","texCoord":"U","swapUV":true}]}]}
+    )json");
+    REQUIRE(ribbonCustom.ok());
+    CHECK(static_cast<int>(ribbonCustom.graph->systems[0].outputs[0].ribbonTiling) ==
+          static_cast<int>(vfx::RibbonTilingMode::Custom));
+    CHECK(ribbonCustom.graph->systems[0].outputs[0].ribbonTexCoordProperty == "U");
+    CHECK(ribbonCustom.graph->systems[0].outputs[0].ribbonSwapUV);
+
+    const auto ribbonCustomConstant = parse(R"json(
+    {"version":1,"name":"RibbonCustomConstant","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon","tilingMode":"custom","texCoord":0.75}]}]}
+    )json");
+    REQUIRE(ribbonCustomConstant.ok());
+    CHECK(ribbonCustomConstant.graph->systems[0].outputs[0].ribbonTexCoord ==
+          doctest::Approx(0.75f));
+
+    const auto unknownTiling = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon","tilingMode":"asymmetric"}]}]}
+    )json");
+    REQUIRE_FALSE(unknownTiling.ok());
+    CHECK(unknownTiling.errors[0].path == "systems[0].outputs[0].tilingMode");
+
+    const auto texCoordOnStretch = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon","texCoord":0.5}]}]}
+    )json");
+    REQUIRE_FALSE(texCoordOnStretch.ok());
+    CHECK(texCoordOnStretch.errors[0].path == "systems[0].outputs[0].texCoord");
+
+    const auto texCoordUnknownProperty = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon","tilingMode":"custom","texCoord":"Missing"}]}]}
+    )json");
+    REQUIRE_FALSE(texCoordUnknownProperty.ok());
+    CHECK(texCoordUnknownProperty.errors[0].path == "systems[0].outputs[0].texCoord");
+
+    const auto segmentsOnQuad = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","segments":4}]}]}
+    )json");
+    REQUIRE_FALSE(segmentsOnQuad.ok());
+    CHECK(segmentsOnQuad.errors[0].path == "systems[0].outputs[0].segments");
+
+    const auto invalidSegments = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon","segments":8}]}]}
+    )json");
+    REQUIRE_FALSE(invalidSegments.ok());
+    CHECK(invalidSegments.errors[0].path == "systems[0].outputs[0].segments");
+
+    const auto fractionalSegments = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"ribbon","segments":4.5}]}]}
+    )json");
+    REQUIRE_FALSE(fractionalSegments.ok());
+    CHECK(fractionalSegments.errors[0].path == "systems[0].outputs[0].segments");
+
+    const auto tilingOnQuad = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","swapUV":true}]}]}
+    )json");
+    REQUIRE_FALSE(tilingOnQuad.ok());
+    CHECK(tilingOnQuad.errors[0].path == "systems[0].outputs[0].swapUV");
+
+    const auto unknown = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"mesh","mesh":"sphere"}]}]}
+    )json");
+    REQUIRE_FALSE(unknown.ok());
+    CHECK(unknown.errors[0].path == "systems[0].outputs[0].mesh");
+
+    const auto meshOnQuad = parse(R"json(
+    {"version":1,"name":"Bad","systems":[{"name":"s","capacity":4,
+      "outputs":[{"type":"quad","mesh":"cube"}]}]}
+    )json");
+    REQUIRE_FALSE(meshOnQuad.ok());
+    CHECK(meshOnQuad.errors[0].path == "systems[0].outputs[0].mesh");
 }

@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -14,8 +16,9 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Dict, List, Optional, Sequence
+from typing import BinaryIO, Dict, List, Optional, Sequence, Set, Tuple
 
+_CACHE_VERSION = 2
 _EXECUTOR: Optional[ThreadPoolExecutor] = None
 _FUTURES: List[Future[None]] = []
 _BUILD_TIMEOUT: Optional[float] = None
@@ -30,6 +33,15 @@ _FAILURES: List["BuildFailure"] = []
 _BUILD_LOCK: Optional[BinaryIO] = None
 _PLAN_ONLY = False
 _PLAN: List["CompileTask"] = []
+_DEPENDENCY_CACHE: Dict[Path, Tuple[bytes, float]] = {}
+_VARIANT_WHITELIST: Dict[str, Set[int]] = {}
+_BACKEND_FILTER: Optional[Set[str]] = None
+_OPTIMIZATION_OVERRIDE: Optional[int] = None
+_SHADERC_IDENTITY = ""
+_SLOWEST: List[Tuple[float, str]] = []
+
+_INCLUDE_PATTERN = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.MULTILINE)
+_COMMENT_PATTERN = re.compile(r'//[^\n]*|/\*.*?\*/', re.DOTALL)
 
 
 @dataclass
@@ -80,6 +92,193 @@ BACKENDS = {
     "spirv": ["--platform", "linux", "-p", "spirv"],
 }
 INCLUDE_DIRS = ("shaders", "shaders/include", "{bgfxSrc}/src")
+VARIANT_WHITELIST_PASSES = {
+    "forward": 16,
+    "forwardAdvanced": 4,
+    "bindlessForward": 4,
+    "bakedGI": 16,
+    "prepass": 16,
+    "gbuffer": 16,
+    "gbufferDecals": 16,
+    "shadow": 16,
+    "debugAlbedo": 16,
+    "debugRoughness": 16,
+}
+
+
+def shader_dependency_state(path: Path, root: Path, bgfx_src: Path) -> Tuple[bytes, float]:
+    """Content digest and newest mtime of a shader and its recursive #include chain.
+
+    The digest is the cache authority: touching a file or switching branches no
+    longer rebuilds an output whose inputs are byte-identical. The mtime is only
+    used once to adopt outputs built by the previous mtime-based cache.
+    """
+    resolved = path.resolve()
+    cached = _DEPENDENCY_CACHE.get(resolved)
+    if cached is not None:
+        return cached
+    newest = 0.0
+    seen: Set[Path] = set()
+    entries: List[Tuple[str, str]] = []
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            current_resolved = current.resolve()
+            if current_resolved in seen:
+                continue
+            seen.add(current_resolved)
+            content = current.read_bytes()
+            newest = max(newest, current.stat().st_mtime)
+        except OSError:
+            continue
+        entries.append((_relative_tag(current, root, bgfx_src),
+                        hashlib.sha256(content).hexdigest()))
+        text = _COMMENT_PATTERN.sub("", content.decode("utf-8", errors="ignore"))
+        for include in _INCLUDE_PATTERN.findall(text):
+            for candidate in (
+                current.parent / include,
+                root / "shaders" / include,
+                root / "shaders/include" / include,
+                bgfx_src / "src" / include,
+            ):
+                if candidate.is_file():
+                    stack.append(candidate)
+    for shared in (bgfx_src / "src" / "bgfx_shader.sh", bgfx_src / "src" / "bgfx_compute.sh"):
+        try:
+            content = shared.read_bytes()
+        except OSError:
+            continue
+        entries.append((_relative_tag(shared, root, bgfx_src),
+                        hashlib.sha256(content).hexdigest()))
+        newest = max(newest, shared.stat().st_mtime)
+    digest = hashlib.sha256()
+    for tag, file_digest in sorted(set(entries)):
+        digest.update(tag.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(file_digest.encode("ascii"))
+        digest.update(b"\n")
+    result = (digest.digest(), newest)
+    _DEPENDENCY_CACHE[resolved] = result
+    return result
+
+
+def _relative_tag(path: Path, root: Path, bgfx_src: Path) -> str:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return path.as_posix()
+    for base in (root.resolve(), bgfx_src.resolve()):
+        try:
+            return resolved.relative_to(base).as_posix()
+        except ValueError:
+            continue
+    return resolved.as_posix()
+
+
+def load_variant_whitelist(path: Optional[Path]) -> Dict[str, Set[int]]:
+    if path is None or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ValueError(f"failed to read {path}: {error}") from error
+    except json.JSONDecodeError as error:
+        raise ValueError(f"invalid JSON in {path}: {error}") from error
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise ValueError(f"{path}: expected an object with version 1")
+    passes = data.get("passes")
+    if not isinstance(passes, dict):
+        raise ValueError(f"{path}: field 'passes' must be an object")
+    whitelist: Dict[str, Set[int]] = {}
+    for name, masks in passes.items():
+        if name not in VARIANT_WHITELIST_PASSES:
+            raise ValueError(f"{path}: unknown pass '{name}'")
+        if not isinstance(masks, list) or not masks:
+            raise ValueError(f"{path}: passes.{name} must be a non-empty array")
+        limit = VARIANT_WHITELIST_PASSES[name]
+        allowed: Set[int] = set()
+        for mask in masks:
+            if not isinstance(mask, int) or isinstance(mask, bool) or mask < 0 or mask >= limit:
+                raise ValueError(f"{path}: passes.{name} mask {mask!r} outside 0..{limit - 1}")
+            allowed.add(mask)
+        if 0 not in allowed:
+            raise ValueError(f"{path}: passes.{name} must include mask 0 for fallback")
+        whitelist[name] = allowed
+    return whitelist
+
+
+def variant_allowed(pass_name: str, mask: int) -> bool:
+    allowed = _VARIANT_WHITELIST.get(pass_name)
+    return allowed is None or mask in allowed
+
+
+def cache_sidecar(output: Path) -> Path:
+    return output.with_name(f"{output.name}.hash")
+
+
+def write_cache_sidecar(output: Path, digest: str) -> None:
+    sidecar = cache_sidecar(output)
+    temp = sidecar.with_name(f"{sidecar.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temp.write_text(digest + "\n", encoding="ascii")
+        os.replace(temp, sidecar)
+    except OSError:
+        try:
+            temp.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def shaderc_identity(shaderc: Path) -> str:
+    global _SHADERC_IDENTITY
+    if not _SHADERC_IDENTITY:
+        try:
+            stat = shaderc.stat()
+            _SHADERC_IDENTITY = f"{shaderc.resolve()}|{stat.st_size}|{stat.st_mtime_ns}"
+        except OSError:
+            _SHADERC_IDENTITY = str(shaderc)
+    return _SHADERC_IDENTITY
+
+
+def shader_cache_digest(source: Path, source_digest: bytes,
+                        varying_def: Optional[Path], varying_digest: bytes,
+                        shaderc: Path, shader_type: str, backend: str,
+                        defines: Sequence[str], optimization: int,
+                        d3d_skip_optimization: bool) -> str:
+    digest = hashlib.sha256()
+    digest.update(f"hbg-shader-cache-v{_CACHE_VERSION}\0".encode("ascii"))
+    digest.update(source.as_posix().encode("utf-8"))
+    digest.update(b"\0")
+    digest.update(source_digest)
+    if varying_def is not None:
+        digest.update(varying_def.as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(varying_digest)
+    digest.update(shaderc_identity(shaderc).encode("utf-8"))
+    digest.update(b"\0")
+    digest.update(" ".join([shader_type, backend, *BACKENDS[backend], *defines]).encode("utf-8"))
+    digest.update(f"\0optimization={optimization}\0skip={int(d3d_skip_optimization)}".encode("ascii"))
+    return digest.hexdigest()
+
+
+def clean_orphan_temp_outputs(root: Path) -> int:
+    """Remove temp outputs left by interrupted builds.
+
+    The caller must hold the build lock, so no other build can be writing these
+    files. Files still held open by an orphaned shaderc process are skipped.
+    """
+    build_root = root / "shaders" / "build"
+    if not build_root.is_dir():
+        return 0
+    removed = 0
+    for temp in build_root.rglob("*.tmp"):
+        try:
+            temp.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def acquire_build_lock(root: Path) -> BinaryIO:
@@ -122,8 +321,16 @@ def compile_shader(shaderc: Path, root: Path, bgfx_src: Path, source: Path, outp
                    newest_input: float, varying_def: Optional[Path] = None,
                    d3d_skip_optimization: bool = False,
                    optimization: Optional[int] = None) -> None:
-    effective_optimization = (0 if backend == "dxbc" and d3d_skip_optimization
-                              else (_OPTIMIZATION if optimization is None else optimization))
+    if _BACKEND_FILTER is not None and backend not in _BACKEND_FILTER:
+        return
+    if backend == "dxbc" and d3d_skip_optimization:
+        effective_optimization = 0
+    elif _OPTIMIZATION_OVERRIDE is not None:
+        effective_optimization = _OPTIMIZATION_OVERRIDE
+    elif optimization is None:
+        effective_optimization = _OPTIMIZATION
+    else:
+        effective_optimization = optimization
     source_display = source.relative_to(root).as_posix()
     output_display = output.relative_to(root).as_posix()
     _PLAN.append(CompileTask(
@@ -144,15 +351,36 @@ def compile_shader(shaderc: Path, root: Path, bgfx_src: Path, source: Path, outp
     if _ONLY_FILTER and _ONLY_FILTER not in output_display:
         return
     output.parent.mkdir(parents=True, exist_ok=True)
-    newest = max(newest_input, source.stat().st_mtime,
-                 varying_def.stat().st_mtime if varying_def is not None else 0.0)
+    # `newest_input` is kept for call-site compatibility; cache invalidation is
+    # per output and keyed by content, not by timestamps.
+    source_digest, newest = shader_dependency_state(source, root, bgfx_src)
+    varying_digest = b""
+    if varying_def is not None:
+        varying_digest, varying_newest = shader_dependency_state(varying_def, root, bgfx_src)
+        newest = max(newest, varying_newest)
+    digest = shader_cache_digest(source, source_digest, varying_def, varying_digest,
+                                 shaderc, shader_type, backend, defines,
+                                 effective_optimization, d3d_skip_optimization)
     with _PROGRESS_LOCK:
         _PROGRESS["scheduled"] += 1
-    if not force and output.exists() and output.stat().st_size > 0 and output.stat().st_mtime >= newest:
-        with _PROGRESS_LOCK:
-            _PROGRESS["completed"] += 1
-            _PROGRESS["cached"] += 1
-        return
+    if not force and output.exists() and output.stat().st_size > 0:
+        try:
+            cached_digest = cache_sidecar(output).read_text(encoding="ascii").strip()
+        except OSError:
+            cached_digest = ""
+        if cached_digest == digest:
+            with _PROGRESS_LOCK:
+                _PROGRESS["completed"] += 1
+                _PROGRESS["cached"] += 1
+            return
+        if not cached_digest and output.stat().st_mtime >= newest:
+            # Adopt outputs produced by the previous mtime-based cache once, so
+            # switching to hashes does not force a full shader rebuild.
+            write_cache_sidecar(output, digest)
+            with _PROGRESS_LOCK:
+                _PROGRESS["completed"] += 1
+                _PROGRESS["cached"] += 1
+            return
     temp_output = output.with_name(
         f"{output.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     command: List[str] = [
@@ -207,6 +435,7 @@ def compile_shader(shaderc: Path, root: Path, bgfx_src: Path, source: Path, outp
                             failure_reason = "empty output"
                         else:
                             os.replace(temp_output, output)
+                            write_cache_sidecar(output, digest)
                     except OSError as error:
                         failure_reason = f"failed to publish output: {error}"
             if failure_reason is None:
@@ -238,6 +467,7 @@ def compile_shader(shaderc: Path, root: Path, bgfx_src: Path, source: Path, outp
         else:
             with _PROGRESS_LOCK:
                 _PROGRESS["compiled"] += 1
+                _SLOWEST.append((elapsed, output_display))
         with _PROGRESS_LOCK:
             _PROGRESS["completed"] += 1
             completed = _PROGRESS["completed"]
@@ -293,6 +523,9 @@ def clean_stale_outputs(root: Path, manifest: Dict[str, object]) -> List[str]:
         for output in backend_root.rglob("*.bin"):
             if output not in expected:
                 output.unlink()
+                sidecar = cache_sidecar(output)
+                if sidecar.is_file():
+                    sidecar.unlink()
                 removed.append(output.relative_to(root).as_posix())
     return removed
 
@@ -500,6 +733,14 @@ def newest_shader_input(root: Path, bgfx_src: Path) -> float:
     return max((path.stat().st_mtime for path in inputs if path.exists()), default=0.0)
 
 
+def print_slowest(limit: int = 5) -> None:
+    with _PROGRESS_LOCK:
+        slowest = sorted(_SLOWEST, reverse=True)[:limit]
+    if slowest:
+        details = ", ".join(f"{name} {seconds:.2f}s" for seconds, name in slowest)
+        print(f"shader build slowest: {details}")
+
+
 def execute_plan(plan_path: Path, root: Path, shaderc: Path, bgfx_src: Path,
                  args: argparse.Namespace) -> int:
     try:
@@ -511,6 +752,7 @@ def execute_plan(plan_path: Path, root: Path, shaderc: Path, bgfx_src: Path,
     global _EXECUTOR
     _FUTURES.clear()
     _PLAN.clear()
+    _SLOWEST.clear()
     newest_input = newest_shader_input(root, bgfx_src)
     _EXECUTOR = ThreadPoolExecutor(max_workers=args.jobs)
     started = time.monotonic()
@@ -550,6 +792,7 @@ def execute_plan(plan_path: Path, root: Path, shaderc: Path, bgfx_src: Path,
         scheduled = _PROGRESS["scheduled"]
     print(f"shader build summary: {scheduled} variants, {compiled} compiled, {cached} cached, "
           f"{failed} failed, {elapsed:.1f}s")
+    print_slowest()
 
     if _FAILURES:
         for failure in _FAILURES:
@@ -615,7 +858,21 @@ def main() -> int:
                         help="compile tasks and write the manifest from a variants.json plan")
     parser.add_argument("--no-plan", action="store_true",
                         help="use the legacy hardcoded schedule instead of shaders/variants.json")
+    parser.add_argument("--dev", action="store_true",
+                        help="iteration preset: dxbc only, -O1, do not write shaders/manifest.json")
+    parser.add_argument("--backends", default="",
+                        help="execution backend filter, e.g. 'dxbc' or 'dxbc,spirv'")
+    parser.add_argument("--optimization-override", type=int, choices=range(4), default=None,
+                        help="override plan task optimization during execution (dev iteration)")
+    parser.add_argument("--variant-whitelist", type=Path,
+                        help="variant whitelist JSON (default: shaders/variant_whitelist.json if present)")
     args = parser.parse_args()
+    if args.dev:
+        if not args.backends:
+            args.backends = "dxbc"
+        if args.optimization_override is None:
+            args.optimization_override = 1
+        args.no_manifest = True
     plan_only = args.dump_plan is not None or args.plan_check is not None
     if args.dump_plan is not None and args.plan_check is not None:
         print("--dump-plan and --plan-check are mutually exclusive", file=sys.stderr)
@@ -623,6 +880,18 @@ def main() -> int:
     if args.execute_plan is not None and plan_only:
         print("--execute-plan cannot be combined with --dump-plan/--plan-check", file=sys.stderr)
         return 1
+    if plan_only and (args.backends or args.optimization_override is not None):
+        print("--backends/--optimization-override/--dev cannot be combined with "
+              "--dump-plan/--plan-check", file=sys.stderr)
+        return 1
+    backend_filter: Optional[Set[str]] = None
+    if args.backends:
+        names = [part.strip() for part in re.split(r"[,;]", args.backends) if part.strip()]
+        unknown = [name for name in names if name not in BACKENDS]
+        if unknown or not names:
+            print(f"--backends: unknown backend(s) {unknown}", file=sys.stderr)
+            return 1
+        backend_filter = set(names)
     if args.jobs < 1:
         print("--jobs must be at least 1", file=sys.stderr)
         return 1
@@ -652,6 +921,18 @@ def main() -> int:
             args.execute_plan = default_plan
             print(f"shader plan: executing {default_plan} "
                   "(use --no-plan for the legacy schedule)")
+    whitelist_path = args.variant_whitelist
+    if whitelist_path is None:
+        default_whitelist = root / "shaders" / "variant_whitelist.json"
+        whitelist_path = default_whitelist if default_whitelist.is_file() else None
+    elif not whitelist_path.is_file():
+        print(f"variant whitelist not found: {whitelist_path}", file=sys.stderr)
+        return 1
+    try:
+        variant_whitelist = load_variant_whitelist(whitelist_path)
+    except ValueError as error:
+        print(f"variant whitelist: {error}", file=sys.stderr)
+        return 1
     shaderc = args.shaderc.resolve() if args.shaderc is not None else Path()
     bgfx_src = args.bgfx_src.resolve() if args.bgfx_src is not None else Path()
     if not plan_only and not shaderc.exists():
@@ -659,7 +940,8 @@ def main() -> int:
         return 1
 
     global _BUILD_TIMEOUT, _OPTIMIZATION, _PROGRESS_ENABLED, _ONLY_FILTER, _WRITE_MANIFEST
-    global _RETRIES, _BUILD_LOCK, _PLAN_ONLY
+    global _RETRIES, _BUILD_LOCK, _PLAN_ONLY, _BACKEND_FILTER, _OPTIMIZATION_OVERRIDE
+    global _VARIANT_WHITELIST
     _BUILD_TIMEOUT = args.timeout if args.timeout > 0 else None
     _OPTIMIZATION = args.optimization
     _RETRIES = args.retries
@@ -667,10 +949,22 @@ def main() -> int:
     _ONLY_FILTER = args.only
     _WRITE_MANIFEST = not args.no_manifest and not plan_only
     _PLAN_ONLY = plan_only
+    _BACKEND_FILTER = backend_filter
+    _OPTIMIZATION_OVERRIDE = args.optimization_override
+    _VARIANT_WHITELIST = variant_whitelist
+    if args.dev:
+        print("shader build: dev preset (dxbc only, O1, manifest not written)", flush=True)
+    elif args.optimization_override is not None and args.optimization_override < 3:
+        print(f"warning: shader build optimization override is O{args.optimization_override}, "
+              "not release O3", file=sys.stderr)
     _PLAN.clear()
+    _SLOWEST.clear()
     if not plan_only:
         _BUILD_LOCK = acquire_build_lock(root)
         atexit.register(_BUILD_LOCK.close)
+        orphaned = clean_orphan_temp_outputs(root)
+        if orphaned:
+            print(f"shader build: removed {orphaned} orphan temp output(s)", flush=True)
     started_at = time.monotonic()
 
     if args.execute_plan is not None:
@@ -726,6 +1020,10 @@ def main() -> int:
         bindless_forward_fragments = []
         bindless_forward_buffer_fragments = []
         for mask in range(1 << 2):
+            if not variant_allowed("bindlessForward", mask):
+                bindless_forward_fragments.append("")
+                bindless_forward_buffer_fragments.append("")
+                continue
             fragment = backend_root / f"forward_bindless.fs.{mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward_bindless.fs.sc",
                            fragment, "fragment", backend,
@@ -744,6 +1042,10 @@ def main() -> int:
         forward_fragments = []
         forward_buffer_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("forward", mask):
+                forward_fragments.append("")
+                forward_buffer_fragments.append("")
+                continue
             fragment = backend_root / f"forward.fs.{mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward.fs.sc",
                            fragment, "fragment", backend, variant_defines(mask) + ["HBG_SHADOW_POINT_SAMPLER=1", "HBG_CONTACT_SHADOW_TEXTURE=1"],
@@ -765,6 +1067,11 @@ def main() -> int:
         ]
         for hasMaps in (False, True):
             for doubleSided in (False, True):
+                mask = (1 if doubleSided else 0) | (2 if hasMaps else 0)
+                if not variant_allowed("forwardAdvanced", mask):
+                    forward_advanced_fragments.append("")
+                    forward_advanced_buffer_fragments.append("")
+                    continue
                 suffix = ("_nomap" if not hasMaps else "") + ("_ds" if doubleSided else "")
                 defines = advanced_defines + (["DOUBLE_SIDED=1"] if doubleSided else [])
                 if hasMaps:
@@ -790,6 +1097,9 @@ def main() -> int:
 
         baked_gi_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("bakedGI", mask):
+                baked_gi_fragments.append("")
+                continue
             fragment = backend_root / f"baked_gi.fs.{mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/baked_gi.fs.sc",
                            fragment, "fragment", backend, variant_defines(mask), args.force,
@@ -798,6 +1108,9 @@ def main() -> int:
 
         prepass_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("prepass", mask):
+                prepass_fragments.append("")
+                continue
             fragment = backend_root / f"prepass.fs.{mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/prepass.fs.sc",
                            fragment, "fragment", backend, variant_defines(mask), args.force,
@@ -806,12 +1119,18 @@ def main() -> int:
 
         gbuffer_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("gbuffer", mask):
+                gbuffer_fragments.append("")
+                continue
             fragment = backend_root / f"gbuffer.fs.{mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer.fs.sc",
                            fragment, "fragment", backend, variant_defines(mask), args.force,
                            newest_input)
             gbuffer_fragments.append(fragment.relative_to(root / "shaders").as_posix())
         for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("gbuffer", mask):
+                gbuffer_fragments.append("")
+                continue
             fragment = backend_root / f"gbuffer.fs.{16 + mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer.fs.sc",
                            fragment, "fragment", backend,
@@ -825,12 +1144,18 @@ def main() -> int:
 
         gbuffer_decals_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("gbufferDecals", mask):
+                gbuffer_decals_fragments.append("")
+                continue
             fragment = backend_root / f"gbuffer_decals.fs.{mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer.fs.sc",
                            fragment, "fragment", backend, variant_defines(mask) + ["HAS_DECALS=1"],
                            args.force, newest_input)
             gbuffer_decals_fragments.append(fragment.relative_to(root / "shaders").as_posix())
         for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("gbufferDecals", mask):
+                gbuffer_decals_fragments.append("")
+                continue
             fragment = backend_root / f"gbuffer_decals.fs.{16 + mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/gbuffer.fs.sc",
                            fragment, "fragment", backend,
@@ -1044,11 +1369,23 @@ def main() -> int:
                        depth_pyramid_compute, "compute", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/depth_pyramid_max_compute.cs.sc",
                        depth_pyramid_max_compute, "compute", backend, [], args.force, newest_input)
+        probe_convolve_compute = backend_root / "probe_convolve.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/probe_convolve.cs.sc",
+                       probe_convolve_compute, "compute", backend, [], args.force, newest_input)
 
         sky_fragment = backend_root / "sky.fs.bin"
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sky.fs.sc",
                        sky_fragment, "fragment", backend, [], args.force, newest_input)
 
+        fog_voxelization_compute = backend_root / "fog_voxelization.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/fog_voxelization.cs.sc",
+                       fog_voxelization_compute, "compute", backend, [], args.force, newest_input)
+        volumetric_lighting_compute = backend_root / "volumetric_lighting.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/volumetric_lighting.cs.sc",
+                       volumetric_lighting_compute, "compute", backend, [], args.force, newest_input)
+        volumetric_lighting_filtering_compute = backend_root / "volumetric_lighting_filtering.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/volumetric_lighting_filtering.cs.sc",
+                       volumetric_lighting_filtering_compute, "compute", backend, [], args.force, newest_input)
         volumetric_fog_fragment = backend_root / "volumetric_fog.fs.bin"
         volumetric_fog_buffer_fragment = backend_root / "volumetric_fog_buffer.fs.bin"
         volumetric_fog_composite_fragment = backend_root / "volumetric_fog_composite.fs.bin"
@@ -1069,6 +1406,7 @@ def main() -> int:
         debug_shadow_atlas_fragment = backend_root / "debug_shadow_atlas.fs.bin"
         debug_color_fragment = backend_root / "debug_color.fs.bin"
         debug_lightmap_fragment = backend_root / "debug_lightmap.fs.bin"
+        debug_reflection_probe_fragment = backend_root / "debug_reflection_probe.fs.bin"
         debug_ssao_fragment = backend_root / "debug_ssao.fs.bin"
         debug_ssr_fragment = backend_root / "debug_ssr.fs.bin"
         debug_decals_fragment = backend_root / "debug_decals.fs.bin"
@@ -1094,6 +1432,8 @@ def main() -> int:
                        debug_color_fragment, "fragment", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_lightmap.fs.sc",
                        debug_lightmap_fragment, "fragment", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_reflection_probe.fs.sc",
+                       debug_reflection_probe_fragment, "fragment", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_ssao.fs.sc",
                        debug_ssao_fragment, "fragment", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_ssr.fs.sc",
@@ -1155,16 +1495,23 @@ def main() -> int:
         debug_albedo_fragments = []
         debug_roughness_fragments = []
         for mask in range(1 << len(VARIANT_BITS)):
-            albedo_fragment = backend_root / f"debug_albedo.fs.{mask}.bin"
-            roughness_fragment = backend_root / f"debug_roughness.fs.{mask}.bin"
-            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_material.fs.sc",
-                           albedo_fragment, "fragment", backend, variant_defines(mask), args.force,
-                           newest_input)
-            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_material.fs.sc",
-                           roughness_fragment, "fragment", backend, variant_defines(mask) + ["DEBUG_ROUGHNESS=1"],
-                           args.force, newest_input)
-            debug_albedo_fragments.append(albedo_fragment.relative_to(root / "shaders").as_posix())
-            debug_roughness_fragments.append(roughness_fragment.relative_to(root / "shaders").as_posix())
+            if variant_allowed("debugAlbedo", mask):
+                albedo_fragment = backend_root / f"debug_albedo.fs.{mask}.bin"
+                compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_material.fs.sc",
+                               albedo_fragment, "fragment", backend, variant_defines(mask), args.force,
+                               newest_input)
+                debug_albedo_fragments.append(albedo_fragment.relative_to(root / "shaders").as_posix())
+            else:
+                debug_albedo_fragments.append("")
+            if variant_allowed("debugRoughness", mask):
+                roughness_fragment = backend_root / f"debug_roughness.fs.{mask}.bin"
+                compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/debug_material.fs.sc",
+                               roughness_fragment, "fragment", backend,
+                               variant_defines(mask) + ["DEBUG_ROUGHNESS=1"], args.force, newest_input)
+                debug_roughness_fragments.append(
+                    roughness_fragment.relative_to(root / "shaders").as_posix())
+            else:
+                debug_roughness_fragments.append("")
 
         tonemap_vertex = backend_root / "tonemap.vs.bin"
         tonemap_fragment = backend_root / "tonemap.fs.bin"
@@ -1291,6 +1638,9 @@ def main() -> int:
                        shadow_instanced_vertex, "vertex", backend, [], args.force, newest_input,
                        shadow_instanced_varying_def)
         for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("shadow", mask):
+                shadow_fragments.append("")
+                continue
             fragment = backend_root / f"shadowcaster.fs.{mask}.bin"
             compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/shadowcaster.fs.sc",
                            fragment, "fragment", backend, variant_defines(mask), args.force,
@@ -1341,6 +1691,55 @@ def main() -> int:
                        wireframe_vertex, "vertex", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/wireframe.fs.sc",
                        wireframe_fragment, "fragment", backend, [], args.force, newest_input)
+
+        sprite_varying_def = root / "shaders/include/sprite_varying.def.sc"
+        sprite_vertex = backend_root / "sprite.vs.bin"
+        sprite_fragment = backend_root / "sprite.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite.vs.sc",
+                       sprite_vertex, "vertex", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite.fs.sc",
+                       sprite_fragment, "fragment", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        planar_varying_def = root / "shaders/include/planar_light_varying.def.sc"
+        sprite_planar_lit_vertex = backend_root / "sprite_planar_lit.vs.bin"
+        sprite_planar_lit_fragment = backend_root / "sprite_planar_lit.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite_planar_lit.vs.sc",
+                       sprite_planar_lit_vertex, "vertex", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite_planar_lit.fs.sc",
+                       sprite_planar_lit_fragment, "fragment", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        sprite_planar_normal_vertex = backend_root / "sprite_planar_normal.vs.bin"
+        sprite_planar_normal_fragment = backend_root / "sprite_planar_normal.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite_planar_normal.vs.sc",
+                       sprite_planar_normal_vertex, "vertex", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/sprite_planar_normal.fs.sc",
+                       sprite_planar_normal_fragment, "fragment", backend, [], args.force, newest_input,
+                       sprite_varying_def)
+        planar_light_vertex = backend_root / "planar_light.vs.bin"
+        planar_light_fragment = backend_root / "planar_light.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_light.vs.sc",
+                       planar_light_vertex, "vertex", backend, [], args.force, newest_input,
+                       planar_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_light.fs.sc",
+                       planar_light_fragment, "fragment", backend, [], args.force, newest_input,
+                       planar_varying_def)
+        planar_light_volume_vertex = backend_root / "planar_light_volume.vs.bin"
+        planar_light_volume_fragment = backend_root / "planar_light_volume.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_light_volume.vs.sc",
+                       planar_light_volume_vertex, "vertex", backend, [], args.force, newest_input,
+                       planar_varying_def)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_light_volume.fs.sc",
+                       planar_light_volume_fragment, "fragment", backend, [], args.force, newest_input,
+                       planar_varying_def)
+        planar_shadow_vertex = backend_root / "planar_shadow.vs.bin"
+        planar_shadow_fragment = backend_root / "planar_shadow.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_shadow.vs.sc",
+                       planar_shadow_vertex, "vertex", backend, [], args.force, newest_input)
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/planar_shadow.fs.sc",
+                       planar_shadow_fragment, "fragment", backend, [], args.force, newest_input)
 
         ui_vertex = backend_root / "imgui.vs.bin"
         ui_fragment = backend_root / "imgui.fs.bin"
@@ -1728,9 +2127,21 @@ def main() -> int:
             "depthPyramidMaxCompute": {
                 "compute": depth_pyramid_max_compute.relative_to(root / "shaders").as_posix(),
             },
+            "probeConvolveCompute": {
+                "compute": probe_convolve_compute.relative_to(root / "shaders").as_posix(),
+            },
             "sky": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": sky_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "fogVoxelization": {
+                "compute": fog_voxelization_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "volumetricLighting": {
+                "compute": volumetric_lighting_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "volumetricLightingFiltering": {
+                "compute": volumetric_lighting_filtering_compute.relative_to(root / "shaders").as_posix(),
             },
             "volumetricFog": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
@@ -1777,6 +2188,10 @@ def main() -> int:
             "debugLightmap": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": debug_lightmap_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "debugReflectionProbe": {
+                "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": debug_reflection_probe_fragment.relative_to(root / "shaders").as_posix(),
             },
             "debugSsao": {
                 "vertex": depth_pyramid_vertex.relative_to(root / "shaders").as_posix(),
@@ -1857,6 +2272,34 @@ def main() -> int:
                 "vertex": wireframe_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": wireframe_fragment.relative_to(root / "shaders").as_posix(),
             },
+            "sprite": {
+                "vertex": sprite_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": sprite_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "spritePlanarLit": {
+                "vertex": sprite_planar_lit_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": sprite_planar_lit_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "spritePlanarNormal": {
+                "vertex": sprite_planar_normal_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": sprite_planar_normal_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "planarLight": {
+                "vertex": planar_light_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": planar_light_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "planarLightVolume": {
+                "vertex": planar_light_volume_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": planar_light_volume_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "planarShadow": {
+                "vertex": planar_shadow_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": planar_shadow_fragment.relative_to(root / "shaders").as_posix(),
+            },
+            "planarShadowVolume": {
+                "vertex": planar_shadow_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": planar_shadow_fragment.relative_to(root / "shaders").as_posix(),
+            },
             "ui": {
                 "vertex": ui_vertex.relative_to(root / "shaders").as_posix(),
                 "fragment": ui_fragment.relative_to(root / "shaders").as_posix(),
@@ -1913,6 +2356,7 @@ def main() -> int:
         scheduled = _PROGRESS["scheduled"]
     print(f"shader build summary: {scheduled} variants, {compiled} compiled, {cached} cached, "
           f"{failed} failed, {elapsed:.1f}s")
+    print_slowest()
 
     if _FAILURES:
         for failure in _FAILURES:

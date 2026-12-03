@@ -7,7 +7,9 @@
 #include "gfx/state.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 #ifndef HBG_BGFX_EXAMPLE_SHADERS
@@ -51,6 +53,125 @@ const char* shaderSubdirectory(bgfx::RendererType::Enum type) {
     default:
         return nullptr;
     }
+}
+
+bool runGfx3DTest(gfx::ResourceManager& resources, const char* shaderSubdir) {
+    const bgfx::Caps* caps = bgfx::getCaps();
+    const bgfx::RendererType::Enum renderer = bgfx::getRendererType();
+    const bool required = renderer == bgfx::RendererType::Direct3D11 || renderer == bgfx::RendererType::Vulkan;
+    const bool supported =
+        caps != nullptr && (caps->supported & BGFX_CAPS_COMPUTE) != 0 &&
+        (caps->supported & BGFX_CAPS_IMAGE_RW) != 0 && caps->limits.maxTextureSize >= 4 &&
+        (caps->formats[bgfx::TextureFormat::RGBA16F] & BGFX_CAPS_FORMAT_TEXTURE_3D) != 0 &&
+        (caps->formats[bgfx::TextureFormat::RGBA16F] & BGFX_CAPS_FORMAT_TEXTURE_IMAGE_WRITE) != 0 &&
+        (caps->formats[bgfx::TextureFormat::RGBA8] & BGFX_CAPS_FORMAT_TEXTURE_IMAGE_WRITE) != 0;
+    if (!supported) {
+        if (required) {
+            HBG_LOGE("gfx 3D test: backend lacks 3D texture/image write support");
+            return false;
+        }
+        HBG_LOGW("gfx 3D test: unsupported backend; skipping");
+        return true;
+    }
+
+    const std::string testShaderRoot =
+        std::string(HBG_SHADER_ROOT[0] != '\0' ? HBG_SHADER_ROOT : ".") + "/../tests/shaders/build/" + shaderSubdir;
+    const std::string writePath = testShaderRoot + "/gfx_3d_write.cs.bin";
+    const std::string samplePath = testShaderRoot + "/gfx_3d_sample.cs.bin";
+    if (!std::filesystem::exists(writePath) || !std::filesystem::exists(samplePath)) {
+        HBG_LOGW("gfx 3D test: test shaders missing in '{}'; run tools/build_gfx3d_test_shaders.py",
+                 testShaderRoot);
+        return true;
+    }
+
+    gfx::TextureDesc voxelDesc;
+    voxelDesc.width = 4;
+    voxelDesc.height = 4;
+    voxelDesc.depth = 4;
+    voxelDesc.is3D = true;
+    voxelDesc.format = gfx::TextureFormat::RGBA16F;
+    voxelDesc.computeWrite = true;
+    voxelDesc.flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
+    voxelDesc.name = "gfx3d.voxels";
+    const gfx::TextureHandle voxels = resources.createTexture(voxelDesc);
+
+    gfx::TextureDesc resultDesc;
+    resultDesc.width = 4;
+    resultDesc.height = 4;
+    resultDesc.format = gfx::TextureFormat::RGBA8;
+    resultDesc.computeWrite = true;
+    resultDesc.name = "gfx3d.result";
+    const gfx::TextureHandle result = resources.createTexture(resultDesc);
+
+    gfx::TextureDesc readbackDesc;
+    readbackDesc.width = 4;
+    readbackDesc.height = 4;
+    readbackDesc.format = gfx::TextureFormat::RGBA8;
+    readbackDesc.flags = BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK;
+    readbackDesc.name = "gfx3d.readback";
+    const gfx::TextureHandle readback = resources.createTexture(readbackDesc);
+
+    const gfx::UniformHandle voxelSampler =
+        resources.createUniform({"s_voxels", gfx::UniformType::Sampler, 1});
+    const gfx::ProgramHandle writeProgram =
+        resources.createComputeProgramFromFiles(writePath, "gfx3d write");
+    const gfx::ProgramHandle sampleProgram =
+        resources.createComputeProgramFromFiles(samplePath, "gfx3d sample");
+    if (!voxels.valid() || !result.valid() || !readback.valid() || !voxelSampler.valid() ||
+        !writeProgram.valid() || !sampleProgram.valid()) {
+        HBG_LOGE("gfx 3D test: resource or compute program creation failed");
+        return false;
+    }
+
+    gfx::Encoder encoder(resources);
+    encoder.setImage(0, voxels, 0, bgfx::Access::Write, gfx::TextureFormat::RGBA16F);
+    encoder.dispatch(3, writeProgram, 1, 1, 1);
+    encoder.setTexture(0, voxelSampler, voxels);
+    encoder.setImage(1, result, 0, bgfx::Access::Write, gfx::TextureFormat::RGBA8);
+    encoder.dispatch(4, sampleProgram, 1, 1, 1);
+    bgfx::frame();
+    resources.endFrame();
+
+    bgfx::setViewRect(5, 0, 0, 4, 4);
+    bgfx::blit(5,
+               {.handle = resources.native(readback), .width = 4, .height = 4},
+               {.handle = resources.native(result), .width = 4, .height = 4});
+    bgfx::touch(5);
+
+    std::array<uint8_t, 4 * 4 * 4> pixels{};
+    const uint32_t expectedFrame = bgfx::read({.handle = resources.native(readback), .width = 4, .height = 4},
+                                              pixels.data());
+    if (expectedFrame == 0) {
+        HBG_LOGE("gfx 3D test: readback request failed");
+        return false;
+    }
+    uint32_t currentFrame = bgfx::frame();
+    resources.endFrame();
+    while (currentFrame < expectedFrame) {
+        currentFrame = bgfx::frame();
+        resources.endFrame();
+    }
+
+    bool ok = true;
+    for (uint16_t y = 0; y < 4; ++y) {
+        for (uint16_t x = 0; x < 4; ++x) {
+            const float value = (static_cast<float>(x) + static_cast<float>(y) * 4.0f + 17.0f) / 65.0f;
+            const int expected = static_cast<int>(std::lround(value * 255.0f));
+            const int actual = pixels[(static_cast<std::size_t>(y) * 4 + x) * 4];
+            if (std::abs(expected - actual) > 1) {
+                HBG_LOGE("gfx 3D test: mismatch at ({}, {}): expected {} got {}", x, y, expected, actual);
+                ok = false;
+            }
+        }
+    }
+
+    resources.destroyProgram(sampleProgram);
+    resources.destroyProgram(writeProgram);
+    resources.destroyUniform(voxelSampler);
+    resources.destroyTexture(readback);
+    resources.destroyTexture(result);
+    resources.destroyTexture(voxels);
+    return ok;
 }
 
 } // namespace
@@ -270,6 +391,7 @@ bool runGfxTest(gfx::ResourceManager& resources, uint16_t width, uint16_t height
     resources.endFrame();
 
     const bool computeRan = exposureProgram.valid();
+    const bool gfx3DOk = shaderSubdir != nullptr ? runGfx3DTest(resources, shaderSubdir) : true;
     resources.destroyFrameBuffer(offscreen);
     resources.destroyBuffer(indices);
     resources.destroyBuffer(vertices);
@@ -296,9 +418,9 @@ bool runGfxTest(gfx::ResourceManager& resources, uint16_t width, uint16_t height
         return false;
     }
 
-    HBG_LOGI("M0.2 gfx resource test passed (draw={}, compute={})", drewCube,
-             computeRan ? "true" : "false");
-    return true;
+    HBG_LOGI("M0.2 gfx resource test passed (draw={}, compute={}, gfx3d={})", drewCube,
+             computeRan ? "true" : "false", gfx3DOk ? "true" : "false");
+    return gfx3DOk;
 }
 
 } // namespace hbg

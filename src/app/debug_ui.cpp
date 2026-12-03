@@ -394,6 +394,11 @@ void DebugUI::beginFrame(const WindowInput& input, uint16_t width, uint16_t heig
     }
 
     ImGui::NewFrame();
+#if defined(IMGUI_HAS_DOCK)
+    if (m_dockingEnabled) {
+        ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+    }
+#endif
     m_profiler.update(deltaSeconds);
 
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) {
@@ -413,6 +418,10 @@ void DebugUI::beginFrame(const WindowInput& input, uint16_t width, uint16_t heig
     if (m_visible) {
         drawPanel();
     }
+    if (m_editorPanel) {
+        m_editorPanel();
+    }
+    m_wantsMouseCapture = io.WantCaptureMouse;
     m_settings.showPanel = m_visible;
 }
 

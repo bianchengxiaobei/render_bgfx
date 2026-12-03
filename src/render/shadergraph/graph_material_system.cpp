@@ -122,6 +122,7 @@ bool GraphMaterialSystem::init(gfx::ResourceManager& resources, RenderScene& sce
         }
         Runtime& runtime = m_materials[materialIndex];
         runtime.path = resolvePath(material, scene);
+        runtime.feedbackId = materialIndex < 255u ? static_cast<uint32_t>(materialIndex) + 1u : 0u;
         std::string loadError;
         runtime.asset = loadAsset(runtime.path, loadError);
         if (runtime.asset == nullptr) {
@@ -133,7 +134,7 @@ bool GraphMaterialSystem::init(gfx::ResourceManager& resources, RenderScene& sce
             runtime.asset.reset();
             continue;
         }
-        if (!configureRuntime(runtime, material, scene, loadError)) {
+        if (!configureRuntime(runtime, material, scene, loadError, runtime.feedbackId)) {
             HBG_LOGE("graph material '{}': {}", material.name, loadError);
             destroyRuntime(runtime);
             continue;
@@ -216,7 +217,9 @@ void GraphMaterialSystem::poll(gfx::ResourceManager& resources, RenderScene& sce
         Runtime updated;
         updated.path = runtime.path;
         updated.asset = replacement;
-        if (!configureRuntime(updated, scene.materials[materialIndex], scene, error)) {
+        updated.feedbackId = runtime.feedbackId;
+        if (!configureRuntime(updated, scene.materials[materialIndex], scene, error,
+                              runtime.feedbackId)) {
             if (m_failedReloads.emplace(key, true).second) {
                 HBG_LOGW("graph material '{}': hot reload binding failed, keeping previous asset: {}",
                          scene.materials[materialIndex].name, error);
@@ -248,6 +251,100 @@ void GraphMaterialSystem::poll(gfx::ResourceManager& resources, RenderScene& sce
 
 bool GraphMaterialSystem::hasMaterial(uint32_t materialIndex) const {
     return materialIndex < m_materials.size() && m_materials[materialIndex].enabled;
+}
+
+bool GraphMaterialSystem::hasVirtualTextureMaterials() const {
+    for (const Runtime& runtime : m_materials) {
+        if (runtime.enabled && runtime.asset != nullptr &&
+            (runtime.asset->requiredFeatureMask() & graph::kGraphFeatureVirtualTexture) != 0u &&
+            runtime.binding != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t GraphMaterialSystem::applyVirtualTextureFeedback(const uint8_t* pixels, uint16_t width,
+                                                         uint16_t height) {
+    return applyVirtualTextureFeedback(pixels, nullptr, nullptr, width, height);
+}
+
+uint32_t GraphMaterialSystem::applyVirtualTextureFeedback(const uint8_t* pixels,
+                                                         const uint8_t* secondaryPixels,
+                                                         uint16_t width, uint16_t height) {
+    return applyVirtualTextureFeedback(pixels, secondaryPixels, nullptr, width, height);
+}
+
+uint32_t GraphMaterialSystem::applyVirtualTextureFeedback(const uint8_t* pixels,
+                                                         const uint8_t* secondaryPixels,
+                                                         const uint8_t* tertiaryPixels,
+                                                         uint16_t width, uint16_t height) {
+    if (pixels == nullptr || width == 0 || height == 0) {
+        return 0;
+    }
+    std::unordered_map<uint32_t, Runtime*> byFeedbackId;
+    for (Runtime& runtime : m_materials) {
+        if (runtime.enabled && runtime.asset != nullptr && runtime.binding != nullptr &&
+            runtime.feedbackId != 0u &&
+            (runtime.asset->requiredFeatureMask() & graph::kGraphFeatureVirtualTexture) != 0u) {
+            byFeedbackId[runtime.feedbackId] = &runtime;
+        }
+    }
+    if (byFeedbackId.empty()) {
+        HBG_LOGW("virtual texture feedback: no feedback bindings");
+        return 0;
+    }
+
+    uint32_t requests = 0;
+    const std::size_t pixelCount = static_cast<std::size_t>(width) * height;
+    const auto consumeFeedback = [&](const uint8_t* source) {
+        if (source == nullptr) {
+            return;
+        }
+        for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
+            const std::size_t offset = pixel * 4u;
+            const uint32_t feedbackId = source[offset + 3u];
+            if (feedbackId == 0u) {
+                continue;
+            }
+            const auto found = byFeedbackId.find(feedbackId);
+            if (found == byFeedbackId.end()) {
+                continue;
+            }
+            Runtime& runtime = *found->second;
+            const uint32_t pageX = source[offset + 0u];
+            const uint32_t pageY = source[offset + 1u];
+            const uint32_t mipAndStack = source[offset + 2u];
+            const uint32_t mip = mipAndStack & 0x0fu;
+            const uint32_t stack = mipAndStack >> 4u;
+            if (runtime.binding->requestVirtualTexturePage(stack, pageX, pageY, mip)) {
+                ++requests;
+            }
+        }
+    };
+    consumeFeedback(pixels);
+    consumeFeedback(secondaryPixels);
+    consumeFeedback(tertiaryPixels);
+    return requests;
+}
+
+void GraphMaterialSystem::flushVirtualTextureFeedback() {
+    uint32_t resident = 0;
+    uint32_t capacity = 0;
+    uint32_t evictions = 0;
+    for (Runtime& runtime : m_materials) {
+        if (runtime.enabled && runtime.binding != nullptr &&
+            runtime.binding->hasVirtualTexture()) {
+            runtime.binding->flushVirtualTexturePages();
+            resident += runtime.binding->virtualTextureResidentPages();
+            capacity += runtime.binding->virtualTextureStackCapacity();
+            evictions += runtime.binding->virtualTextureEvictions();
+        }
+    }
+    if (capacity != 0u) {
+        HBG_LOGI("virtual texture cache: resident={} capacity={} evictions={}", resident,
+                 capacity, evictions);
+    }
 }
 
 bool GraphMaterialSystem::isUnlit(uint32_t materialIndex) const {
@@ -348,15 +445,17 @@ std::filesystem::path GraphMaterialSystem::resolvePath(const asset::Material& ma
 }
 
 bool GraphMaterialSystem::configureRuntime(Runtime& runtime, asset::Material& material, const RenderScene& scene,
-                                           std::string& error) {
+                                           std::string& error, uint32_t feedbackId) {
     if (runtime.asset == nullptr) {
         error = "graph asset is missing";
         return false;
     }
     runtime.unlit = runtime.asset->target() == "unlit";
     runtime.variantKey = 0;
+    runtime.feedbackId = feedbackId;
     runtime.binding = std::make_unique<graph::GraphBinding>();
-    if (!runtime.binding->init(*m_resources, m_uniforms, *runtime.asset, material, scene, m_fallbacks, &error)) {
+    if (!runtime.binding->init(*m_resources, m_uniforms, *runtime.asset, material, scene, m_fallbacks, &error,
+                               feedbackId)) {
         runtime.binding.reset();
         return false;
     }
@@ -375,6 +474,7 @@ void GraphMaterialSystem::destroyRuntime(Runtime& runtime) {
     runtime.asset.reset();
     runtime.enabled = false;
     runtime.variantKey = 0;
+    runtime.feedbackId = 0;
 }
 
 } // namespace hbg::render

@@ -5,4 +5,6 @@ block Material {
     vec4 advanced0;          # clearCoat, clearCoatRoughness, transmission, thickness
     vec4 advanced1;          # anisotropy, anisotropyRotation, ior, iridescence
     vec4 advanced2;          # iridescenceThickness, subsurfaceMask, features bits, unused
+    vec4 advanced3;          # distortionScale, distortionVectorScale, distortionVectorBias, distortionBlurScale
+    vec4 advanced4;          # distortionBlurRemapMin, distortionBlurRemapMax, distortionEnabled, unused
 }

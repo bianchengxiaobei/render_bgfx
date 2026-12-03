@@ -4,8 +4,9 @@ block Fog {
     vec4 albedo;  # rgb=albedo
     vec4 params3; # x=directionalShadows, y=punctualLights, z=temporal, w=punctualShadows
     vec4 params4; # x=lowResWidth, y=lowResHeight, z=temporalHistoryWeight, w=historyValid
-    vec4 params5; # x=maxPunctualLights, y=temporalJitter, z=useCluster
+    vec4 params5; # x=maxPunctualLights, y=temporalJitter, z=useCluster, w=VBuffer log depth distribution
     vec4 params6; # x=localVolumeCount, y=localMaskCount, z=localVolumesEnabled, w=maxLocalVolumes
+    vec4 vbuffer; # x=VBuffer depth extent, y=flags (1 active, 2 filtered, 4 history), z=multiple scattering, w=frame index
     vec4 localObbRight[8]; # xyz=unit right, w=shape (0 box, 1 sphere)
     vec4 localObbUp[8]; # xyz=unit up, w=mask slot (-1 none)
     vec4 localObbExtents[8]; # xyz=half extents

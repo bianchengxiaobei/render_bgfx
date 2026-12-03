@@ -57,6 +57,7 @@ struct DrawListDesc {
     ShadowCasterFilter shadowCasterFilter = ShadowCasterFilter::All;
     bool frustumCull = true;
     bool requireLightmap = false;
+    std::uint32_t cullingMask = 0xffffffffu;
 };
 
 class DrawList {

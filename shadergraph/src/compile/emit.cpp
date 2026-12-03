@@ -1,4 +1,5 @@
 #include "compile_internal.h"
+#include "virtual_texture_hlsl.h"
 
 #include "nodes/switch_cases.h"
 #include "nodes/swizzle_mask.h"
@@ -156,6 +157,8 @@ class Emitter {
         const bool sceneDepth = usesSceneDepth();
         const bool fog = usesFog();
         const bool modelInverse = usesModelInverse();
+        const bool virtualTexture = usesVirtualTexture();
+        collectVirtualTextureFeedbackSlots();
         if (sceneDepth) {
             result.requiredFeatureMask |= kGraphFeatureSceneDepth;
         }
@@ -164,6 +167,9 @@ class Emitter {
         }
         if (fog) {
             result.requiredFeatureMask |= kGraphFeatureFog;
+        }
+        if (virtualTexture) {
+            result.requiredFeatureMask |= kGraphFeatureVirtualTexture;
         }
         int nextStage = 0;
         for (const PropertyInfo& property : m_properties.properties) {
@@ -231,6 +237,22 @@ class Emitter {
         }
         if (sceneDepth) {
             source << "SAMPLER2D(s_sceneDepth, " << sceneDepthStage << ");\n";
+        }
+        if (virtualTexture) {
+            source << "#define HBG_SG_VIRTUAL_TEXTURE 1\n";
+            source << "SAMPLER2DARRAY(s_sg_vtPageTable, 3);\n";
+            source << "SAMPLER2DARRAY(s_sg_vtPhysical, 4);\n";
+            source << "uniform vec4 u_sg_vtPageTableSize;\n";
+            source << "uniform vec4 u_sg_vtCacheSize;\n";
+            source << "uniform vec4 u_sg_vtLayerPageSizes[" << kMaxVirtualTextureCacheLayers
+                   << "];\n";
+            source << "uniform vec4 u_sg_vtFeedbackId;\n";
+            source << "static vec4 g_sg_vtFeedback = vec4(0.0, 0.0, 0.0, 0.0);\n";
+            source << "static vec4 g_sg_vtFeedbackSecondary = vec4(0.0, 0.0, 0.0, 0.0);\n";
+            source << "static vec4 g_sg_vtFeedbackTertiary = vec4(0.0, 0.0, 0.0, 0.0);\n";
+            source << "#if BGFX_SHADER_TYPE_FRAGMENT && defined(HBG_SG_VT_FEEDBACK)\n";
+            source << "#define gl_FragColor gl_FragData[1] = g_sg_vtFeedback, gl_FragData[2] = g_sg_vtFeedbackSecondary, gl_FragData[3] = g_sg_vtFeedbackTertiary, gl_FragData[0]\n";
+            source << "#endif\n";
         }
         source << "\n";
         source << "struct GraphSurfaceInputs\n{\n";
@@ -1013,27 +1035,7 @@ class Emitter {
     }
 
     void provideVirtualTextureSamplingHelpers() {
-        m_functions.provide(
-            "hbgSGVirtualTextureBiasLod",
-            "float hbgSGVirtualTextureBiasLod(vec2 uv, float bias)\n"
-            "{\n"
-            "#if BGFX_SHADER_TYPE_FRAGMENT\n"
-            "    float lod = max(0.0, log2(max(length(ddx(uv)), length(ddy(uv)))));\n"
-            "    return max(0.0, lod + bias);\n"
-            "#else\n"
-            "    return max(bias, 0.0);\n"
-            "#endif\n"
-            "}\n");
-        m_functions.provide(
-            "hbgSGVirtualTextureDerivativeLod",
-            "float hbgSGVirtualTextureDerivativeLod(vec2 dx, vec2 dy)\n"
-            "{\n"
-            "#if BGFX_SHADER_TYPE_FRAGMENT\n"
-            "    return max(0.0, log2(max(length(dx), length(dy))));\n"
-            "#else\n"
-            "    return 0.0;\n"
-            "#endif\n"
-            "}\n");
+        m_functions.provide("hbgSGVirtualTextureHelpers", kVirtualTextureHelpers);
     }
 
     void provideHDRDecodeHelper() {
@@ -4131,12 +4133,16 @@ class Emitter {
         if (outputIt == m_outputs.end()) {
             return;
         }
+        provideVirtualTextureSamplingHelpers();
         const std::string& uv = inputs.at(0);
         const std::string lodCalculation = source->lodCalculation;
-        const bool lowQuality = source->sampleQuality == "low";
-        if (lowQuality && (lodCalculation == "bias" || lodCalculation == "derivatives")) {
-            provideVirtualTextureSamplingHelpers();
-        }
+        const std::string addressMode =
+            source->addressMode == "clamp" ? "1.0"
+                                           : (source->addressMode == "mirror" ? "2.0" : "0.0");
+        const std::string globalBias =
+            source->enableGlobalMipBias && lodCalculation != "lod" ? "u_sg_globalMipBias.x"
+                                                                  : "0.0";
+        const bool lowQuality = source->sampleQuality == "low" || lodCalculation == "lod";
         for (int layer = 0; layer < kMaxVirtualTextureLayers; ++layer) {
             const auto output = outputIt->second.find(11 + layer);
             if (layer >= source->layers) {
@@ -4160,51 +4166,46 @@ class Emitter {
                 continue;
             }
             const std::string sampler = "s_sg_" + property->refName;
-            std::string sample;
-            if (lodCalculation == "lod") {
-                sample = "texture2DLod(" + sampler + ", " + uv + ", " + inputs.at(2) + ")";
-            } else if (lodCalculation == "bias") {
-                provideTextureSamplingHelpers();
-                const std::string bias = source->enableGlobalMipBias
-                                             ? "(" + inputs.at(3) +
-                                                   " + u_sg_globalMipBias.x)"
-                                             : inputs.at(3);
-                if (lowQuality) {
-                    sample = "texture2DLod(" + sampler + ", " + uv +
-                             ", hbgSGVirtualTextureBiasLod(" + uv + ", " + bias + "))";
-                } else {
-                    sample = "hbgSGSampleTexture2DBias(" + sampler + ", " + uv + ", " + bias +
-                             ")";
-                }
-            } else if (lodCalculation == "derivatives") {
-                provideTextureSamplingHelpers();
-                if (lowQuality) {
-                    const std::string lod = "hbgSGVirtualTextureDerivativeLod(" +
-                                            inputs.at(4) + ", " + inputs.at(5) + ")";
-                    const std::string biased =
-                        source->enableGlobalMipBias
-                            ? "max(0.0, " + lod + " + u_sg_globalMipBias.x)"
-                            : lod;
-                    sample = "texture2DLod(" + sampler + ", " + uv + ", " + biased + ")";
-                } else {
-                    const std::string dx = source->enableGlobalMipBias
-                                               ? "(" + inputs.at(4) +
-                                                     " * u_sg_globalMipBias.y)"
-                                               : inputs.at(4);
-                    const std::string dy = source->enableGlobalMipBias
-                                               ? "(" + inputs.at(5) +
-                                                     " * u_sg_globalMipBias.y)"
-                                               : inputs.at(5);
-                    sample = "hbgSGSampleTexture2DGrad(" + sampler + ", " + uv + ", " + dx +
-                             ", " + dy + ")";
-                }
-            } else if (source->enableGlobalMipBias) {
-                provideTextureSamplingHelpers();
-                sample = "hbgSGSampleTexture2DBias(" + sampler + ", " + uv +
-                         ", u_sg_globalMipBias.x)";
-            } else {
-                sample = "texture2D(" + sampler + ", " + uv + ")";
+            const uint32_t cacheLayer = texturePropertyIndex(property->refName);
+            const std::string layerPageSize =
+                "u_sg_vtLayerPageSizes[" + std::to_string(cacheLayer) + "]";
+            const std::string addressUv = applyTextureTransform(uv, transformFromProperty(*property));
+            const std::string sampleUv =
+                "hbgSGVirtualTextureAddressUv(" + addressUv + ", " + addressMode + ")";
+            std::string dx = "ddx(" + sampleUv + ")";
+            std::string dy = "ddy(" + sampleUv + ")";
+            if (lodCalculation == "derivatives") {
+                dx = inputs.at(4);
+                dy = inputs.at(5);
             }
+            std::string lod;
+            if (lodCalculation == "lod") {
+                lod = inputs.at(2);
+            } else if (lodCalculation == "bias") {
+                lod = "hbgSGVirtualTextureBiasLod(" + sampleUv + ", " + inputs.at(3) + ", " +
+                      globalBias + ", " + layerPageSize + ")";
+            } else if (lodCalculation == "derivatives") {
+                lod = "hbgSGVirtualTextureDerivativeLod(" + dx + ", " + dy + ", " + globalBias +
+                      ", " + layerPageSize + ")";
+            } else {
+                lod = "hbgSGVirtualTextureAutomaticLod(" + sampleUv + ", " + globalBias +
+                      ", " + layerPageSize + ")";
+            }
+            const auto feedbackSlot = m_vtFeedbackSlots.find(node.id);
+            const uint32_t feedbackSlotValue =
+                feedbackSlot != m_vtFeedbackSlots.end() ? feedbackSlot->second : 0u;
+            const auto feedbackStack = m_vtFeedbackStacks.find(node.id);
+            const uint32_t feedbackStackValue =
+                feedbackStack != m_vtFeedbackStacks.end() ? feedbackStack->second : 0u;
+            const std::string sample =
+                "hbgSGVirtualTextureSample(s_sg_vtPageTable, s_sg_vtPhysical, " + sampleUv +
+                ", " + std::to_string(cacheLayer) + ".0, " + layerPageSize +
+                ", u_sg_vtCacheSize, " +
+                (source->noFeedback || layer != 0 ? "0.0" : "1.0") + ", " + lod + ", " +
+                (lowQuality ? "0.0" : "1.0") + ", " + dx + ", " + dy + ", " + addressUv + ", " +
+                addressMode + ", " + std::to_string(feedbackStackValue) +
+                ".0, gi.screenPos.xy, " + std::to_string(feedbackSlotValue) +
+                ".0, " + std::to_string(m_vtFeedbackCount) + ".0)";
             const std::string temp =
                 "t_vt_" + std::to_string(node.id) + "_" + std::to_string(layer);
             body << "    vec4 " << temp << " = " << sample << ";\n";
@@ -4258,6 +4259,62 @@ class Emitter {
         }
         if (type == "SampleTexture2DArray") {
             return settingBool(node, "enableGlobalMipBias", false);
+        }
+        return false;
+    }
+
+    static bool isTexturePropertyType(ValueType type) {
+        return type == ValueType::Texture2D || type == ValueType::Texture2DArray ||
+               type == ValueType::Texture3D || type == ValueType::Cubemap ||
+               type == ValueType::Gradient;
+    }
+
+    uint32_t texturePropertyIndex(std::string_view refName) const {
+        uint32_t index = 0;
+        for (const PropertyInfo& property : m_properties.properties) {
+            if (!isTexturePropertyType(property.type)) {
+                continue;
+            }
+            if (property.refName == refName) {
+                return index;
+            }
+            ++index;
+        }
+        return 0;
+    }
+
+    void collectVirtualTextureFeedbackSlots() {
+        m_vtFeedbackSlots.clear();
+        m_vtFeedbackStacks.clear();
+        m_vtFeedbackCount = 0;
+        std::map<std::string, uint32_t> stackIndices;
+        for (NodeId id : m_active.order) {
+            const NodeInstance* node = m_graph.findNode(id);
+            if (node == nullptr || nodeTypeKey(node->type) != "SampleVirtualTexture") {
+                continue;
+            }
+            const auto source = virtualTextureSource(m_graph, *node);
+            if (!source) {
+                continue;
+            }
+            const std::string key = source->propertyBacked
+                                        ? "property:" + source->name
+                                        : "node:" + std::to_string(source->node);
+            const auto stack = stackIndices.emplace(key, static_cast<uint32_t>(stackIndices.size()));
+            m_vtFeedbackStacks[id] = stack.first->second;
+            if (source->noFeedback) {
+                continue;
+            }
+            m_vtFeedbackSlots[id] = m_vtFeedbackCount++;
+        }
+    }
+
+    bool usesVirtualTexture() const {
+        for (NodeId id : m_active.order) {
+            const NodeInstance* node = m_graph.findNode(id);
+            if (node != nullptr && nodeTypeKey(node->type) == "SampleVirtualTexture") {
+                return true;
+            }
         }
         return false;
     }
@@ -4659,6 +4716,9 @@ class Emitter {
     const KeywordSet& m_keywords;
     const VariantInfo& m_variant;
     std::map<NodeId, std::map<SlotId, std::string>> m_outputs;
+    std::map<NodeId, uint32_t> m_vtFeedbackSlots;
+    std::map<NodeId, uint32_t> m_vtFeedbackStacks;
+    uint32_t m_vtFeedbackCount = 0;
     FunctionRegistry m_functions;
     std::vector<Diagnostic> m_diagnostics;
 };

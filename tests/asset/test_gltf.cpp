@@ -75,6 +75,33 @@ constexpr char kUastcAlphaKtx2Hex[] =
     "60000045020004031010193b44c06d8055d951101019bb45c06da057bc01c26d7c569c00c26d5c54d93844ccd9b845cc"
     "d9b901ced99900ce0900075002380238021c710812805dc02e33f7d43a2f";
 
+constexpr char kArrayEtc1sKtx2Hex[] =
+    "ab4b5458203230bb0d0a1a0a000000000100000008000000080000000000000002000000010000000400000001000000"
+    "b00000002c000000dc00000024000000000100000000000018010000000000001e020000000000000300000000000000"
+    "00000000000000001c02000000000000020000000000000000000000000000001a020000000000000200000000000000"
+    "00000000000000001802000000000000020000000000000000000000000000002c0000000000000002002800a3010200"
+    "03030000000000000000000000003f000000000000000000ffffffff1f0000004b545877726974657200426173697320"
+    "556e6976657273616c20312e35300000020002002a000000090000003100000000000000000000000000000001000000"
+    "000000000000000000000000010000000200000000000000000000000000000000000000010000000000000000000000"
+    "000000000100000001000000000000000000000000000000000000000100000000000000000000000000000001000000"
+    "010000000000000000000000000000000000000001000000000000000000000000000000010000000100000000000000"
+    "0000000020c044000000000000e2440430110000000000802420004c00080000000020060013000000000000082aacaa"
+    "aaaa525555550500c14400000000000012e1bf95003001000000000080300444091800000084ed974822100501600240"
+    "00000000001108000b010b010b011eb006";
+
+constexpr char kCubeUastcKtx2Hex[] =
+    "ab4b5458203230bb0d0a1a0a000000000100000008000000080000000000000000000000060000000400000002000000"
+    "b00000002c000000dc0000002400000000000000000000000000000000000000c3010000000000004b00000000000000"
+    "800100000000000082010000000000004100000000000000600000000000000041010000000000004100000000000000"
+    "60000000000000000001000000000000410000000000000060000000000000002c0000000000000002002800a6010200"
+    "03030000000000000000000000007f000000000000000000ffffffff1f0000004b545877726974657200426173697320"
+    "556e6976657273616c20312e3530000028b52ffd2060c501006402f71f00e01f7a0017e01fe01f020f00e0ff1f02e001"
+    "f7ff1fe01f7ce0ffff1f04ef1fe0ff1f7c0600536d0d7619ca1440cccc6d0a600428b52ffd2060c501006402f71f00e0"
+    "1f7a0017e01fe01f020f00e0ff1f02e001f7ff1fe01f7ce0ffff1f04ef1fe0ff1f7c0600536d0d7619ca1440cccc6d0a"
+    "600428b52ffd2060c501006402f71f00e01f7a0017e01fe01f020f00e0ff1f02e001f7ff1fe01f7ce0ffff1f04ef1fe0"
+    "ff1f7c0600536d0d7619ca1440cccc6d0a600428b52ffd6080000d0200c402f71f00e01f7a0017e01fe01f020f00e0ff"
+    "1f02e001f7ff1fe01f7c0f0017e0ffff1f04ef01f71fe0ff1f7ce00720c0e3013e4d4fde93f769ce694d04053702";
+
 uint8_t hexValue(char value) {
     if (value >= '0' && value <= '9') {
         return static_cast<uint8_t>(value - '0');
@@ -220,6 +247,58 @@ std::vector<uint8_t> makeKtx2Rgba8Mips() {
                 pixels[offset + 1] = static_cast<uint8_t>(x * 16u);
                 pixels[offset + 2] = static_cast<uint8_t>(y * 16u);
                 pixels[offset + 3] = 255;
+            }
+        }
+    }
+
+    bx::MemoryBlock block(&allocator);
+    bx::MemoryWriter writer(&block);
+    bimg::imageWriteKtx2(&writer, *image, image->m_data, image->m_size, &error);
+    const auto* data = static_cast<const uint8_t*>(block.more());
+    std::vector<uint8_t> result;
+    if (data != nullptr && block.getSize() > 0) {
+        result.assign(data, data + block.getSize());
+    }
+    bimg::imageFree(image);
+    return result;
+}
+
+std::vector<uint8_t> makeKtx2Layered(bimg::TextureFormat::Enum format, uint32_t width,
+                                     uint32_t height, uint32_t depth, uint32_t layers,
+                                     bool cubeMap, bool mips) {
+    bx::DefaultAllocator allocator;
+    bx::Error error;
+    bimg::ImageContainer* image = bimg::imageAlloc(&allocator, format, width, height, depth,
+                                                   layers, cubeMap, mips);
+    if (image == nullptr) {
+        return {};
+    }
+
+    if (format == bimg::TextureFormat::RGBA8) {
+        const uint32_t sides = std::max<uint32_t>(layers, 1u) * (cubeMap ? 6u : 1u);
+        for (uint32_t side = 0; side < sides; ++side) {
+            for (uint8_t level = 0; level < image->m_numMips; ++level) {
+                bimg::ImageMip mip;
+                if (!bimg::imageGetRawData(*image, side, level, image->m_data, image->m_size,
+                                           mip)) {
+                    bimg::imageFree(image);
+                    return {};
+                }
+                uint8_t* pixels = const_cast<uint8_t*>(mip.m_data);
+                for (uint32_t z = 0; z < mip.m_depth; ++z) {
+                    for (uint32_t y = 0; y < mip.m_height; ++y) {
+                        for (uint32_t x = 0; x < mip.m_width; ++x) {
+                            const std::size_t offset =
+                                ((static_cast<std::size_t>(z) * mip.m_height + y) * mip.m_width +
+                                 x) *
+                                4u;
+                            pixels[offset + 0] = static_cast<uint8_t>(32u + side * 40u);
+                            pixels[offset + 1] = static_cast<uint8_t>(x * 16u);
+                            pixels[offset + 2] = static_cast<uint8_t>(y * 16u);
+                            pixels[offset + 3] = 255;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1946,10 +2025,16 @@ TEST_CASE("scene sidecar loads static reflection probe data and textures") {
             "position": [1.0, 2.0, 3.0],
             "rotation": [0.0, 90.0, 0.0],
             "boxExtents": [2.0, 3.0, 4.0],
+            "proxyShape": "sphere",
             "blendDistance": 1.5,
-            "intensity": 0.75
+            "intensity": 0.75,
+            "mode": "static",
+            "importance": 7,
+            "weight": 0.5,
+            "fadeDistance": 12.0
         }, {
             "texture": "probe.png",
+            "mode": "realtime",
             "enabled": false
         }]
     })";
@@ -1966,11 +2051,312 @@ TEST_CASE("scene sidecar loads static reflection probe data and textures") {
     CHECK(probe.position == Vec3(1.0f, 2.0f, 3.0f));
     CHECK(probe.rotation == Vec3(0.0f, 90.0f, 0.0f));
     CHECK(probe.boxExtents == Vec3(2.0f, 3.0f, 4.0f));
+    CHECK(probe.proxyShape == render::ReflectionProbeProxyShape::Sphere);
     CHECK(probe.blendDistance == doctest::Approx(1.5f));
     CHECK(probe.intensity == doctest::Approx(0.75f));
+    CHECK(probe.mode == render::ReflectionProbeMode::Static);
+    CHECK(probe.importance == 7);
+    CHECK(probe.weight == doctest::Approx(0.5f));
+    CHECK(probe.fadeDistance == doctest::Approx(12.0f));
     CHECK(probe.enabled);
     CHECK(scene.probes[1].image == 1);
+    CHECK(scene.probes[1].proxyShape == render::ReflectionProbeProxyShape::Box);
+    CHECK(scene.probes[1].mode == render::ReflectionProbeMode::Realtime);
     CHECK_FALSE(scene.probes[1].enabled);
+}
+
+TEST_CASE("scene sidecar loads flat water settings") {
+    const std::filesystem::path directory = makeFixtureDirectory();
+    const std::filesystem::path bufferPath = directory / "triangle_water.bin";
+    const std::filesystem::path gltfPath = directory / "triangle_water.gltf";
+    const std::filesystem::path sidecarPath = directory / "triangle_water.hdrp.json";
+    const std::filesystem::path foamTexturePath = directory / "water_foam.png";
+    const std::filesystem::path foamMaskPath = directory / "water_foam_mask.png";
+    const std::filesystem::path waterMaskPath = directory / "water_mask.png";
+
+    const std::vector<uint8_t> buffer = makeTriangleBuffer();
+    writeFile(bufferPath, buffer.data(), buffer.size());
+    writeFile(foamTexturePath, kDecalPng, sizeof(kDecalPng));
+    writeFile(foamMaskPath, kDecalPng, sizeof(kDecalPng));
+    writeFile(waterMaskPath, kDecalPng, sizeof(kDecalPng));
+    std::string json = makeGltf("", false, false);
+    const std::size_t uri = json.find("\"uri\":\"triangle.bin\"");
+    REQUIRE(uri != std::string::npos);
+    json.replace(uri, std::string("\"uri\":\"triangle.bin\"").size(), "\"uri\":\"triangle_water.bin\"");
+    writeFile(gltfPath, json.data(), json.size());
+
+    const std::string sidecar = R"({
+        "water": {
+            "enabled": true,
+            "height": 1.25,
+            "extinction": [0.5, 0.2, 0.1],
+            "absorptionDistanceMultiplier": 4.0,
+            "underwaterColor": [0.02, 0.04, 0.06],
+            "scatteringColor": [0.0, 0.27, 0.23],
+            "surface": {
+                "enabled": true,
+                "surfaceType": "pool",
+                "color": [0.03, 0.11, 0.17],
+                "smoothness": 0.72,
+                "opacity": 0.64,
+                "reflection": 0.5,
+                "waveScale": 0.35,
+                "waveSpeed": 0.8,
+                "repetitionSize": 42.0,
+                "ripples": false,
+                "largeOrientation": 45.0,
+                "ripplesOrientation": 120.0,
+                "ripplesOrientationInherit": false,
+                "currentSpeed": 3.5,
+                "currentDirection": [0.25, 0.75],
+                "normalStrength": 0.6,
+                "refraction": 0.75,
+                "maxRefractionDistance": 0.4,
+                "endSmoothness": 0.6,
+                "smoothnessFadeStart": 20.0,
+                "smoothnessFadeDistance": 30.0,
+                "largeWindSpeed": 15.0,
+                "largeChaos": 0.35,
+                "ripplesWindSpeed": 16.0,
+                "ripplesChaos": 0.65,
+                "foam": true,
+                "foamColor": [0.9, 0.95, 1.0],
+                "simulationFoamAmount": 0.6,
+                "foamSmoothness": 0.4,
+                "foamTexture": "water_foam.png",
+                "foamTextureTiling": 0.15,
+                "foamCurrentInfluence": 0.4,
+                "foamCurrentDirection": [0.0, 1.0],
+                "waterMask": "water_mask.png",
+                "waterMaskExtent": [80.0, 40.0],
+                "waterMaskOffset": [-1.0, 2.0],
+                "waterMaskRemap": [0.1, 0.9],
+                "simulationFoamMask": "water_foam_mask.png",
+                "simulationFoamMaskExtent": [40.0, 60.0],
+                "simulationFoamMaskOffset": [2.0, -3.0]
+            },
+            "caustics": {
+                "enabled": true,
+                "intensity": 0.7,
+                "tilingFactor": 2.0
+            }
+        }
+    })";
+    writeFile(sidecarPath, sidecar.data(), sidecar.size());
+
+    const SceneLoadResult result = SceneLoader::load(gltfPath);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const render::WaterSettings& water = result.scene->water;
+    CHECK(water.enabled);
+    CHECK(water.height == doctest::Approx(1.25f));
+    CHECK(water.extinction == Vec3(0.5f, 0.2f, 0.1f));
+    CHECK(water.absorptionDistanceMultiplier == doctest::Approx(4.0f));
+    CHECK(water.underwaterColor == Vec3(0.02f, 0.04f, 0.06f));
+    CHECK(water.scatteringColorEnabled);
+    CHECK(water.scatteringColor == Vec3(0.0f, 0.27f, 0.23f));
+    CHECK(water.surfaceEnabled);
+    CHECK(water.surfaceColor == Vec3(0.03f, 0.11f, 0.17f));
+    CHECK(water.surfaceSmoothness == doctest::Approx(0.72f));
+    CHECK(water.surfaceOpacity == doctest::Approx(0.64f));
+    CHECK(water.surfaceReflection == doctest::Approx(0.5f));
+    CHECK(water.surfaceWaveScale == doctest::Approx(0.35f));
+    CHECK(water.surfaceWaveSpeed == doctest::Approx(0.8f));
+    CHECK(water.surfaceRepetitionSize == doctest::Approx(42.0f));
+    CHECK_FALSE(water.surfaceRipples);
+    CHECK(water.surfaceLargeOrientation == doctest::Approx(45.0f));
+    CHECK_FALSE(water.surfaceRipplesOrientationInherit);
+    CHECK(water.surfaceRipplesOrientation == doctest::Approx(120.0f));
+    CHECK(water.surfaceCurrentSpeed == doctest::Approx(3.5f));
+    CHECK(water.surfaceCurrentDirection == Vec2(0.25f, 0.75f));
+    CHECK(water.surfaceNormalStrength == doctest::Approx(0.6f));
+    CHECK(water.surfaceRefraction == doctest::Approx(0.75f));
+    CHECK(water.surfaceMaxRefractionDistance == doctest::Approx(0.4f));
+    CHECK(water.surfaceEndSmoothness == doctest::Approx(0.6f));
+    CHECK(water.surfaceSmoothnessFadeStart == doctest::Approx(20.0f));
+    CHECK(water.surfaceSmoothnessFadeDistance == doctest::Approx(30.0f));
+    CHECK(water.surfaceType == render::WaterSurfaceType::Pool);
+    CHECK(water.surfaceLargeWindSpeed == doctest::Approx(15.0f));
+    CHECK(water.surfaceLargeWindSpeedSpecified);
+    CHECK(water.surfaceLargeChaos == doctest::Approx(0.35f));
+    CHECK(water.surfaceLargeChaosSpecified);
+    CHECK(water.surfaceRipplesWindSpeed == doctest::Approx(16.0f));
+    CHECK(water.surfaceRipplesChaos == doctest::Approx(0.65f));
+    CHECK(water.surfaceRipplesChaosSpecified);
+    CHECK(water.surfaceLargeChaosAmount() == doctest::Approx(0.35f));
+    CHECK(water.surfaceRipplesChaosAmount() == doctest::Approx(0.65f));
+    CHECK(water.surfaceEnvPerceptualRoughness() == doctest::Approx(0.0f));
+    CHECK(water.surfaceFoamWindAttenuation() == doctest::Approx(0.0f));
+    CHECK(water.surfaceFoamEnabled);
+    CHECK_FALSE(water.surfaceFoamActive());
+    CHECK(water.surfaceFoamColor == Vec3(0.9f, 0.95f, 1.0f));
+    CHECK(water.surfaceSimulationFoamAmount == doctest::Approx(0.6f));
+    CHECK(water.surfaceFoamSmoothness == doctest::Approx(0.4f));
+    CHECK(water.surfaceFoamTextureImage >= 0);
+    CHECK(water.surfaceFoamTextureTiling == doctest::Approx(0.15f));
+    CHECK(water.surfaceFoamCurrentInfluence == doctest::Approx(0.4f));
+    CHECK(water.surfaceFoamCurrentDirection == Vec2(0.0f, 1.0f));
+    CHECK(water.surfaceWaterMaskImage >= 0);
+    CHECK(water.surfaceWaterMaskExtent == Vec2(80.0f, 40.0f));
+    CHECK(water.surfaceWaterMaskOffset == Vec2(-1.0f, 2.0f));
+    CHECK(water.surfaceWaterMaskRemap == Vec2(0.1f, 0.9f));
+    CHECK(water.surfaceFoamMaskImage >= 0);
+    CHECK(water.surfaceFoamMaskExtent == Vec2(40.0f, 60.0f));
+    CHECK(water.surfaceFoamMaskOffset == Vec2(2.0f, -3.0f));
+    CHECK(water.causticsEnabled);
+    CHECK(water.causticsIntensity == doctest::Approx(0.7f));
+    CHECK(water.causticsTilingFactor == doctest::Approx(2.0f));
+    CHECK(water.surfaceActive());
+    render::WaterSettings invalidWind = water;
+    invalidWind.surfaceRipplesWindSpeed = -1.0f;
+    CHECK_FALSE(invalidWind.surfaceActive());
+    const Vec3 effectiveExtinction = water.underWaterExtinction();
+    CHECK(effectiveExtinction.x == doctest::Approx(0.125f));
+    CHECK(effectiveExtinction.y == doctest::Approx(0.05f));
+    CHECK(effectiveExtinction.z == doctest::Approx(0.025f));
+
+    render::WaterSettings ocean = water;
+    ocean.surfaceType = render::WaterSurfaceType::OceanSeaLake;
+    CHECK(ocean.surfaceEnvPerceptualRoughness() == doctest::Approx(0.075f));
+    CHECK(ocean.surfaceFoamActive());
+    CHECK(ocean.surfaceFoamWindAttenuation() == doctest::Approx(0.0f));
+
+    render::WaterSettings hiddenSurface = water;
+    hiddenSurface.surfaceEnabled = false;
+    CHECK_FALSE(hiddenSurface.surfaceActive());
+    hiddenSurface = water;
+    hiddenSurface.surfaceOpacity = 0.0f;
+    CHECK_FALSE(hiddenSurface.surfaceActive());
+}
+
+TEST_CASE("water settings sanitize surface parameters") {
+    render::WaterSettings settings;
+    settings.enabled = true;
+    settings.surfaceEnabled = true;
+    CHECK(settings.surfaceType == render::WaterSurfaceType::OceanSeaLake);
+    settings.surfaceColor = Vec3(-1.0f, 20.0f, 2.0f);
+    settings.scatteringColor = Vec3(-2.0f, 20.0f, 3.0f);
+    settings.surfaceSmoothness = 2.0f;
+    settings.surfaceOpacity = -1.0f;
+    settings.surfaceReflection = 9.0f;
+    settings.surfaceWaveScale = -1.0f;
+    settings.surfaceWaveSpeed = 200.0f;
+    settings.surfaceRepetitionSize = -1.0f;
+    CHECK(settings.surfaceRipples);
+    CHECK(settings.surfaceLargeOrientation == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesOrientationInherit);
+    CHECK(settings.surfaceRipplesOrientation == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesWindSpeed == doctest::Approx(8.0f));
+    CHECK(settings.surfaceLargeChaos == doctest::Approx(0.8f));
+    CHECK_FALSE(settings.surfaceLargeChaosSpecified);
+    CHECK(settings.surfaceRipplesChaos == doctest::Approx(0.8f));
+    CHECK_FALSE(settings.surfaceRipplesChaosSpecified);
+    CHECK(settings.surfaceLargeChaosAmount() == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesChaosAmount() == doctest::Approx(0.0f));
+    settings.surfaceLargeOrientation = -90.0f;
+    settings.surfaceRipplesOrientationInherit = false;
+    settings.surfaceRipplesOrientation = 450.0f;
+    settings.surfaceCurrentSpeed = -1.0f;
+    settings.surfaceCurrentDirection = Vec2(100000.0f, -100000.0f);
+    settings.surfaceNormalStrength = 9.0f;
+    settings.surfaceRefraction = 2.0f;
+    settings.surfaceMaxRefractionDistance = -1.0f;
+    settings.surfaceEndSmoothness = -1.0f;
+    settings.surfaceSmoothnessFadeStart = -1.0f;
+    settings.surfaceSmoothnessFadeDistance = 200000.0f;
+    settings.surfaceLargeWindSpeed = -1.0f;
+    settings.surfaceLargeChaos = 9.0f;
+    settings.surfaceLargeChaosSpecified = true;
+    settings.surfaceRipplesWindSpeed = -1.0f;
+    settings.surfaceRipplesChaos = -2.0f;
+    settings.surfaceRipplesChaosSpecified = true;
+    settings.surfaceFoamColor = Vec3(-1.0f, 20.0f, 2.0f);
+    settings.surfaceSimulationFoamAmount = 9.0f;
+    settings.surfaceFoamSmoothness = -1.0f;
+    settings.surfaceFoamTextureTiling = -2.0f;
+    settings.surfaceFoamCurrentInfluence = 2.0f;
+    settings.surfaceFoamCurrentDirection = Vec2(100000.0f, -100000.0f);
+    settings.surfaceWaterMaskExtent = Vec2(-4.0f, 200000.0f);
+    settings.surfaceWaterMaskOffset = Vec2(200000.0f, -200000.0f);
+    settings.surfaceWaterMaskRemap = Vec2(-1.0f, 20.0f);
+    settings.surfaceFoamMaskExtent = Vec2(-4.0f, 200000.0f);
+    settings.surfaceFoamMaskOffset = Vec2(200000.0f, -200000.0f);
+    settings.causticsIntensity = 9.0f;
+    settings.causticsTilingFactor = -2.0f;
+    render::sanitizeWaterSettings(settings);
+    CHECK(settings.scatteringColor == Vec3(0.0f, 16.0f, 3.0f));
+    CHECK(settings.surfaceColor == Vec3(0.0f, 16.0f, 2.0f));
+    CHECK(settings.surfaceSmoothness == doctest::Approx(1.0f));
+    CHECK(settings.surfaceOpacity == doctest::Approx(0.0f));
+    CHECK(settings.surfaceReflection == doctest::Approx(4.0f));
+    CHECK(settings.surfaceWaveScale == doctest::Approx(1.0e-4f));
+    CHECK(settings.surfaceWaveSpeed == doctest::Approx(100.0f));
+    CHECK(settings.surfaceRepetitionSize == doctest::Approx(1.0e-3f));
+    CHECK(settings.surfaceLargeOrientation == doctest::Approx(270.0f));
+    CHECK_FALSE(settings.surfaceRipplesOrientationInherit);
+    CHECK(settings.surfaceRipplesOrientation == doctest::Approx(90.0f));
+    CHECK(settings.surfaceCurrentSpeed == doctest::Approx(0.0f));
+    CHECK(settings.surfaceCurrentDirection == Vec2(1000.0f, -1000.0f));
+    CHECK(settings.surfaceNormalStrength == doctest::Approx(4.0f));
+    CHECK(settings.surfaceRefraction == doctest::Approx(1.0f));
+    CHECK(settings.surfaceMaxRefractionDistance == doctest::Approx(0.0f));
+    CHECK(settings.surfaceEndSmoothness == doctest::Approx(0.0f));
+    CHECK(settings.surfaceSmoothnessFadeStart == doctest::Approx(0.0f));
+    CHECK(settings.surfaceSmoothnessFadeDistance == doctest::Approx(100000.0f));
+    CHECK(settings.surfaceLargeWindSpeed == doctest::Approx(0.0f));
+    CHECK_FALSE(settings.surfaceLargeWindSpeedSpecified);
+    CHECK(settings.surfaceLargeChaos == doctest::Approx(1.0f));
+    CHECK(settings.surfaceLargeChaosAmount() == doctest::Approx(1.0f));
+    CHECK(settings.surfaceRipplesChaos == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesChaosAmount() == doctest::Approx(0.0f));
+    CHECK(settings.surfaceLargeWindAmplitude() == doctest::Approx(1.0f));
+    settings.surfaceLargeWindSpeedSpecified = true;
+    settings.surfaceLargeWindSpeed = 30.0f;
+    CHECK(settings.surfaceLargeWindAmplitude() == doctest::Approx(1.0f));
+    settings.surfaceType = render::WaterSurfaceType::River;
+    CHECK(settings.surfaceLargeWindAmplitude() == doctest::Approx(30.0f / 17.5f));
+    settings.surfaceLargeWindSpeed = 100000.0f;
+    CHECK(settings.surfaceLargeWindAmplitude() == doctest::Approx(4.0f));
+    settings.surfaceLargeWindSpeedSpecified = false;
+    settings.surfaceLargeWindSpeed = 0.0f;
+    CHECK(settings.surfaceLargeWindAmplitude() == doctest::Approx(1.0f));
+    settings.surfaceType = render::WaterSurfaceType::OceanSeaLake;
+    CHECK(settings.surfaceRipplesWindSpeed == doctest::Approx(0.0f));
+    CHECK(settings.surfaceEnvPerceptualRoughness() == doctest::Approx(0.0f));
+    CHECK(settings.surfaceFoamWindAttenuation() == doctest::Approx(1.0f));
+    settings.surfaceLargeWindSpeed = 100000.0f;
+    CHECK(settings.surfaceEnvPerceptualRoughness() == doctest::Approx(0.15f));
+    settings.surfaceLargeWindSpeedSpecified = true;
+    settings.surfaceLargeWindSpeed = 30.0f;
+    CHECK(settings.surfaceFoamWindAttenuation() == doctest::Approx(0.0f));
+    settings.surfaceLargeWindSpeed = 62.5f;
+    CHECK(settings.surfaceFoamWindAttenuation() == doctest::Approx(0.5f));
+    settings.surfaceLargeWindSpeed = 100.0f;
+    CHECK(settings.surfaceFoamWindAttenuation() == doctest::Approx(1.0f));
+    settings.surfaceLargeWindSpeedSpecified = false;
+    settings.surfaceLargeWindSpeed = -1.0f;
+    settings.surfaceRipplesWindSpeed = 100000.0f;
+    render::sanitizeWaterSettings(settings);
+    CHECK(settings.surfaceLargeWindSpeed == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesWindSpeed == doctest::Approx(100000.0f));
+    CHECK(settings.surfaceFoamColor == Vec3(0.0f, 16.0f, 2.0f));
+    CHECK(settings.surfaceSimulationFoamAmount == doctest::Approx(1.0f));
+    CHECK(settings.surfaceFoamSmoothness == doctest::Approx(0.0f));
+    CHECK(settings.surfaceFoamTextureTiling == doctest::Approx(0.0f));
+    CHECK(settings.surfaceFoamCurrentInfluence == doctest::Approx(1.0f));
+    CHECK(settings.surfaceFoamCurrentDirection == Vec2(1000.0f, -1000.0f));
+    CHECK(settings.surfaceWaterMaskExtent == Vec2(1.0e-3f, 100000.0f));
+    CHECK(settings.surfaceWaterMaskOffset == Vec2(100000.0f, -100000.0f));
+    CHECK(settings.surfaceWaterMaskRemap == Vec2(0.0f, 16.0f));
+    CHECK(settings.surfaceFoamMaskExtent == Vec2(0.0f, 100000.0f));
+    CHECK(settings.surfaceFoamMaskOffset == Vec2(100000.0f, -100000.0f));
+    CHECK(settings.causticsIntensity == doctest::Approx(4.0f));
+    CHECK(settings.causticsTilingFactor == doctest::Approx(1.0e-3f));
+    settings.surfaceType = render::WaterSurfaceType::Pool;
+    settings.surfaceFoamEnabled = true;
+    CHECK_FALSE(settings.surfaceFoamActive());
+    CHECK(settings.surfaceEnvPerceptualRoughness() == doctest::Approx(0.0f));
+    CHECK(settings.surfaceFoamWindAttenuation() == doctest::Approx(0.0f));
+    CHECK_FALSE(settings.surfaceActive());
 }
 
 TEST_CASE("scene sidecar loads local fog volumes and density masks") {
@@ -2236,6 +2622,75 @@ TEST_CASE("texture loader preserves uncompressed KTX2 mips") {
     CHECK(image.pixels.size() == 340u);
 }
 
+TEST_CASE("texture loader preserves KTX2 2D array layers and mips") {
+    const std::vector<uint8_t> bytes = makeKtx2Layered(
+        bimg::TextureFormat::RGBA8, 8, 8, 0, 2, false, true);
+    REQUIRE_FALSE(bytes.empty());
+
+    ImageAsset image;
+    std::string error;
+    REQUIRE_MESSAGE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error), error);
+    CHECK(image.width == 8u);
+    CHECK(image.height == 8u);
+    CHECK(image.layers == 2u);
+    CHECK(image.depth == 1u);
+    CHECK_FALSE(image.cubeMap);
+    CHECK_FALSE(image.is3D);
+    CHECK(image.mipCount == 4u);
+    CHECK(image.pixels.size() == 680u);
+}
+
+TEST_CASE("texture loader preserves KTX2 cubemap faces and mips") {
+    const std::vector<uint8_t> bytes = makeKtx2Layered(
+        bimg::TextureFormat::RGBA8, 8, 8, 0, 1, true, true);
+    REQUIRE_FALSE(bytes.empty());
+
+    ImageAsset image;
+    std::string error;
+    REQUIRE_MESSAGE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error), error);
+    CHECK(image.width == 8u);
+    CHECK(image.height == 8u);
+    CHECK(image.layers == 1u);
+    CHECK(image.depth == 1u);
+    CHECK(image.cubeMap);
+    CHECK_FALSE(image.is3D);
+    CHECK(image.mipCount == 4u);
+    CHECK(image.pixels.size() == 2040u);
+}
+
+TEST_CASE("texture loader preserves KTX2 3D depth") {
+    const std::vector<uint8_t> bytes = makeKtx2Layered(
+        bimg::TextureFormat::RGBA8, 8, 8, 3, 1, false, false);
+    REQUIRE_FALSE(bytes.empty());
+
+    ImageAsset image;
+    std::string error;
+    REQUIRE_MESSAGE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error), error);
+    CHECK(image.width == 8u);
+    CHECK(image.height == 8u);
+    CHECK(image.layers == 1u);
+    CHECK(image.depth == 3u);
+    CHECK_FALSE(image.cubeMap);
+    CHECK(image.is3D);
+    CHECK(image.pixels.size() == 768u);
+}
+
+TEST_CASE("texture loader preserves compressed KTX2 array layers") {
+    const std::vector<uint8_t> bytes = makeKtx2Layered(
+        bimg::TextureFormat::BC1, 8, 8, 0, 2, false, true);
+    REQUIRE_FALSE(bytes.empty());
+
+    ImageAsset image;
+    std::string error;
+    REQUIRE_MESSAGE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error), error);
+    CHECK(image.layers == 2u);
+    CHECK(image.depth == 1u);
+    CHECK_FALSE(image.cubeMap);
+    CHECK_FALSE(image.is3D);
+    CHECK(image.format == gfx::TextureFormat::BC1);
+    CHECK(image.pixels.size() == 112u);
+}
+
 TEST_CASE("texture loader preserves uncompressed KTX1 mips") {
     const std::vector<uint8_t> bytes = makeKtx1Rgba8Mips();
     REQUIRE_FALSE(bytes.empty());
@@ -2288,6 +2743,88 @@ TEST_CASE("texture loader transcodes BasisU UASTC alpha KTX2") {
     CHECK(image.isCompressed());
     CHECK(image.pixels.size() == 368u);
     CHECK(std::any_of(image.pixels.begin(), image.pixels.end(), [](uint8_t value) { return value != 0; }));
+}
+
+TEST_CASE("texture loader transcodes BasisU ETC1S KTX2 array layers") {
+    const std::vector<uint8_t> bytes = decodeHex(kArrayEtc1sKtx2Hex);
+    REQUIRE_FALSE(bytes.empty());
+
+    ImageAsset image;
+    std::string error;
+    REQUIRE_MESSAGE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error), error);
+    CHECK(image.width == 8u);
+    CHECK(image.height == 8u);
+    CHECK(image.layers == 2u);
+    CHECK(image.depth == 1u);
+    CHECK_FALSE(image.cubeMap);
+    CHECK_FALSE(image.is3D);
+    CHECK(image.mipCount == 4u);
+    CHECK(image.format == gfx::TextureFormat::BC1);
+    CHECK(image.isCompressed());
+    REQUIRE(image.pixels.size() == 112u);
+    const std::size_t sideBytes = image.pixels.size() / 2u;
+    std::array<uint8_t, 8u * 8u * 4u> side0{};
+    std::array<uint8_t, 8u * 8u * 4u> side1{};
+    bx::DefaultAllocator allocator;
+    bimg::imageDecodeToRgba8(&allocator, side0.data(), image.pixels.data(), 8u, 8u, 8u * 4u,
+                             bimg::TextureFormat::BC1);
+    bimg::imageDecodeToRgba8(&allocator, side1.data(), image.pixels.data() + sideBytes, 8u, 8u,
+                             8u * 4u, bimg::TextureFormat::BC1);
+    const std::size_t center = (4u * 8u + 4u) * 4u;
+    CHECK(side0[center + 0u] > 180u);
+    CHECK(side0[center + 1u] < 80u);
+    CHECK(side1[center + 1u] > 180u);
+    CHECK(side1[center + 0u] < 80u);
+    CHECK_FALSE(std::equal(image.pixels.begin(), image.pixels.begin() + sideBytes,
+                           image.pixels.begin() + sideBytes));
+}
+
+TEST_CASE("texture loader transcodes BasisU UASTC KTX2 cubemap faces") {
+    const std::vector<uint8_t> bytes = decodeHex(kCubeUastcKtx2Hex);
+    REQUIRE_FALSE(bytes.empty());
+
+    ImageAsset image;
+    std::string error;
+    REQUIRE_MESSAGE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error), error);
+    CHECK(image.width == 8u);
+    CHECK(image.height == 8u);
+    CHECK(image.layers == 1u);
+    CHECK(image.depth == 1u);
+    CHECK(image.cubeMap);
+    CHECK_FALSE(image.is3D);
+    CHECK(image.mipCount == 4u);
+    CHECK(image.format == gfx::TextureFormat::BC7);
+    CHECK(image.isCompressed());
+    REQUIRE(image.pixels.size() == 672u);
+    const std::size_t sideBytes = image.pixels.size() / 6u;
+    std::array<uint8_t, 8u * 8u * 4u> face0{};
+    std::array<uint8_t, 8u * 8u * 4u> face1{};
+    bx::DefaultAllocator allocator;
+    bimg::imageDecodeToRgba8(&allocator, face0.data(), image.pixels.data(), 8u, 8u, 8u * 4u,
+                             bimg::TextureFormat::BC7);
+    bimg::imageDecodeToRgba8(&allocator, face1.data(), image.pixels.data() + sideBytes, 8u, 8u,
+                             8u * 4u, bimg::TextureFormat::BC7);
+    const std::size_t center = (4u * 8u + 4u) * 4u;
+    CHECK(face0[center + 0u] > 180u);
+    CHECK(face0[center + 1u] < 80u);
+    CHECK(face1[center + 1u] > 180u);
+    CHECK(face1[center + 0u] < 80u);
+    CHECK_FALSE(std::equal(image.pixels.begin(), image.pixels.begin() + sideBytes,
+                           image.pixels.begin() + sideBytes));
+}
+
+TEST_CASE("texture loader rejects BasisU KTX2 3D textures") {
+    std::vector<uint8_t> bytes = decodeHex(kArrayEtc1sKtx2Hex);
+    REQUIRE(bytes.size() > 32u);
+    bytes[28] = 2u;
+    bytes[29] = 0u;
+    bytes[30] = 0u;
+    bytes[31] = 0u;
+
+    ImageAsset image;
+    std::string error;
+    CHECK_FALSE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error));
+    CHECK(error.find("3D") != std::string::npos);
 }
 
 TEST_CASE("glTF loader reads BasisU supercompressed KHR_texture_basisu KTX2") {
@@ -2425,4 +2962,74 @@ TEST_CASE("scene sidecar marks dynamic shadow casters") {
     REQUIRE_MESSAGE(result.ok(), result.error);
     REQUIRE(result.scene->objects.size() == 1u);
     CHECK_FALSE(result.scene->objects[0].staticShadowCaster);
+}
+
+TEST_CASE("scene sidecar loads distortion properties and texture") {
+    const std::filesystem::path directory = makeFixtureDirectory();
+    const std::filesystem::path bufferPath = directory / "triangle_distortion.bin";
+    const std::filesystem::path gltfPath = directory / "triangle_distortion.gltf";
+    const std::filesystem::path sidecarPath = directory / "triangle_distortion.hdrp.json";
+
+    const std::vector<uint8_t> buffer = makeTriangleBuffer();
+    writeFile(bufferPath, buffer.data(), buffer.size());
+    std::string json = makeGltf(kPngDataUri, true);
+    const std::size_t uri = json.find("\"uri\":\"triangle.bin\"");
+    REQUIRE(uri != std::string::npos);
+    json.replace(uri, std::string("\"uri\":\"triangle.bin\"").size(),
+                 "\"uri\":\"triangle_distortion.bin\"");
+    writeFile(gltfPath, json.data(), json.size());
+
+    const std::array<uint8_t, 58> bmp = {
+        0x42, 0x4d, 0x3a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00,
+        0x28, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x13, 0x0b, 0x00, 0x00,
+        0x13, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x80,
+        0x40, 0x00,
+    };
+    writeFile(directory / "distortion.bmp", bmp.data(), bmp.size());
+
+    const std::string sidecar = R"({
+        "materials": {
+            "MatA": {
+                "materialType": "unlit",
+                "alphaMode": "blend",
+                "distortion": true,
+                "distortionOnly": true,
+                "distortionDepthTest": false,
+                "distortionBlendMode": "replace",
+                "distortionScale": 12.0,
+                "distortionVectorScale": 2.0,
+                "distortionVectorBias": -1.0,
+                "distortionBlurScale": 0.5,
+                "distortionBlurRemapMin": 0.1,
+                "distortionBlurRemapMax": 0.9,
+                "distortionTexture": "distortion.bmp"
+            }
+        }
+    })";
+    writeFile(sidecarPath, sidecar.data(), sidecar.size());
+
+    const SceneLoadResult result = SceneLoader::load(gltfPath);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    REQUIRE(result.scene->materials.size() == 1u);
+    const Material& material = result.scene->materials[0];
+    CHECK(material.type == MaterialType::Unlit);
+    CHECK(material.alphaMode == AlphaMode::Blend);
+    CHECK(material.distortionEnabled);
+    CHECK(material.distortionOnly);
+    CHECK_FALSE(material.distortionDepthTest);
+    CHECK(material.distortionBlendMode == 2);
+    CHECK(material.distortionScale == doctest::Approx(12.0f));
+    CHECK(material.distortionVectorScale == doctest::Approx(2.0f));
+    CHECK(material.distortionVectorBias == doctest::Approx(-1.0f));
+    CHECK(material.distortionBlurScale == doctest::Approx(0.5f));
+    CHECK(material.distortionBlurRemapMin == doctest::Approx(0.1f));
+    CHECK(material.distortionBlurRemapMax == doctest::Approx(0.9f));
+    REQUIRE(result.scene->images.size() == 2u);
+    CHECK(material.distortionTexture.imageIndex == 1);
+    CHECK(material.distortionTexture.uvSet == 0);
+    CHECK(material.distortionTexture.sampler.wrapS == TextureWrap::Repeat);
+    CHECK(material.distortionTexture.sampler.wrapT == TextureWrap::Repeat);
+    CHECK(material.distortionTexture.sampler.minFilter == TextureFilter::Linear);
+    CHECK(material.distortionTexture.sampler.magFilter == TextureFilter::Linear);
 }

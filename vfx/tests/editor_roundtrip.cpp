@@ -136,6 +136,22 @@ bool copyAsset(const fs::path& source, const fs::path& root, const fs::path& wor
         error = "failed to copy '" + sourceBinary.string() + "': " + code.message();
         return false;
     }
+
+    fs::directory_iterator iterator(source.parent_path(), code);
+    const fs::directory_iterator end;
+    while (!code && iterator != end) {
+        if (iterator->is_regular_file() && iterator->path().extension() == ".obj") {
+            const fs::path meshDestination =
+                destination.parent_path() / iterator->path().filename();
+            fs::copy_file(iterator->path(), meshDestination,
+                          fs::copy_options::overwrite_existing, code);
+        }
+        iterator.increment(code);
+    }
+    if (code) {
+        error = "failed to copy external mesh beside '" + source.string() + "': " + code.message();
+        return false;
+    }
     return true;
 }
 

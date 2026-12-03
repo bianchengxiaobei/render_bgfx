@@ -5,6 +5,8 @@
 #include "core/log.h"
 #include "render/lighting/gpu_light_data.h"
 #include "render/shadows/shadow_settings.h"
+#include "render/volume/volume.h"
+#include "render/volume/volume_profile_io.h"
 
 #include <nlohmann/json.hpp>
 
@@ -99,6 +101,65 @@ bool applyMaterialOverride(Material& material, const nlohmann::json& override, s
         material.transparentBackface = transparentBackface->get<bool>();
     }
 
+    const auto distortionEnabled = override.find("distortion");
+    if (distortionEnabled != override.end()) {
+        if (!distortionEnabled->is_boolean()) {
+            if (error != nullptr) {
+                *error = "distortion must be a boolean";
+            }
+            return false;
+        }
+        material.distortionEnabled = distortionEnabled->get<bool>();
+    }
+
+    const auto distortionOnly = override.find("distortionOnly");
+    if (distortionOnly != override.end()) {
+        if (!distortionOnly->is_boolean()) {
+            if (error != nullptr) {
+                *error = "distortionOnly must be a boolean";
+            }
+            return false;
+        }
+        material.distortionOnly = distortionOnly->get<bool>();
+    }
+
+    const auto distortionDepthTest = override.find("distortionDepthTest");
+    if (distortionDepthTest != override.end()) {
+        if (!distortionDepthTest->is_boolean()) {
+            if (error != nullptr) {
+                *error = "distortionDepthTest must be a boolean";
+            }
+            return false;
+        }
+        material.distortionDepthTest = distortionDepthTest->get<bool>();
+    }
+
+    const auto distortionBlendMode = override.find("distortionBlendMode");
+    if (distortionBlendMode != override.end()) {
+        if (distortionBlendMode->is_number_integer()) {
+            material.distortionBlendMode = std::clamp(distortionBlendMode->get<int>(), 0, 2);
+        } else if (distortionBlendMode->is_string()) {
+            const std::string value = lower(distortionBlendMode->get<std::string>());
+            if (value == "add") {
+                material.distortionBlendMode = 0;
+            } else if (value == "multiply") {
+                material.distortionBlendMode = 1;
+            } else if (value == "replace") {
+                material.distortionBlendMode = 2;
+            } else {
+                if (error != nullptr) {
+                    *error = "unknown material distortionBlendMode '" + value + "'";
+                }
+                return false;
+            }
+        } else {
+            if (error != nullptr) {
+                *error = "distortionBlendMode must be an integer or string";
+            }
+            return false;
+        }
+    }
+
     const auto renderQueue = override.find("renderQueue");
     if (renderQueue != override.end() && renderQueue->is_number_integer()) {
         material.renderQueue = renderQueue->get<int>();
@@ -148,6 +209,12 @@ bool applyMaterialOverride(Material& material, const nlohmann::json& override, s
     readFeatureFloat("anisotropy", material.anisotropy);
     readFeatureFloat("anisotropyRotation", material.anisotropyRotation);
     readFeatureFloat("subsurfaceMask", material.subsurfaceMask);
+    readFeatureFloat("distortionScale", material.distortionScale);
+    readFeatureFloat("distortionVectorScale", material.distortionVectorScale);
+    readFeatureFloat("distortionVectorBias", material.distortionVectorBias);
+    readFeatureFloat("distortionBlurScale", material.distortionBlurScale);
+    readFeatureFloat("distortionBlurRemapMin", material.distortionBlurRemapMin);
+    readFeatureFloat("distortionBlurRemapMax", material.distortionBlurRemapMax);
 
     return true;
 }
@@ -396,11 +463,69 @@ bool applyProbe(render::RenderScene& scene, const nlohmann::json& object, const 
         probe.enabled = enabled->get<bool>();
     }
 
-    probe.blendDistance = std::max(readFloat(object, "blendDistance", probe.blendDistance), 0.0f);
-    probe.intensity = std::max(readFloat(object, "intensity", probe.intensity), 0.0f);
-    probe.boxExtents = Vec3(std::max(std::abs(probe.boxExtents.x), 1.0e-3f),
-                            std::max(std::abs(probe.boxExtents.y), 1.0e-3f),
-                            std::max(std::abs(probe.boxExtents.z), 1.0e-3f));
+    const auto proxyShape = object.find("proxyShape");
+    if (proxyShape != object.end()) {
+        if (!proxyShape->is_string()) {
+            if (error != nullptr) {
+                *error = "probes[" + std::to_string(index) + "].proxyShape must be a string";
+            }
+            return false;
+        }
+        const std::string value = lower(proxyShape->get<std::string>());
+        if (value == "box") {
+            probe.proxyShape = render::ReflectionProbeProxyShape::Box;
+        } else if (value == "sphere") {
+            probe.proxyShape = render::ReflectionProbeProxyShape::Sphere;
+        } else {
+            if (error != nullptr) {
+                *error = "unknown probes[" + std::to_string(index) + "].proxyShape '" + value + "'";
+            }
+            return false;
+        }
+    }
+
+    const auto mode = object.find("mode");
+    if (mode != object.end()) {
+        if (!mode->is_string()) {
+            if (error != nullptr) {
+                *error = "probes[" + std::to_string(index) + "].mode must be a string";
+            }
+            return false;
+        }
+        const std::string value = lower(mode->get<std::string>());
+        if (value == "static") {
+            probe.mode = render::ReflectionProbeMode::Static;
+        } else if (value == "realtime") {
+            probe.mode = render::ReflectionProbeMode::Realtime;
+        } else {
+            if (error != nullptr) {
+                *error = "unknown probes[" + std::to_string(index) + "].mode '" + value + "'";
+            }
+            return false;
+        }
+    }
+
+    const auto importance = object.find("importance");
+    if (importance != object.end()) {
+        if (!importance->is_number_integer()) {
+            if (error != nullptr) {
+                *error = "probes[" + std::to_string(index) + "].importance must be an integer";
+            }
+            return false;
+        }
+        probe.importance = importance->get<int>();
+    }
+
+    probe.blendDistance = readFloat(object, "blendDistance", probe.blendDistance);
+    probe.intensity = readFloat(object, "intensity", probe.intensity);
+    probe.weight = readFloat(object, "weight", probe.weight);
+    probe.fadeDistance = readFloat(object, "fadeDistance", probe.fadeDistance);
+    render::sanitizeReflectionProbe(probe);
+
+    if (probe.mode == render::ReflectionProbeMode::Realtime) {
+        HBG_LOGW("probes: '{}' requests realtime capture; using the baked texture as the fallback",
+                 probe.name);
+    }
 
     scene.probes.push_back(std::move(probe));
     return true;
@@ -515,6 +640,119 @@ bool applyLocalFogVolume(render::RenderScene& scene, const nlohmann::json& objec
     render::sanitizeLocalFogVolume(volume);
 
     scene.localFogVolumes.push_back(std::move(volume));
+    return true;
+}
+
+bool applyVolume(render::RenderScene& scene, const nlohmann::json& object,
+                 const std::filesystem::path& baseDirectory, std::size_t index, std::string* error) {
+    const auto fail = [error, index](const std::string& message) {
+        if (error != nullptr) {
+            *error = "volumes[" + std::to_string(index) + "]" + message;
+        }
+        return false;
+    };
+
+    if (!object.is_object()) {
+        return fail(" must be an object");
+    }
+
+    render::RenderVolume volume;
+    volume.name = "Volume " + std::to_string(index);
+    const auto name = object.find("name");
+    if (name != object.end()) {
+        if (!name->is_string()) {
+            return fail(".name must be a string");
+        }
+        volume.name = name->get<std::string>();
+    }
+
+    if (!readBool(object, "enabled", volume.enabled, error) ||
+        !readBool(object, "isGlobal", volume.isGlobal, error) ||
+        !readNumber(object, "priority", volume.priority, error) ||
+        !readNumber(object, "weight", volume.weight, error) ||
+        !readNumber(object, "blendDistance", volume.blendDistance, error)) {
+        if (error != nullptr) {
+            *error = "volumes[" + std::to_string(index) + "]: " + *error;
+        }
+        return false;
+    }
+
+    if (object.contains("layer")) {
+        uint32_t layer = 0;
+        if (!readUint(object, "layer", layer, error) || layer > 31u) {
+            return fail(".layer must be an integer in [0, 31]");
+        }
+        volume.layerMask = 1u << layer;
+    } else if (!readUint(object, "layerMask", volume.layerMask, error)) {
+        if (error != nullptr) {
+            *error = "volumes[" + std::to_string(index) + "]: " + *error;
+        }
+        return false;
+    }
+
+    const auto shape = object.find("shape");
+    if (shape != object.end()) {
+        if (!shape->is_string()) {
+            return fail(".shape must be a string");
+        }
+        const std::string value = lower(shape->get<std::string>());
+        if (value == "box" || value == "obb") {
+            volume.shape = render::VolumeShape::Box;
+        } else if (value == "sphere" || value == "ellipsoid") {
+            volume.shape = render::VolumeShape::Sphere;
+        } else {
+            return fail(".shape must be box or sphere");
+        }
+    }
+
+    if (object.contains("position")) {
+        if (!readVec3(object, "position", volume.center, error)) {
+            if (error != nullptr) {
+                *error = "volumes[" + std::to_string(index) + "]: " + *error;
+            }
+            return false;
+        }
+    } else if (!readVec3(object, "center", volume.center, error)) {
+        if (error != nullptr) {
+            *error = "volumes[" + std::to_string(index) + "]: " + *error;
+        }
+        return false;
+    }
+    if (!readVec3(object, "rotation", volume.rotation, error) ||
+        !readVec3(object, "size", volume.size, error)) {
+        if (error != nullptr) {
+            *error = "volumes[" + std::to_string(index) + "]: " + *error;
+        }
+        return false;
+    }
+
+    const auto profile = object.find("profile");
+    if (profile == object.end()) {
+        return fail(".profile is required");
+    }
+
+    if (profile->is_string()) {
+        std::filesystem::path profilePath = profile->get<std::string>();
+        if (profilePath.is_relative()) {
+            profilePath = baseDirectory / profilePath;
+        }
+        std::string profileError;
+        volume.profile = render::loadVolumeProfile(profilePath.string(), profileError);
+        if (volume.profile == nullptr) {
+            return fail(": " + profileError);
+        }
+    } else if (profile->is_object()) {
+        std::string profileError;
+        volume.profile = render::parseVolumeProfile(profile->dump(), profileError);
+        if (volume.profile == nullptr) {
+            return fail(": " + profileError);
+        }
+    } else {
+        return fail(".profile must be a path string or an object");
+    }
+
+    render::sanitizeRenderVolume(volume);
+    scene.volumes.push_back(std::move(volume));
     return true;
 }
 
@@ -2007,6 +2245,183 @@ bool applyGraphMaterialOverrides(Material& material, const nlohmann::json& overr
     return true;
 }
 
+bool applyMaterialDistortionTexture(Material& material, const nlohmann::json& override,
+                                       render::RenderScene& scene,
+                                       const std::filesystem::path& baseDirectory, const char* owner,
+                                       std::string* error) {
+    int imageIndex = -1;
+    if (!loadSidecarTexture(scene, baseDirectory, override, "distortionTexture", imageIndex, owner, error)) {
+        return false;
+    }
+    if (imageIndex < 0) {
+        return true;
+    }
+    material.distortionTexture.imageIndex = imageIndex;
+    material.distortionTexture.uvSet = 0;
+    material.distortionTexture.sampler.wrapS = TextureWrap::Repeat;
+    material.distortionTexture.sampler.wrapT = TextureWrap::Repeat;
+    material.distortionTexture.sampler.minFilter = TextureFilter::Linear;
+    material.distortionTexture.sampler.magFilter = TextureFilter::Linear;
+    material.distortionTexture.sampler.mipFilter = TextureMipFilter::Linear;
+    return true;
+}
+
+bool applySceneWater(render::RenderScene& scene, const std::filesystem::path& baseDirectory,
+                     const nlohmann::json& water, std::string* error) {
+    if (!water.is_object()) {
+        if (error != nullptr) {
+            *error = "water must be an object";
+        }
+        return false;
+    }
+
+    render::WaterSettings settings;
+    settings.enabled = true;
+    if (!readBool(water, "enabled", settings.enabled, error) ||
+        !readNumber(water, "height", settings.height, error) ||
+        !readVec3(water, "extinction", settings.extinction, error) ||
+        !readNumber(water, "absorptionDistanceMultiplier", settings.absorptionDistanceMultiplier, error) ||
+        !readVec3(water, "underwaterColor", settings.underwaterColor, error)) {
+        return false;
+    }
+    if (water.find("scatteringColor") != water.end()) {
+        if (!readVec3(water, "scatteringColor", settings.scatteringColor, error)) {
+            return false;
+        }
+        settings.scatteringColorEnabled = true;
+    }
+
+    const auto surface = water.find("surface");
+    if (surface != water.end()) {
+        if (!surface->is_object()) {
+            if (error != nullptr) {
+                *error = "water.surface must be an object";
+            }
+            return false;
+        }
+        settings.surfaceEnabled = true;
+        if (!readBool(*surface, "enabled", settings.surfaceEnabled, error) ||
+            !readVec3(*surface, "color", settings.surfaceColor, error)) {
+            return false;
+        }
+        const auto surfaceType = surface->find("surfaceType");
+        if (surfaceType != surface->end()) {
+            if (!surfaceType->is_string()) {
+                if (error != nullptr) {
+                    *error = "water.surface.surfaceType must be a string";
+                }
+                return false;
+            }
+            const std::string type = lower(surfaceType->get<std::string>());
+            if (type == "oceansealake" || type == "ocean" || type == "sea" || type == "lake") {
+                settings.surfaceType = render::WaterSurfaceType::OceanSeaLake;
+            } else if (type == "river") {
+                settings.surfaceType = render::WaterSurfaceType::River;
+            } else if (type == "pool") {
+                settings.surfaceType = render::WaterSurfaceType::Pool;
+            } else {
+                if (error != nullptr) {
+                    *error = "water.surface.surfaceType must be oceanSeaLake, river or pool";
+                }
+                return false;
+            }
+        }
+        settings.surfaceSmoothness = readFloat(*surface, "smoothness", settings.surfaceSmoothness);
+        settings.surfaceOpacity = readFloat(*surface, "opacity", settings.surfaceOpacity);
+        settings.surfaceReflection = readFloat(*surface, "reflection", settings.surfaceReflection);
+        settings.surfaceWaveScale = readFloat(*surface, "waveScale", settings.surfaceWaveScale);
+        settings.surfaceWaveSpeed = readFloat(*surface, "waveSpeed", settings.surfaceWaveSpeed);
+        settings.surfaceRepetitionSize =
+            readFloat(*surface, "repetitionSize", settings.surfaceRepetitionSize);
+        if (!readBool(*surface, "ripples", settings.surfaceRipples, error) ||
+            !readBool(*surface, "ripplesOrientationInherit", settings.surfaceRipplesOrientationInherit, error)) {
+            return false;
+        }
+        settings.surfaceLargeOrientation =
+            readFloat(*surface, "largeOrientation", settings.surfaceLargeOrientation);
+        settings.surfaceRipplesOrientation =
+            readFloat(*surface, "ripplesOrientation", settings.surfaceRipplesOrientation);
+        settings.surfaceCurrentSpeed =
+            readFloat(*surface, "currentSpeed", settings.surfaceCurrentSpeed);
+        settings.surfaceNormalStrength =
+            readFloat(*surface, "normalStrength", settings.surfaceNormalStrength);
+        settings.surfaceRefraction = readFloat(*surface, "refraction", settings.surfaceRefraction);
+        settings.surfaceMaxRefractionDistance =
+            readFloat(*surface, "maxRefractionDistance", settings.surfaceMaxRefractionDistance);
+        settings.surfaceEndSmoothness =
+            readFloat(*surface, "endSmoothness", settings.surfaceEndSmoothness);
+        settings.surfaceSmoothnessFadeStart =
+            readFloat(*surface, "smoothnessFadeStart", settings.surfaceSmoothnessFadeStart);
+        settings.surfaceSmoothnessFadeDistance =
+            readFloat(*surface, "smoothnessFadeDistance", settings.surfaceSmoothnessFadeDistance);
+        if (surface->find("largeWindSpeed") != surface->end()) {
+            settings.surfaceLargeWindSpeedSpecified = true;
+            settings.surfaceLargeWindSpeed =
+                readFloat(*surface, "largeWindSpeed", settings.surfaceLargeWindSpeed);
+        }
+        if (surface->find("largeChaos") != surface->end()) {
+            settings.surfaceLargeChaosSpecified = true;
+            settings.surfaceLargeChaos =
+                readFloat(*surface, "largeChaos", settings.surfaceLargeChaos);
+        }
+        settings.surfaceRipplesWindSpeed =
+            readFloat(*surface, "ripplesWindSpeed", settings.surfaceRipplesWindSpeed);
+        if (surface->find("ripplesChaos") != surface->end()) {
+            settings.surfaceRipplesChaosSpecified = true;
+            settings.surfaceRipplesChaos =
+                readFloat(*surface, "ripplesChaos", settings.surfaceRipplesChaos);
+        }
+        if (!readBool(*surface, "foam", settings.surfaceFoamEnabled, error) ||
+            !readVec3(*surface, "foamColor", settings.surfaceFoamColor, error)) {
+            return false;
+        }
+        settings.surfaceSimulationFoamAmount =
+            readFloat(*surface, "simulationFoamAmount", settings.surfaceSimulationFoamAmount);
+        settings.surfaceFoamSmoothness =
+            readFloat(*surface, "foamSmoothness", settings.surfaceFoamSmoothness);
+        settings.surfaceFoamTextureTiling =
+            readFloat(*surface, "foamTextureTiling", settings.surfaceFoamTextureTiling);
+        settings.surfaceFoamCurrentInfluence =
+            readFloat(*surface, "foamCurrentInfluence", settings.surfaceFoamCurrentInfluence);
+        if (!readVec2(*surface, "currentDirection", settings.surfaceCurrentDirection, error) ||
+            !readVec2(*surface, "foamCurrentDirection", settings.surfaceFoamCurrentDirection, error) ||
+            !readVec2(*surface, "waterMaskExtent", settings.surfaceWaterMaskExtent, error) ||
+            !readVec2(*surface, "waterMaskOffset", settings.surfaceWaterMaskOffset, error) ||
+            !readVec2(*surface, "waterMaskRemap", settings.surfaceWaterMaskRemap, error) ||
+            !readVec2(*surface, "simulationFoamMaskExtent", settings.surfaceFoamMaskExtent, error) ||
+            !readVec2(*surface, "simulationFoamMaskOffset", settings.surfaceFoamMaskOffset, error) ||
+            !loadSidecarTexture(scene, baseDirectory, *surface, "foamTexture",
+                                settings.surfaceFoamTextureImage, "water surface", error) ||
+            !loadSidecarTexture(scene, baseDirectory, *surface, "waterMask",
+                                settings.surfaceWaterMaskImage, "water surface", error) ||
+            !loadSidecarTexture(scene, baseDirectory, *surface, "simulationFoamMask",
+                                settings.surfaceFoamMaskImage, "water surface", error)) {
+            return false;
+        }
+    }
+
+    const auto caustics = water.find("caustics");
+    if (caustics != water.end()) {
+        if (!caustics->is_object()) {
+            if (error != nullptr) {
+                *error = "water.caustics must be an object";
+            }
+            return false;
+        }
+        settings.causticsEnabled = true;
+        if (!readBool(*caustics, "enabled", settings.causticsEnabled, error)) {
+            return false;
+        }
+        settings.causticsIntensity = readFloat(*caustics, "intensity", settings.causticsIntensity);
+        settings.causticsTilingFactor =
+            readFloat(*caustics, "tilingFactor", settings.causticsTilingFactor);
+    }
+
+    render::sanitizeWaterSettings(settings);
+    scene.water = settings;
+    return true;
+}
+
 bool applySidecar(render::RenderScene& scene, const std::filesystem::path& sidecar,
                   const std::filesystem::path& baseDirectory, std::string* error) {
     std::ifstream file(sidecar);
@@ -2039,10 +2454,17 @@ bool applySidecar(render::RenderScene& scene, const std::filesystem::path& sidec
         return false;
     }
 
+    const auto water = root.find("water");
+    if (water != root.end() && !applySceneWater(scene, baseDirectory, *water, error)) {
+        return false;
+    }
+
     const auto global = root.find("hdrp");
     if (global != root.end()) {
         for (Material& material : scene.materials) {
-            if (!applyMaterialOverride(material, *global, error)) {
+            if (!applyMaterialOverride(material, *global, error) ||
+                !applyMaterialDistortionTexture(material, *global, scene, baseDirectory,
+                                                material.name.c_str(), error)) {
                 return false;
             }
         }
@@ -2060,6 +2482,8 @@ bool applySidecar(render::RenderScene& scene, const std::filesystem::path& sidec
             for (Material& material : scene.materials) {
                 if (material.name == name) {
                     if (!applyMaterialOverride(material, override, error) ||
+                        !applyMaterialDistortionTexture(material, override, scene, baseDirectory,
+                                                        material.name.c_str(), error) ||
                         !applyGraphMaterialOverrides(material, override, scene, baseDirectory, error)) {
                         return false;
                     }
@@ -2133,6 +2557,23 @@ bool applySidecar(render::RenderScene& scene, const std::filesystem::path& sidec
         std::size_t index = 0;
         for (const auto& volume : *localFogVolumes) {
             if (!applyLocalFogVolume(scene, volume, baseDirectory, index, error)) {
+                return false;
+            }
+            ++index;
+        }
+    }
+
+    const auto volumes = root.find("volumes");
+    if (volumes != root.end()) {
+        if (!volumes->is_array()) {
+            if (error != nullptr) {
+                *error = "volumes must be an array";
+            }
+            return false;
+        }
+        std::size_t index = 0;
+        for (const auto& volume : *volumes) {
+            if (!applyVolume(scene, volume, baseDirectory, index, error)) {
                 return false;
             }
             ++index;

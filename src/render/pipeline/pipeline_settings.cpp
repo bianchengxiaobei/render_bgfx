@@ -365,10 +365,14 @@ bool parsePipelineSettings(std::string_view text, PipelineSettings& settings, st
             ok = readBool(document, key.c_str(), settings.supportTransparentDepthPrepass, error);
         } else if (key == "supportTransparentRefraction") {
             ok = readBool(document, key.c_str(), settings.supportTransparentRefraction, error);
+        } else if (key == "supportPerPixelRefractionSorting") {
+            ok = readBool(document, key.c_str(), settings.supportPerPixelRefractionSorting, error);
         } else if (key == "supportRefractionDepthRejection") {
             ok = readBool(document, key.c_str(), settings.supportRefractionDepthRejection, error);
         } else if (key == "supportRefractionRoughness") {
             ok = readBool(document, key.c_str(), settings.supportRefractionRoughness, error);
+        } else if (key == "supportRefractionProxyRaycast") {
+            ok = readBool(document, key.c_str(), settings.supportRefractionProxyRaycast, error);
         } else if (key == "supportTransparentDepthPostpass") {
             ok = readBool(document, key.c_str(), settings.supportTransparentDepthPostpass, error);
         } else if (key == "supportLowResTransparent") {
@@ -401,6 +405,8 @@ bool parsePipelineSettings(std::string_view text, PipelineSettings& settings, st
             ok = readBool(document, key.c_str(), settings.supportVFXInstancing, error);
         } else if (key == "supportVFXTransparentSort") {
             ok = readBool(document, key.c_str(), settings.supportVFXTransparentSort, error);
+        } else if (key == "supportVFXTransparentParticleSort") {
+            ok = readBool(document, key.c_str(), settings.supportVFXTransparentParticleSort, error);
         } else if (key == "vfxInstanceBatchSize") {
             ok = readVfxInstanceBatchSize(document, key.c_str(), settings.vfxInstanceBatchSize, error);
         } else if (key == "supportVariableRateShading") {
@@ -490,8 +496,10 @@ std::string pipelineSettingsToJson(const PipelineSettings& settings) {
     document["supportTransparentBackface"] = settings.supportTransparentBackface;
     document["supportTransparentDepthPrepass"] = settings.supportTransparentDepthPrepass;
     document["supportTransparentRefraction"] = settings.supportTransparentRefraction;
+    document["supportPerPixelRefractionSorting"] = settings.supportPerPixelRefractionSorting;
     document["supportRefractionDepthRejection"] = settings.supportRefractionDepthRejection;
     document["supportRefractionRoughness"] = settings.supportRefractionRoughness;
+    document["supportRefractionProxyRaycast"] = settings.supportRefractionProxyRaycast;
     document["supportTransparentDepthPostpass"] = settings.supportTransparentDepthPostpass;
     document["supportLowResTransparent"] = settings.supportLowResTransparent;
     document["supportDecals"] = settings.supportDecals;
@@ -508,6 +516,7 @@ std::string pipelineSettingsToJson(const PipelineSettings& settings) {
     document["supportVFX"] = settings.supportVFX;
     document["supportVFXInstancing"] = settings.supportVFXInstancing;
     document["supportVFXTransparentSort"] = settings.supportVFXTransparentSort;
+    document["supportVFXTransparentParticleSort"] = settings.supportVFXTransparentParticleSort;
     document["vfxInstanceBatchSize"] = settings.vfxInstanceBatchSize;
     document["supportVariableRateShading"] = settings.supportVariableRateShading;
     document["supportVirtualTexturing"] = settings.supportVirtualTexturing;

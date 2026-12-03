@@ -1,0 +1,13 @@
+{
+  "materials": {
+    "GraphMat": {
+      "shader": "vt_aniso.sgb",
+      "textureOverrides": {
+        "_VTStack_Base": "../vt_golden/vt_golden_base.bmp",
+        "_VTStack_Normal": "../vt_golden/vt1.bmp",
+        "_VTStack_Data": "../vt_golden/vt2.bmp"
+      },
+      "materialType": "lit"
+    }
+  }
+}

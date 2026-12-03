@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -323,7 +324,7 @@ struct SystemRuntime {
     std::vector<std::uint32_t> outputs;
     std::vector<std::uint32_t> burstFired;
     BatchIndirectRuntime activeIndirect;
-    BatchIndirectRuntime shadowIndirect;
+    std::map<std::uint32_t, BatchIndirectRuntime> shadowIndirectByVertexCount;
     std::uint32_t fillIndirectProgram = kInvalidIndex;
     double time = 0.0;
     double spawnAccumulator = 0.0;
@@ -339,6 +340,7 @@ struct SystemRuntime {
 struct OutputRuntimeRef {
     std::uint32_t system = 0;
     std::uint32_t programIndex = 0;
+    std::uint32_t vertexCount = 6;
     std::int32_t sortPriority = 0;
 };
 
@@ -399,6 +401,7 @@ class EffectImpl final : public Effect {
     Bounds instanceBounds(std::size_t index) const override;
     std::size_t instanceCount() const override;
     bool supportsEffectInstancing() const override;
+    bool supportsParticleTransparentSort() const override;
     bool isCulled() const override;
     bool isInstanceCulled(std::size_t index) const override;
     std::uint32_t outputBatchCount() const override;
@@ -408,6 +411,8 @@ class EffectImpl final : public Effect {
     void encodeSimulation(CommandSink& sink, const FrameContext& frame);
     void encodeOutput(CommandSink& sink, const FrameContext& frame);
     void encodeOutputBatch(CommandSink& sink, const FrameContext& frame, std::uint32_t batchIndex);
+    void encodeOutputBand(CommandSink& sink, const FrameContext& frame, float minDistance,
+                          float maxDistance);
     void encodeMotionVectors(CommandSink& sink, const FrameContext& frame);
     void encodeShadow(CommandSink& sink, const Mat4& shadowViewProjection);
     void refreshDrawInstancing();
@@ -418,9 +423,12 @@ class EffectImpl final : public Effect {
     void setInstanceDrawParams(CommandSink& sink, std::uint32_t totalCount, std::uint32_t activeCount,
                                std::uint32_t activeBase, bool activeIndirection);
     std::vector<BufferHandle> prepareActiveIndirect(CommandSink& sink, std::uint32_t systemIndex,
-                                                    SortMode sortMode, const SortBufferSet& buffers);
+                                                    SortMode sortMode, const SortBufferSet& buffers,
+                                                    std::uint32_t vertexCount, std::uint32_t programIndex,
+                                                    BatchIndirectRuntime* outputCache);
     std::vector<BufferHandle> prepareShadowIndirect(CommandSink& sink, std::uint32_t systemIndex,
-                                                    const SortBufferSet& buffers);
+                                                    const SortBufferSet& buffers,
+                                                    std::uint32_t vertexCount);
     std::uint32_t aliveEstimate() const { return m_aliveEstimate; }
     std::uint32_t systemCount() const { return static_cast<std::uint32_t>(m_systems.size()); }
     const Asset* assetPtr() const noexcept { return m_asset.get(); }
@@ -437,8 +445,9 @@ class EffectImpl final : public Effect {
     void resetCpuState();
     void setUniforms(CommandSink& sink, std::uint32_t systemIndex, bool simulate,
                      const FrameContext& frame, SortMode sortMode, bool useSortUniforms);
-    void encodeOutputDraws(CommandSink& sink, const FrameContext& frame, const InstanceRuntime& instance,
-                           bool batch, std::uint32_t firstBatch, std::uint32_t batchCount);
+    void encodeOutputDraws(CommandSink& sink, const FrameContext& frame,
+                           const InstanceRuntime& instance, bool batch, std::uint32_t firstBatch,
+                           std::uint32_t batchCount, const Vec4& band);
     void bindKernelBuffers(CommandSink& sink, std::uint32_t systemIndex, const AssetProgram& program,
                            const SortBufferSet* overrides = nullptr);
     void bindKernelTextures(CommandSink& sink, const AssetProgram& program);
@@ -470,6 +479,10 @@ class EffectImpl final : public Effect {
     std::uint32_t m_shadowBatchCount = 1;
     std::uint32_t m_activeInstanceBase = 0;
     std::vector<std::uint32_t> m_activeInstances;
+    std::vector<BatchIndirectRuntime> m_outputActiveIndirect;
+    bool m_hasCustomGeometry = false;
+    bool m_allOutputsTransparent = true;
+    bool m_particleBandActive = false;
     bool m_outputBatch = false;
     bool m_activeIndirection = false;
     bool m_activeArgsRequired = false;
@@ -518,6 +531,8 @@ class EffectImpl final : public Effect {
     UniformHandle m_boundsRightUniform{};
     UniformHandle m_boundsUpUniform{};
     UniformHandle m_instanceParamsUniform{};
+    UniformHandle m_indirectVerticesUniform{};
+    UniformHandle m_particleBandUniform{};
     UniformHandle m_invViewUniform{};
     UniformHandle m_viewUniform{};
     UniformHandle m_viewProjUniform{};
@@ -528,12 +543,15 @@ class EffectImpl final : public Effect {
     UniformHandle m_sortInvViewUniform{};
     UniformHandle m_softParamsUniform{};
     UniformHandle m_motionParamsUniform{};
+    UniformHandle m_flipbookParamsUniform{};
     UniformHandle m_prevWorldUniform{};
     UniformHandle m_shadowViewProjUniform{};
     UniformHandle m_shadowParamsUniform{};
+    UniformHandle m_geometryParamsUniform{};
     SamplerHandle m_mainSampler{};
     SamplerHandle m_sceneDepthSampler{};
     BufferHandle m_eventBuffer{};
+    BufferHandle m_meshBuffer{};
     std::uint32_t m_eventPrefixProgram = kInvalidIndex;
     std::uint32_t m_eventResetProgram = kInvalidIndex;
     std::uint32_t m_eventCopyProgram = kInvalidIndex;
@@ -611,6 +629,8 @@ EffectImpl::EffectImpl(Runtime& runtime, const std::shared_ptr<const Asset>& ass
     m_boundsRightUniform = m_device.findUniform("u_vfxBoundsRight", UniformType::Vec4);
     m_boundsUpUniform = m_device.findUniform("u_vfxBoundsUp", UniformType::Vec4);
     m_instanceParamsUniform = m_device.findUniform("u_vfxInstanceParams", UniformType::Vec4);
+    m_indirectVerticesUniform = m_device.findUniform("u_vfxIndirectVertices", UniformType::Vec4);
+    m_particleBandUniform = m_device.findUniform("u_vfxParticleBand", UniformType::Vec4);
     m_invViewUniform = m_device.findUniform("u_global_invView", UniformType::Mat4);
     m_viewUniform = m_device.findUniform("u_global_view", UniformType::Mat4);
     m_viewProjUniform = m_device.findUniform("u_global_viewProj", UniformType::Mat4);
@@ -753,6 +773,18 @@ void EffectImpl::createResources(std::string& error) {
         }
         system.burstFired.assign(assetSystem.bursts.size(), 0u);
     }
+    if (m_asset->mesh.vertexCount > 0u) {
+        BufferDesc meshDesc;
+        meshDesc.usage = BufferUsage::StorageVertex;
+        meshDesc.size = static_cast<std::uint32_t>(m_asset->mesh.vertexData.size());
+        meshDesc.stride = 32u;
+        meshDesc.initialData = m_asset->mesh.vertexData.data();
+        meshDesc.name = "vfx.externalMesh";
+        m_meshBuffer = m_device.createBuffer(meshDesc);
+        if (!m_meshBuffer.valid() && error.empty()) {
+            error = "failed to create VFX external mesh buffer";
+        }
+    }
     m_systemHasEventInput.assign(m_asset->systems.size(), false);
     for (const AssetEventLink& link : m_asset->eventLinks) {
         if (link.consumerSystem < m_systemHasEventInput.size()) {
@@ -881,13 +913,18 @@ void EffectImpl::createResources(std::string& error) {
         }
     }
     m_outputOrder.clear();
+    m_outputActiveIndirect.assign(m_asset->programs.size(), BatchIndirectRuntime{});
+    m_hasCustomGeometry = false;
+    m_allOutputsTransparent = true;
     for (std::size_t programIndex = 0; programIndex < m_asset->programs.size(); ++programIndex) {
         const AssetProgram& program = m_asset->programs[programIndex];
         if (!program.output) {
             continue;
         }
+        m_hasCustomGeometry = m_hasCustomGeometry || program.vertexCount != 6u;
+        m_allOutputsTransparent = m_allOutputsTransparent && program.blend != BlendMode::Opaque;
         m_outputOrder.push_back(OutputRuntimeRef{program.system, static_cast<std::uint32_t>(programIndex),
-                                                 program.sortPriority});
+                                                 program.vertexCount, program.sortPriority});
     }
     std::stable_sort(m_outputOrder.begin(), m_outputOrder.end(),
                      [](const OutputRuntimeRef& lhs, const OutputRuntimeRef& rhs) {
@@ -915,10 +952,13 @@ void EffectImpl::releaseResources() {
                 buffer.handle = {};
             }
         }
-        for (BufferRuntime& buffer : system.shadowIndirect.buffers) {
-            if (buffer.handle.valid()) {
-                m_device.destroyBuffer(buffer.handle);
-                buffer.handle = {};
+        for (auto& [vertexCount, shadowIndirect] : system.shadowIndirectByVertexCount) {
+            (void)vertexCount;
+            for (BufferRuntime& buffer : shadowIndirect.buffers) {
+                if (buffer.handle.valid()) {
+                    m_device.destroyBuffer(buffer.handle);
+                    buffer.handle = {};
+                }
             }
         }
         for (SortOutputRuntime& list : system.sortOutputs) {
@@ -937,6 +977,15 @@ void EffectImpl::releaseResources() {
         }
     }
     m_systems.clear();
+    for (BatchIndirectRuntime& outputArgs : m_outputActiveIndirect) {
+        for (BufferRuntime& buffer : outputArgs.buffers) {
+            if (buffer.handle.valid()) {
+                m_device.destroyBuffer(buffer.handle);
+                buffer.handle = {};
+            }
+        }
+    }
+    m_outputActiveIndirect.clear();
     for (LutRuntime* lut : {&m_curveLut, &m_gradientLut}) {
         if (lut->texture.valid()) {
             m_device.destroyTexture(lut->texture);
@@ -950,6 +999,10 @@ void EffectImpl::releaseResources() {
     if (m_eventBuffer.valid()) {
         m_device.destroyBuffer(m_eventBuffer);
         m_eventBuffer = {};
+    }
+    if (m_meshBuffer.valid()) {
+        m_device.destroyBuffer(m_meshBuffer);
+        m_meshBuffer = {};
     }
     if (m_cpuEventBuffer.valid()) {
         m_device.destroyBuffer(m_cpuEventBuffer);
@@ -1280,6 +1333,8 @@ std::size_t EffectImpl::instanceCount() const { return m_instances.size(); }
 
 bool EffectImpl::supportsEffectInstancing() const { return m_supportsEffectInstancing; }
 
+bool EffectImpl::supportsParticleTransparentSort() const { return m_allOutputsTransparent; }
+
 bool EffectImpl::isCulled() const {
     if (m_instances.empty()) {
         return true;
@@ -1464,7 +1519,8 @@ void EffectImpl::refreshDrawInstancing() {
     const bool instancing = m_supportsEffectInstancing && m_instances.size() > 1u &&
                             m_instanceTransforms.valid();
     m_batchInstanceCount = instancing ? static_cast<std::uint32_t>(m_instances.size()) : 1u;
-    m_outputBatch = instancing && m_activeInstances.size() > 1u;
+    const bool forceGeometryBatch = m_hasCustomGeometry && !m_activeInstances.empty();
+    m_outputBatch = forceGeometryBatch || (instancing && m_activeInstances.size() > 1u);
     m_outputInstanceCount =
         m_outputBatch ? static_cast<std::uint32_t>(m_activeInstances.size()) : 1u;
     m_outputBatchSize = 1u;
@@ -1479,8 +1535,9 @@ void EffectImpl::refreshDrawInstancing() {
     }
     const bool split = m_outputBatchCount > 1u;
     m_activeIndirection = m_outputBatch && (m_activeInstances.size() < m_instances.size() || split);
-    m_activeArgsRequired = instancing && !m_activeInstances.empty() &&
-                           (m_activeInstances.size() < m_instances.size() || split);
+    m_activeArgsRequired = forceGeometryBatch ||
+                           (instancing && !m_activeInstances.empty() &&
+                            (m_activeInstances.size() < m_instances.size() || split));
     ++m_activeArgsSerial;
     if (m_activeArgsSerial == 0u) {
         m_activeArgsSerial = 1u;
@@ -1524,17 +1581,20 @@ void EffectImpl::setInstanceDrawParams(CommandSink& sink, std::uint32_t totalCou
 std::vector<BufferHandle> EffectImpl::prepareActiveIndirect(CommandSink& sink,
                                                             std::uint32_t systemIndex,
                                                             SortMode sortMode,
-                                                            const SortBufferSet& buffers) {
-    if (!m_activeArgsRequired || systemIndex >= m_systems.size()) {
+                                                            const SortBufferSet& buffers,
+                                                            std::uint32_t vertexCount,
+                                                            std::uint32_t programIndex,
+                                                            BatchIndirectRuntime* outputCache) {
+    if ((!m_activeArgsRequired && outputCache == nullptr) || systemIndex >= m_systems.size() ||
+        m_activeInstances.empty()) {
         return {};
     }
     SystemRuntime& system = m_systems[systemIndex];
     const AssetSystem& assetSystem = m_asset->systems[systemIndex];
-    BatchIndirectRuntime* active = nullptr;
+    BatchIndirectRuntime* active = outputCache;
     BufferRuntime* source = nullptr;
     std::string name;
     if (sortMode == assetSystem.sortMode) {
-        active = &system.activeIndirect;
         source = &system.buffers[kIndirectBuffer];
         name = "vfx." + assetSystem.name + ".active.indirect";
     } else {
@@ -1542,15 +1602,30 @@ std::vector<BufferHandle> EffectImpl::prepareActiveIndirect(CommandSink& sink,
             if (list.mode != sortMode) {
                 continue;
             }
-            active = &list.activeIndirect;
             source = &list.indirect;
             name = "vfx." + assetSystem.name + ".sorted." + toString(sortMode) + ".active.indirect";
             break;
         }
     }
+    if (active == nullptr) {
+        if (sortMode == assetSystem.sortMode) {
+            active = &system.activeIndirect;
+        } else {
+            for (SortOutputRuntime& list : system.sortOutputs) {
+                if (list.mode == sortMode) {
+                    active = &list.activeIndirect;
+                    break;
+                }
+            }
+        }
+    }
     if (active == nullptr || source == nullptr || !source->handle.valid() ||
         system.fillIndirectProgram == kInvalidIndex) {
         return {};
+    }
+    if (outputCache != nullptr) {
+        name = "vfx." + assetSystem.name + ".output" + std::to_string(programIndex) +
+               ".active.indirect";
     }
     const std::uint32_t batchCount = std::max(m_outputBatchCount, 1u);
     if (active->buffers.size() < batchCount) {
@@ -1603,6 +1678,10 @@ std::vector<BufferHandle> EffectImpl::prepareActiveIndirect(CommandSink& sink,
         const std::uint32_t batchInstances =
             std::min(m_outputBatchSize, activeCount - batchOffset);
         setInstanceDrawParams(sink, batchInstances, batchInstances, m_activeInstanceBase, false);
+        if (m_indirectVerticesUniform.valid()) {
+            const Vec4 params{static_cast<float>(vertexCount), 0.0f, 0.0f, 0.0f};
+            sink.setUniform(m_indirectVerticesUniform, &params);
+        }
         SortBufferSet activeBuffers = buffers;
         activeBuffers.indirect = active->buffers[batchIndex].handle;
         dispatchKernel(sink, systemIndex, system.fillIndirectProgram, &activeBuffers);
@@ -1616,11 +1695,11 @@ std::vector<BufferHandle> EffectImpl::prepareActiveIndirect(CommandSink& sink,
     }
     return handles;
 }
-
 std::vector<BufferHandle> EffectImpl::prepareShadowIndirect(CommandSink& sink,
                                                             std::uint32_t systemIndex,
-                                                            const SortBufferSet& buffers) {
-    if (!m_shadowArgsRequired || systemIndex >= m_systems.size()) {
+                                                            const SortBufferSet& buffers,
+                                                            std::uint32_t vertexCount) {
+    if ((!m_shadowArgsRequired && vertexCount == 6u) || systemIndex >= m_systems.size()) {
         return {};
     }
     SystemRuntime& system = m_systems[systemIndex];
@@ -1630,7 +1709,7 @@ std::vector<BufferHandle> EffectImpl::prepareShadowIndirect(CommandSink& sink,
         return {};
     }
     const std::uint32_t batchCount = std::max(m_shadowBatchCount, 1u);
-    BatchIndirectRuntime* indirect = &system.shadowIndirect;
+    BatchIndirectRuntime* indirect = &system.shadowIndirectByVertexCount[vertexCount];
     if (indirect->buffers.size() < batchCount) {
         indirect->buffers.resize(batchCount);
     }
@@ -1650,7 +1729,10 @@ std::vector<BufferHandle> EffectImpl::prepareShadowIndirect(CommandSink& sink,
         }
         return handles;
     }
-    const std::string baseName = "vfx." + assetSystem.name + ".shadow.indirect";
+    std::string baseName = "vfx." + assetSystem.name + ".shadow.indirect";
+    if (vertexCount != 6u) {
+        baseName += "." + std::to_string(vertexCount);
+    }
     for (std::uint32_t batchIndex = 0; batchIndex < batchCount; ++batchIndex) {
         BufferRuntime& batch = indirect->buffers[batchIndex];
         if (batch.handle.valid()) {
@@ -1682,6 +1764,10 @@ std::vector<BufferHandle> EffectImpl::prepareShadowIndirect(CommandSink& sink,
         const std::uint32_t batchInstances =
             std::min(m_shadowBatchSize, totalInstances - batchOffset);
         setInstanceDrawParams(sink, batchInstances, batchInstances, 0u, false);
+        if (m_indirectVerticesUniform.valid()) {
+            const Vec4 params{static_cast<float>(vertexCount), 0.0f, 0.0f, 0.0f};
+            sink.setUniform(m_indirectVerticesUniform, &params);
+        }
         SortBufferSet activeBuffers = buffers;
         activeBuffers.indirect = indirect->buffers[batchIndex].handle;
         dispatchKernel(sink, systemIndex, system.fillIndirectProgram, &activeBuffers);
@@ -2017,6 +2103,10 @@ void EffectImpl::ensureOutputSort(CommandSink& sink, std::uint32_t systemIndex, 
         for (const std::uint32_t programIndex : system.kernels) {
             const AssetProgram& program = m_asset->programs[programIndex];
             if (program.task == static_cast<std::uint8_t>(kTaskFillIndirect)) {
+                if (m_indirectVerticesUniform.valid()) {
+                    const Vec4 params{6.0f, 0.0f, 0.0f, 0.0f};
+                    sink.setUniform(m_indirectVerticesUniform, &params);
+                }
                 dispatchKernel(sink, systemIndex, programIndex, &buffers);
                 break;
             }
@@ -2150,6 +2240,11 @@ void EffectImpl::encodeSimulation(CommandSink& sink, const FrameContext& frame) 
                 }
                 continue;
             }
+            if (program.task == static_cast<std::uint8_t>(kTaskFillIndirect) &&
+                m_indirectVerticesUniform.valid()) {
+                const Vec4 params{6.0f, 0.0f, 0.0f, 0.0f};
+                sink.setUniform(m_indirectVerticesUniform, &params);
+            }
             dispatchKernel(sink, static_cast<std::uint32_t>(systemIndex), programIndex);
             if (simulate && program.task == static_cast<std::uint8_t>(kTaskSpawner)) {
                 m_nextParticleId += system.spawnCount;
@@ -2206,6 +2301,14 @@ void EffectImpl::encodeSimulation(CommandSink& sink, const FrameContext& frame) 
         if (binding.kind == AssetBindingKind::Texture) {
             continue;
         }
+        if (binding.kind == AssetBindingKind::Mesh) {
+            if (m_meshBuffer.valid()) {
+                sink.setStorageBuffer(binding.stage, m_meshBuffer, binding.access);
+            } else {
+                report("VFX output references an unavailable external mesh buffer");
+            }
+            continue;
+        }
         if (binding.index >= system.buffers.size()) {
             report("VFX output references an unavailable vertex buffer");
             continue;
@@ -2249,7 +2352,8 @@ void EffectImpl::bindOutputTexture(CommandSink& sink, const FrameContext& frame,
 
 void EffectImpl::encodeOutputDraws(CommandSink& sink, const FrameContext& frame,
                                    const InstanceRuntime& instance, bool batch,
-                                   std::uint32_t firstBatch, std::uint32_t batchCount) {
+                                   std::uint32_t firstBatch, std::uint32_t batchCount,
+                                   const Vec4& band) {
     const Mat4 invView = inverseMatrix(frame.view);
     const Vec4 cameraPosition{frame.cameraPosition.x, frame.cameraPosition.y, frame.cameraPosition.z, 1.0f};
     const std::uint32_t requiredBatches = batch ? m_outputBatchCount : 1u;
@@ -2261,11 +2365,17 @@ void EffectImpl::encodeOutputDraws(CommandSink& sink, const FrameContext& frame,
         }
         const SystemRuntime& system = m_systems[systemIndex];
         const AssetProgram& program = m_asset->programs[programIndex];
+        const bool customGeometry = program.vertexCount != 6u;
+        BatchIndirectRuntime* outputArgs = nullptr;
+        if (customGeometry && programIndex < m_outputActiveIndirect.size()) {
+            outputArgs = &m_outputActiveIndirect[programIndex];
+        }
         const SortBufferSet buffers = outputBuffers(systemIndex, program.sortMode);
         ensureOutputSort(sink, systemIndex, program.sortMode, frame);
-        const std::vector<BufferHandle> activeIndirect =
-            prepareActiveIndirect(sink, systemIndex, program.sortMode, buffers);
-        if (m_activeArgsRequired && activeIndirect.size() != requiredBatches) {
+        const std::vector<BufferHandle> activeIndirect = prepareActiveIndirect(
+            sink, systemIndex, program.sortMode, buffers, program.vertexCount, programIndex,
+            outputArgs);
+        if ((customGeometry || m_activeArgsRequired) && activeIndirect.size() != requiredBatches) {
             report("VFX active indirect args are unavailable for an instance batch");
             continue;
         }
@@ -2285,6 +2395,11 @@ void EffectImpl::encodeOutputDraws(CommandSink& sink, const FrameContext& frame,
             const std::uint32_t activeBase = m_activeInstanceBase + batchOffset;
             sink.beginPass({passName, false, program.softParticles, false});
             sink.setUniform(m_worldUniform, &world);
+            if (m_particleBandUniform.valid() &&
+                (band.z > 0.5f || m_particleBandActive)) {
+                sink.setUniform(m_particleBandUniform, &band);
+                m_particleBandActive = band.z > 0.5f;
+            }
             setInstanceDrawParams(sink, batch ? m_batchInstanceCount : 1u, localInstances,
                                   activeBase, batch && m_activeIndirection);
             if (program.softParticles) {
@@ -2293,13 +2408,16 @@ void EffectImpl::encodeOutputDraws(CommandSink& sink, const FrameContext& frame,
                 const Vec4 softParams{program.softDistance, 1.0f / width, 1.0f / height, 0.0f};
                 sink.setUniform(m_softParamsUniform, &softParams);
             }
-            const bool lit = program.lit && m_runtime.m_shading != nullptr;
-            if (lit) {
+            if (program.lit || program.ribbonTiling == RibbonTilingMode::Custom ||
+                program.uvMode == UVMode::ScaleAndBias || program.uvMode == UVMode::Flipbook) {
                 for (std::size_t i = 0; i < m_propertyUniforms.size(); ++i) {
                     if (m_propertyUniforms[i].valid()) {
                         sink.setUniform(m_propertyUniforms[i], m_propertyValues[i].data());
                     }
                 }
+            }
+            const bool lit = program.lit && m_runtime.m_shading != nullptr;
+            if (lit) {
                 LitSettings settings;
                 settings.softDistance = program.softDistance;
                 m_runtime.m_shading->bindLighting(sink, frame, settings);
@@ -2324,7 +2442,8 @@ void EffectImpl::encodeOutputDraws(CommandSink& sink, const FrameContext& frame,
             state.depthFunc = CompareFunc::LessEqual;
             sink.setState(state);
             const BufferHandle indirect =
-                activeIndirect.empty() ? buffers.indirect : activeIndirect[batchIndex];
+                customGeometry ? activeIndirect[batchIndex]
+                               : (activeIndirect.empty() ? buffers.indirect : activeIndirect[batchIndex]);
             if (programIndex < m_programs.size() && m_programs[programIndex].valid() &&
                 indirect.valid()) {
                 sink.drawIndirect(m_programs[programIndex], indirect, 0, 1);
@@ -2347,7 +2466,8 @@ void EffectImpl::encodeOutput(CommandSink& sink, const FrameContext& frame) {
         if (!batch && instance.culled) {
             continue;
         }
-        encodeOutputDraws(sink, frame, instance, batch, 0u, batch ? m_outputBatchCount : 1u);
+        encodeOutputDraws(sink, frame, instance, batch, 0u,
+                          batch ? m_outputBatchCount : 1u, Vec4{0.0f, 0.0f, 0.0f, 0.0f});
     }
 }
 
@@ -2366,9 +2486,29 @@ void EffectImpl::encodeOutputBatch(CommandSink& sink, const FrameContext& frame,
         return;
     }
     uploadInstanceActiveList();
-    encodeOutputDraws(sink, frame, m_instances.front(), true, batchIndex, 1u);
+    encodeOutputDraws(sink, frame, m_instances.front(), true, batchIndex, 1u,
+                      Vec4{0.0f, 0.0f, 0.0f, 0.0f});
 }
 
+void EffectImpl::encodeOutputBand(CommandSink& sink, const FrameContext& frame,
+                                  float minDistance, float maxDistance) {
+    if (isCulled() || !m_playing || m_needsReset || m_instances.empty() ||
+        !m_allOutputsTransparent) {
+        return;
+    }
+    uploadInstanceActiveList();
+    const Vec4 band{minDistance, maxDistance, 1.0f, 0.0f};
+    if (m_outputBatch) {
+        encodeOutputDraws(sink, frame, m_instances.front(), true, 0u, m_outputBatchCount, band);
+        return;
+    }
+    for (const InstanceRuntime& instance : m_instances) {
+        if (instance.culled) {
+            continue;
+        }
+        encodeOutputDraws(sink, frame, instance, false, 0u, 1u, band);
+    }
+}
 void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& frame) {
     if (isCulled() || !m_playing || m_needsReset) {
         return;
@@ -2381,6 +2521,9 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
     if (!m_motionParamsUniform.valid()) {
         m_motionParamsUniform = m_device.findUniform("u_vfxMotionParams", UniformType::Vec4);
     }
+    if (!m_flipbookParamsUniform.valid()) {
+        m_flipbookParamsUniform = m_device.findUniform("u_vfxFlipbookParams", UniformType::Vec4);
+    }
     if (!m_motionParamsUniform.valid()) {
         return;
     }
@@ -2388,6 +2531,12 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
         m_prevWorldUniform = m_device.findUniform("u_vfx_prevWorld", UniformType::Mat4);
     }
     if (!m_prevWorldUniform.valid()) {
+        return;
+    }
+    if (!m_geometryParamsUniform.valid()) {
+        m_geometryParamsUniform = m_device.findUniform("u_vfxGeometryParams", UniformType::Vec4);
+    }
+    if (!m_geometryParamsUniform.valid()) {
         return;
     }
 
@@ -2417,12 +2566,23 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
             }
             ensureOutputSort(sink, systemIndex, output.sortMode, frame);
             const std::vector<BufferHandle> activeIndirect =
-                prepareActiveIndirect(sink, systemIndex, output.sortMode, buffers);
+                prepareActiveIndirect(sink, systemIndex, output.sortMode, buffers,
+                                      output.vertexCount, programIndex, nullptr);
             const std::uint32_t batchCount = batch ? m_outputBatchCount : 1u;
-            if (m_activeArgsRequired && activeIndirect.size() != batchCount) {
+            if ((output.vertexCount != 6u || m_activeArgsRequired) &&
+                activeIndirect.size() != batchCount) {
                 report("VFX active indirect args are unavailable for an instance batch");
                 continue;
             }
+            const std::uint32_t geometryMode =
+                output.externalMesh ? 4u
+                                    : (output.ribbon ? 3u : (output.vertexCount == 36u
+                                                                 ? 1u
+                                                                 : (output.vertexCount == 3u ? 2u : 0u)));
+            const Vec4 geometryParams{static_cast<float>(output.vertexCount),
+                                      static_cast<float>(geometryMode),
+                                      static_cast<float>(output.ribbon ? static_cast<std::uint32_t>(output.ribbonTiling) : 0u),
+                                      output.ribbonSwapUV ? 1.0f : 0.0f};
             const bool localSpace = m_asset->systems[systemIndex].space == SystemSpace::Local;
             const Mat4 world = localSpace ? instance.world : Mat4::identity();
             const Mat4 previousWorld = localSpace ? instance.previousWorld : Mat4::identity();
@@ -2448,9 +2608,27 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
                 const Vec4 motionParams{0.001f, output.blend != BlendMode::Opaque ? 1.0f : 0.0f,
                                         reverseSort ? 1.0f : 0.0f, strideWords};
                 sink.setUniform(m_motionParamsUniform, &motionParams.x);
+                Vec2 flipbookSize = output.flipbookSize;
+                if (output.flipbookSizeProperty != kInvalidIndex &&
+                    output.flipbookSizeProperty < m_propertyValues.size()) {
+                    flipbookSize = Vec2{m_propertyValues[output.flipbookSizeProperty][0],
+                                        m_propertyValues[output.flipbookSizeProperty][1]};
+                }
+                const Vec4 flipbookParams{
+                    output.flipbookShadow ? static_cast<float>(output.flipbookTexIndexOffset) : 0.0f,
+                    output.flipbookShadow ? flipbookSize.x : 1.0f,
+                    output.flipbookShadow ? flipbookSize.y : 1.0f,
+                    output.flipbookShadow ? 1.0f : 0.0f};
+                if (m_flipbookParamsUniform.valid()) {
+                    sink.setUniform(m_flipbookParamsUniform, &flipbookParams.x);
+                }
+                sink.setUniform(m_geometryParamsUniform, &geometryParams.x);
                 sink.setStorageBuffer(12, system.buffers[kAttributesBuffer].handle, Access::Read);
                 sink.setStorageBuffer(13, buffers.indirection, Access::Read);
                 sink.setStorageBuffer(14, buffers.renderCount, Access::Read);
+                if (m_meshBuffer.valid()) {
+                    sink.setStorageBuffer(11, m_meshBuffer, Access::Read);
+                }
                 bindInstanceTransforms(sink, system.buffers[kAttributesBuffer].handle);
 
                 TextureHandle texture = m_whiteTexture;
@@ -2491,7 +2669,14 @@ void EffectImpl::encodeShadow(CommandSink& sink, const Mat4& shadowViewProjectio
     if (!m_shadowParamsUniform.valid()) {
         m_shadowParamsUniform = m_device.findUniform("u_vfxShadowParams", UniformType::Vec4);
     }
-    if (!m_shadowViewProjUniform.valid() || !m_shadowParamsUniform.valid()) {
+    if (!m_flipbookParamsUniform.valid()) {
+        m_flipbookParamsUniform = m_device.findUniform("u_vfxFlipbookParams", UniformType::Vec4);
+    }
+    if (!m_geometryParamsUniform.valid()) {
+        m_geometryParamsUniform = m_device.findUniform("u_vfxGeometryParams", UniformType::Vec4);
+    }
+    if (!m_shadowViewProjUniform.valid() || !m_shadowParamsUniform.valid() ||
+        !m_geometryParamsUniform.valid()) {
         return;
     }
 
@@ -2522,12 +2707,23 @@ void EffectImpl::encodeShadow(CommandSink& sink, const Mat4& shadowViewProjectio
             if (m_lastFrameValid) {
                 ensureOutputSort(sink, systemIndex, output.sortMode, m_lastFrame);
             }
+            const std::uint32_t vertexCount = output.vertexCount;
+            const bool preparedShadowArgs = m_shadowArgsRequired || vertexCount != 6u;
             const std::vector<BufferHandle> shadowIndirect =
-                prepareShadowIndirect(sink, systemIndex, buffers);
-            if (split && shadowIndirect.size() != batchCount) {
+                prepareShadowIndirect(sink, systemIndex, buffers, vertexCount);
+            if (preparedShadowArgs && shadowIndirect.size() != batchCount) {
                 report("VFX shadow indirect args are unavailable for an instance batch");
                 continue;
             }
+            const std::uint32_t geometryMode =
+                output.externalMesh ? 4u
+                                    : (output.ribbon ? 3u : (vertexCount == 36u
+                                                                 ? 1u
+                                                                 : (vertexCount == 3u ? 2u : 0u)));
+            const Vec4 geometryParams{static_cast<float>(vertexCount),
+                                      static_cast<float>(geometryMode),
+                                      static_cast<float>(output.ribbon ? static_cast<std::uint32_t>(output.ribbonTiling) : 0u),
+                                      output.ribbonSwapUV ? 1.0f : 0.0f};
             const Mat4 world = m_asset->systems[systemIndex].space == SystemSpace::Local
                                    ? instance.world
                                    : Mat4::identity();
@@ -2553,9 +2749,27 @@ void EffectImpl::encodeShadow(CommandSink& sink, const Mat4& shadowViewProjectio
                 const Vec4 shadowParams{0.001f, output.blend != BlendMode::Opaque ? 1.0f : 0.0f,
                                         strideWords, reverseSort ? 1.0f : 0.0f};
                 sink.setUniform(m_shadowParamsUniform, &shadowParams.x);
+                Vec2 flipbookSize = output.flipbookSize;
+                if (output.flipbookSizeProperty != kInvalidIndex &&
+                    output.flipbookSizeProperty < m_propertyValues.size()) {
+                    flipbookSize = Vec2{m_propertyValues[output.flipbookSizeProperty][0],
+                                        m_propertyValues[output.flipbookSizeProperty][1]};
+                }
+                const Vec4 flipbookParams{
+                    output.flipbookShadow ? static_cast<float>(output.flipbookTexIndexOffset) : 0.0f,
+                    output.flipbookShadow ? flipbookSize.x : 1.0f,
+                    output.flipbookShadow ? flipbookSize.y : 1.0f,
+                    output.flipbookShadow ? 1.0f : 0.0f};
+                if (m_flipbookParamsUniform.valid()) {
+                    sink.setUniform(m_flipbookParamsUniform, &flipbookParams.x);
+                }
+                sink.setUniform(m_geometryParamsUniform, &geometryParams.x);
                 sink.setStorageBuffer(12, system.buffers[kAttributesBuffer].handle, Access::Read);
                 sink.setStorageBuffer(13, buffers.indirection, Access::Read);
                 sink.setStorageBuffer(14, buffers.renderCount, Access::Read);
+                if (m_meshBuffer.valid()) {
+                    sink.setStorageBuffer(11, m_meshBuffer, Access::Read);
+                }
                 bindInstanceTransforms(sink, system.buffers[kAttributesBuffer].handle);
 
                 TextureHandle texture = m_whiteTexture;
@@ -2905,6 +3119,21 @@ void Runtime::encodeOutputEffectBatch(CommandSink& sink, const FrameContext& fra
     m_diagnostics.totalMs = m_updateMs + m_encodeMs;
 }
 
+void Runtime::encodeOutputEffectParticleBand(CommandSink& sink, const FrameContext& frame,
+                                             Effect& effect, float minDistance,
+                                             float maxDistance) {
+    const auto start = std::chrono::steady_clock::now();
+    auto* impl = dynamic_cast<EffectImpl*>(&effect);
+    if (impl != nullptr) {
+        impl->encodeOutputBand(sink, frame, minDistance, maxDistance);
+    }
+    const auto end = std::chrono::steady_clock::now();
+    m_outputMs += std::chrono::duration<float, std::milli>(end - start).count();
+    m_encodeMs = m_simulationMs + m_outputMs;
+    m_diagnostics.outputMs = m_outputMs;
+    m_diagnostics.encodeMs = m_encodeMs;
+    m_diagnostics.totalMs = m_updateMs + m_encodeMs;
+}
 void Runtime::encodeMotionVectors(CommandSink& sink, const FrameContext& frame) {
     const auto start = std::chrono::steady_clock::now();
     for (const std::unique_ptr<Effect>& effect : m_effects) {

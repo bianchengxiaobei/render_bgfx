@@ -190,7 +190,7 @@ assets/ 或 tests/shadergraph/
 - `useTilingAndOffset`（仅 `texture2d`）：启用纹理 UV 变换；`tiling` 默认 `[1,1]`，`offset` 默认 `[0,0]`。代码生成声明 `u_sg_<refName>_ST`，Sample Texture 2D/LOD、Normal From Texture、Parallax Mapping/POM 使用 `uv * _ST.xy + _ST.zw`，Split Texture Transform 输出 `_ST.xy/_ST.zw`，Texture Only 恢复恒等。默认值写入 `.sgb`，材质可用 `propertyOverrides: { "<refName>_ST": [tilingX, tilingY, offsetX, offsetY] }` 覆盖。
 - `sampler.anisotropic`（`none/x2/x4/x8/x16`，默认 `none`）写入 `.sgb` 的 samplerAnisotropy；Sampler State 节点或 SamplerState Property 会覆盖目标纹理属性的该值。bgfx 只支持全局 max anisotropy，非零值均使用设备最大值。
 - `samplerstate` 属性使用 `sampler.filter`/`sampler.wrap`/`sampler.anisotropic` 作为 Property 输出连接 Sampler/HeightmapSampler 的元数据。
-- `virtualtexture` 属性使用 `vtLayers`（1..4，默认 2）展开 `<refName>_LayerN` 隐式 Texture2D 层；可选 `vtLayerRefNames`/`vtLayerTextureTypes` 覆盖层引用与类型（`default`、`normalTangentSpace`、`normalObjectSpace`，数组长度需等于 `vtLayers`）。v1 为 Unity TextureStack fallback，真实 Granite VT stack/streaming/feedback 未接。
+- `virtualtexture` 属性使用 `vtLayers`（1..4，默认 2）展开 `<refName>_LayerN` 隐式 Texture2D 层；可选 `vtLayerRefNames`/`vtLayerTextureTypes` 覆盖层引用与类型（`default`、`normalTangentSpace`、`normalObjectSpace`，数组长度需等于 `vtLayers`）。运行期 v1.8 通过 `VirtualTextureCache` 按层预载 cache-only 源页到 physical page（每层最多 64 页，含 1 页白色 fallback；VT 层不占 graph sampler stage），源 mip 按需生成并用 page-table mip 间接采样；`sampleQuality=high` 在 floor/next page mip 间做 trilinear 混合，每个 physical page 为 130px slot（128px content + 1px 邻页 border），page table 为 R8 packed physical slot（missing=255，`u_sg_vtCacheSize` 还原 atlas 坐标），支持最多 4096 virtual page（单轴 256），未加载页 fallback；forward/gbuffer feedback 记录页 X/Y、mip 与 cache id，mip 高 4 位携带 stack id，readback 按 .sgb layer mask 只请求该 stack 并做 LRU eviction，page table/physical 变化后重建并重新绑定。
 - 运行期纹理路径不写入 `.sgb`；`.sgb` 只存属性名与默认值标记，路径由材质 sidecar/资产系统绑定（与 VFX 资产一致）。
 
 Gradient 编码：
@@ -222,10 +222,11 @@ v1 的 `Custom Function` 节点使用节点 settings 描述函数和槽位：
 }
 ```
 
-- `inputSlots` / `outputSlots` 为分号分隔的 `名称|类型`；类型使用 `float`、`vector2/3/4`、`boolean`、`integer`、`matrix2/3/4` 等本地 ValueType 名称。
+- `inputSlots` / `outputSlots` 为分号分隔的 `名称|类型`；类型使用 `float`、`vector2/3/4`、`boolean`、`integer`、`matrix2/3/4` 等本地 ValueType 名称。输入还支持 `texture2d`、`texture2darray`、`texture3d`、`cubemap`，分别生成 `sampler2D`、`sampler2DArray`、`sampler3D`、`samplerCube` 参数。
 - 输入 slot id 为 `0..15`，输出 slot id 为 `100..115`，最多各 16 个；边引用这些稳定 id。
+- 纹理输入必须连接 `Property`/`Texture Asset` 指向的纹理属性；调用参数为该属性的 sampler uniform（`s_sg_<refName>`），不自动应用 Tiling/Offset、HDR decode 或纹理类型专用采样；函数体直接使用 `texture2D`/`texture2DArray`/`texture3D`/`textureCube`。
 - `sourceType` 为 `string` 时使用 `functionBody` 生成 `void <functionName>(...)`；为 `file` 时使用 `functionSource` 作为 `#include` 路径（相对 shader include 根），可用 `.hlsl`/`.cginc`/`.cg`。
-- `functionSourceUsePragmas` 已保留但 v1 不改变 include 行为；Unity GUID 源引用、纹理/SamplerState 槽位和 include 白名单尚未实现。
+- 当前拒绝 `samplerstate` 输入/输出和纹理/采样器输出，并给出诊断；SamplerState 语义仍需通过纹理属性 sampler 表达。`functionSourceUsePragmas` 已保留但 v1 不改变 include 行为；Unity GUID 源引用和 include 白名单尚未实现。
 - 顶层 `customFunctions` 字段仍保留给后续编辑器资产格式，当前编译器以节点 settings 为准。
 
 ## 5. 关键字
@@ -426,15 +427,16 @@ u64 size
 | 7 | BLOBS | dxbc/spirv 二进制 |
 | 8 | HLSL | 可选调试源（按 pass 分文件） |
 | 9 | DIAGNOSTICS | 编译期警告（仅信息，不进入运行时决策） |
+| 10 | VT_STACKS | 虚拟纹理 stack layer mask 表（u32 count + u16 layerMask[]，mask 位索引对应属性纹理顺序） |
 
-- `requiredFeatureMask` 是运行期图特性位：bit0 `SceneColor`、bit1 `SceneDepth`、bit2 `Fog`。运行期只接受这些已知位；未知位在 `validateStageContract` 拒绝。
+- `requiredFeatureMask` 是运行期图特性位：bit0 `SceneColor`、bit1 `SceneDepth`、bit2 `Fog`、bit3 `VirtualTexture`。运行期只接受这些已知位；未知位在 `validateStageContract` 拒绝。
 - Scene Color/Depth 系统采样器不占用引擎 5-15 固定 stage，而是按属性纹理顺序占用 graph stage 0-4 的空闲槽；属性和系统纹理总 stage 超过 `stageBudget` 时编译报错。运行期 `GraphMaterialSystem` 按同一顺序推导 stage 并绑定。
 
 ### 10.2 属性表条目
 
 ```
 u32 nameIndex, refNameIndex
-u8  type, precision, flags     // flags bit0=has sampler stage, bit1=useTilingAndOffset, bit2=isHDR
+u8  type, precision, flags     // flags bit0=has sampler stage, bit1=useTilingAndOffset, bit2=isHDR, bit3=VT cache-only layer
 u8  default[4 * 4]             // 最多 vec4，按类型解释
 f32 matrix[16]                 // matrix 类型；texture2d 的 bit1 置位时 [0..3]=tiling.xy, offset.xy
 u32 defaultTextureIndex        // 0 = none
@@ -448,7 +450,7 @@ u8  reserved
 - `Texture2D` 的 `useTilingAndOffset` 以 flags bit1 标记，默认 tiling/offset 复用未使用的 matrix 前 4 个 float；`GraphBinding` 创建 `u_sg_<refName>_ST`，先使用 `.sgb` 默认值，再应用 sidecar 的 `<refName>_ST` 属性覆盖。
 - 纹理属性的 `isHDR` 以 flags bit2 标记；`GraphBinding` 创建 `u_sg_<refName>_HDR`，默认 `(1,1,0,0)`，并应用 sidecar 的 `<refName>_HDR` 属性覆盖。采样 shader 在解码向量 `.x > 0` 时调用 Unity `DecodeHDRSample` 等价 helper。
 - 属性表 reserved byte 保存 `defaultType` 编码（`white=0/black=1/grey=2/bump=3/linearGrey=4/red=5`），由 `GraphBinding` 在无纹理覆盖时选择 1x1 fallback；Texture2DArray/3D/Cubemap 仍使用白色 fallback。
-- 虚拟纹理 v1 不新增 `.sgb` 段：`Sample Virtual Texture` 将 PVT 或 VirtualTexture Property 的层展开为普通 `texture2d` 属性（PVT 为 `<vtName>_LayerN`，Property 可用 `vtLayerRefNames` 覆盖），运行期按普通纹理绑定；层类型与 LOD/Bias/Derivatives 采样语义写入生成的 shader，`sampleQuality` low/high 与 `noFeedback+LOD` 的顶点阶段约束也写入生成代码，真实 Granite VT stack/streaming/feedback 待接。
+- 虚拟纹理不新增 `.sgb` 属性段：`Sample Virtual Texture` 将 PVT 或 VirtualTexture Property 的层展开为 cache-only `texture2d` 属性（PVT 为 `<vtName>_LayerN`，Property 可用 `vtLayerRefNames` 覆盖；VT 层不声明/绑定 graph sampler，不占 texture stage），`requiredFeatureMask` bit3 标记虚拟纹理路径；生成 shader 通过 page table + physical cache 间接采样，`GraphBinding` 在 graph stage 3/4 绑定两组 2D array。运行期 v1.8 预载 RGBA8 页、按需生成源 mip，并通过 forward/gbuffer MRT1+2+3 / MRT5+6+7 三页 feedback/readback 做缺页加载与 LRU eviction，feedback 携带 mip 与 stack id（mip 高 4 位），按 stack layer mask 请求；.sgb 的 VT_STACKS section（kind 10）保存 layer mask；page table 为 R8 packed physical slot（missing=255）且最多 4096 virtual page（单轴 256），physical page 使用 1px 邻页 border；high quality 在 floor/next mip 间 trilinear 混合并预取 next mip 页。
 
 ### 10.3 变体与 blob
 
@@ -484,7 +486,7 @@ Blobs: 原始 dxbc/spirv 字节
 
 - `shader` 路径相对 sidecar 文件目录；加载器内部解析为规范绝对路径，运行时按路径 mtime 热重载。
 - `propertyOverrides` 的键为属性的 `refName`（v1 要求以 `_` 开头）；类型不匹配/未知属性返回错误或告警。启用 Tiling/Offset 的 `texture2d` 额外接受 `<refName>_ST`，值为 `[tilingX, tilingY, offsetX, offsetY]`（对应 Unity `_ST`）；`isHDR` 纹理额外接受 `<refName>_HDR`，值为 `[decodeScale, decodeExponent, 0, alphaScale]`（对应 Unity `DecodeHDRSample` 的 decode instructions）。
-- `textureOverrides` 的路径相对 sidecar 文件目录，值可为 string 或 string[]；纹理按属性 sampler 或默认 linear/repeat 采样；图片加入 `RenderScene.images` 后由运行时上传。数组值按图属性解释：`texture2darray` 为 layer 列表，`texture3d` 为 slice 列表，`cubemap` 必须 6 个面（+X,-X,+Y,-Y,+Z,-Z）。分层源要求同尺寸/同格式/单 mip；缺失或非法时使用同维度白色 fallback。
+- `textureOverrides` 的路径相对 sidecar 文件目录，值可为 string 或 string[]；纹理按属性 sampler 或默认 linear/repeat 采样；图片加入 `RenderScene.images` 后由运行时上传。数组值按图属性解释：`texture2darray` 为 layer 列表，`texture3d` 为 slice 列表，`cubemap` 必须 6 个面（+X,-X,+Y,-Y,+Z,-Z）。数组值仍要求同尺寸/同格式/单 mip；单文件 KTX/KTX2 可直接携带 layers/faces/depth 与 mip 链，由 `TextureLoader` 保留容器布局。BasisU 超压缩 KTX2 的 2D array 与 cubemap 已支持逐 layer/face + mip 转码；3D 与 video 暂不支持；缺失或非法时使用同维度白色 fallback。
 - 未列出的属性使用 `.sgb` 默认值。
 - `keywordOverrides` 只允许 `.sgb` 声明的关键字；值可为 boolean、integer 或 enum entry 名；变体缺失时回退基础变体并告警。
 - `alphaMode`、`doubleSided`、`materialType` 可覆盖；图 target 的 unlit 还会在加载后改写 `Material.type`。

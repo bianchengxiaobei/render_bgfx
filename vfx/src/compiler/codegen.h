@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mesh_obj.h"
 #include "vfx/attribute_layout.h"
 #include "vfx/device.h"
 #include "vfx/expression.h"
@@ -52,6 +53,7 @@ enum class BindingKind : std::uint8_t {
     Texture = 1,
     Event = 2,
     CpuEvent = 3,
+    Mesh = 4,
 };
 
 struct KernelBinding {
@@ -83,11 +85,22 @@ struct OutputProgram {
     std::uint32_t program = 0;
     ShaderSource vertex;
     ShaderSource fragment;
+    std::uint32_t vertexCount = 6;
+    bool ribbon = false;
+    bool externalMesh = false;
     BlendMode blend = BlendMode::Alpha;
     bool lit = false;
     bool softParticles = false;
     bool castShadows = false;
     bool generateMotionVector = true;
+    RibbonTilingMode ribbonTiling = RibbonTilingMode::Stretch;
+    bool ribbonSwapUV = false;
+    UVMode uvMode = UVMode::Default;
+    bool flipbookBlend = false;
+    bool flipbookShadow = false;
+    std::uint32_t flipbookTexIndexOffset = kInvalidIndex;
+    Vec2 flipbookSize{1.0f, 1.0f};
+    std::string flipbookSizeProperty;
     std::int32_t sortPriority = 0;
     float softDistance = 0.1f;
     float metallic = 0.0f;
@@ -148,6 +161,7 @@ struct CompiledAsset {
     std::vector<CompiledSystem> systems;
     std::vector<CompiledEventLink> eventLinks;
     std::vector<KernelProgram> globalKernels;
+    ExternalMesh mesh;
     std::uint32_t eventBufferSize = 0;
     std::string error;
 };

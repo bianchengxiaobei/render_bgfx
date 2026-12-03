@@ -17,6 +17,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace hbg::asset {
 namespace {
@@ -65,6 +66,33 @@ gfx::TextureFormat toCompressedFormat(bimg::TextureFormat::Enum format) {
     }
 }
 
+bool applyContainerLayout(const bimg::ImageContainer& source, ImageAsset& image, std::string* error) {
+    const uint32_t layers = std::max<uint32_t>(source.m_numLayers, 1u);
+    const uint32_t depth = std::max<uint32_t>(source.m_depth, 1u);
+    if (layers > std::numeric_limits<uint16_t>::max() ||
+        depth > std::numeric_limits<uint16_t>::max()) {
+        setError(error, "image dimensions exceed the texture layer/depth limit");
+        return false;
+    }
+    if (source.m_cubeMap && depth > 1) {
+        setError(error, "cubemap image cannot be a 3D texture");
+        return false;
+    }
+    if (source.m_cubeMap && source.m_width != source.m_height) {
+        setError(error, "cubemap images must be square");
+        return false;
+    }
+    if (depth > 1 && layers > 1) {
+        setError(error, "3D texture images cannot be layered");
+        return false;
+    }
+    image.layers = static_cast<uint16_t>(layers);
+    image.depth = static_cast<uint16_t>(depth);
+    image.cubeMap = source.m_cubeMap;
+    image.is3D = depth > 1;
+    return true;
+}
+
 uint32_t readUint32LE(const uint8_t* data) {
     return static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8u) |
            (static_cast<uint32_t>(data[2]) << 16u) | (static_cast<uint32_t>(data[3]) << 24u);
@@ -94,6 +122,12 @@ bool loadBasisuKtx2(const void* data, std::size_t size, ImageAsset& image, std::
     }();
     (void)initialized;
 
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    if (readUint32LE(bytes + 28) > 1) {
+        setError(error, "BasisU: 3D KTX2 textures are not supported by the transcoder");
+        return false;
+    }
+
     basist::ktx2_transcoder transcoder;
     if (!transcoder.init(data, static_cast<uint32_t>(size))) {
         setError(error, "BasisU: failed to parse KTX2 container");
@@ -101,8 +135,23 @@ bool loadBasisuKtx2(const void* data, std::size_t size, ImageAsset& image, std::
     }
 
     const basist::ktx2_header& header = transcoder.get_header();
-    if (header.m_pixel_depth > 1 || transcoder.get_faces() != 1 || transcoder.get_layers() > 1) {
-        setError(error, "BasisU: only single-layer 2D textures are supported");
+    if (header.m_pixel_depth > 1) {
+        setError(error, "BasisU: 3D KTX2 textures are not supported by the transcoder");
+        return false;
+    }
+
+    const uint32_t faces = transcoder.get_faces();
+    if (faces != 1 && faces != 6) {
+        setError(error, "BasisU: only 2D or cubemap textures are supported");
+        return false;
+    }
+    const uint32_t layers = std::max<uint32_t>(transcoder.get_layers(), 1u);
+    if (layers > std::numeric_limits<uint16_t>::max()) {
+        setError(error, "BasisU: too many texture layers");
+        return false;
+    }
+    if (faces == 6 && transcoder.get_width() != transcoder.get_height()) {
+        setError(error, "BasisU: cubemap images must be square");
         return false;
     }
 
@@ -126,40 +175,92 @@ bool loadBasisuKtx2(const void* data, std::size_t size, ImageAsset& image, std::
         setError(error, "BasisU: failed to initialize transcoding");
         return false;
     }
+    if (transcoder.is_video()) {
+        setError(error, "BasisU: texture video files are not supported");
+        return false;
+    }
 
     const uint32_t levels = transcoder.get_levels();
     if (levels == 0 || levels > 255) {
         setError(error, "BasisU: invalid mip level count");
         return false;
     }
+    if (transcoder.get_width() > std::numeric_limits<uint16_t>::max() ||
+        transcoder.get_height() > std::numeric_limits<uint16_t>::max()) {
+        setError(error, "BasisU: texture dimensions exceed the texture limit");
+        return false;
+    }
 
-    image.width = transcoder.get_width();
-    image.height = transcoder.get_height();
-    image.mipCount = static_cast<uint8_t>(levels);
-    image.format = target == basist::transcoder_texture_format::cTFBC7_RGBA ? gfx::TextureFormat::BC7
-                                                                           : gfx::TextureFormat::BC1;
-    image.pixels.clear();
-
+    std::vector<std::size_t> mipOffsets(levels);
+    std::size_t sideSize = 0;
     for (uint32_t level = 0; level < levels; ++level) {
-        basist::ktx2_image_level_info info{};
-        if (!transcoder.get_image_level_info(info, level, 0, 0)) {
-            image.pixels.clear();
+        basist::ktx2_image_level_info reference{};
+        if (!transcoder.get_image_level_info(reference, level, 0, 0)) {
             setError(error, "BasisU: failed to read mip level " + std::to_string(level));
             return false;
         }
-        const std::size_t levelSize = static_cast<std::size_t>(info.m_total_blocks) * blockBytes;
-        if (levelSize == 0) {
-            image.pixels.clear();
-            setError(error, "BasisU: empty mip level " + std::to_string(level));
+        const std::size_t levelSize =
+            static_cast<std::size_t>(reference.m_total_blocks) * blockBytes;
+        if (levelSize == 0 || sideSize > std::numeric_limits<std::size_t>::max() - levelSize) {
+            setError(error, "BasisU: invalid mip level " + std::to_string(level));
             return false;
         }
-        const std::size_t offset = image.pixels.size();
-        image.pixels.resize(offset + levelSize);
-        if (!transcoder.transcode_image_level(level, 0, 0, image.pixels.data() + offset, info.m_total_blocks, target,
-                                              0, info.m_num_blocks_x, 0)) {
-            image.pixels.clear();
-            setError(error, "BasisU: failed to transcode mip level " + std::to_string(level));
-            return false;
+        for (uint32_t layer = 0; layer < layers; ++layer) {
+            for (uint32_t face = 0; face < faces; ++face) {
+                basist::ktx2_image_level_info info{};
+                if (!transcoder.get_image_level_info(info, level, layer, face) ||
+                    static_cast<std::size_t>(info.m_total_blocks) * blockBytes != levelSize) {
+                    setError(error, "BasisU: inconsistent mip layout at level " +
+                                        std::to_string(level));
+                    return false;
+                }
+            }
+        }
+        mipOffsets[level] = sideSize;
+        sideSize += levelSize;
+    }
+
+    const std::size_t sideCount = static_cast<std::size_t>(layers) * faces;
+    if (sideCount == 0 || sideSize > std::numeric_limits<std::size_t>::max() / sideCount) {
+        setError(error, "BasisU: transcoded image is too large");
+        return false;
+    }
+    const std::size_t totalSize = sideSize * sideCount;
+    if (totalSize > std::numeric_limits<uint32_t>::max()) {
+        setError(error, "BasisU: transcoded image exceeds the texture size limit");
+        return false;
+    }
+
+    image.width = transcoder.get_width();
+    image.height = transcoder.get_height();
+    image.layers = static_cast<uint16_t>(layers);
+    image.depth = 1;
+    image.mipCount = static_cast<uint8_t>(levels);
+    image.cubeMap = faces == 6;
+    image.is3D = false;
+    image.format = target == basist::transcoder_texture_format::cTFBC7_RGBA ? gfx::TextureFormat::BC7
+                                                                           : gfx::TextureFormat::BC1;
+    image.pixels.assign(totalSize, 0);
+
+    for (uint32_t level = 0; level < levels; ++level) {
+        for (uint32_t layer = 0; layer < layers; ++layer) {
+            for (uint32_t face = 0; face < faces; ++face) {
+                basist::ktx2_image_level_info info{};
+                if (!transcoder.get_image_level_info(info, level, layer, face)) {
+                    image.pixels.clear();
+                    setError(error, "BasisU: failed to read mip level " + std::to_string(level));
+                    return false;
+                }
+                const std::size_t side = static_cast<std::size_t>(layer) * faces + face;
+                const std::size_t offset = side * sideSize + mipOffsets[level];
+                if (!transcoder.transcode_image_level(level, layer, face, image.pixels.data() + offset,
+                                                      info.m_total_blocks, target, 0, info.m_num_blocks_x, 0)) {
+                    image.pixels.clear();
+                    setError(error, "BasisU: failed to transcode mip level " +
+                                        std::to_string(level));
+                    return false;
+                }
+            }
         }
     }
 
@@ -203,12 +304,16 @@ bool TextureLoader::loadFromMemory(const void* data, std::size_t size, ImageAsse
 
     const bool compressed = bimg::isCompressed(parsed->m_format);
     const gfx::TextureFormat compressedFormat = toCompressedFormat(parsed->m_format);
-    if (compressed && compressedFormat != gfx::TextureFormat::Count && !parsed->m_cubeMap &&
-        parsed->m_numLayers <= 1 && parsed->m_data != nullptr && parsed->m_size > 0) {
+    if (compressed && compressedFormat != gfx::TextureFormat::Count && parsed->m_data != nullptr &&
+        parsed->m_size > 0) {
         image.width = parsed->m_width;
         image.height = parsed->m_height;
         image.mipCount = static_cast<uint8_t>(std::max<uint32_t>(parsed->m_numMips, 1));
         image.format = compressedFormat;
+        if (!applyContainerLayout(*parsed, image, error)) {
+            bimg::imageFree(parsed);
+            return false;
+        }
         image.pixels.assign(static_cast<const uint8_t*>(parsed->m_data),
                             static_cast<const uint8_t*>(parsed->m_data) + parsed->m_size);
         bimg::imageFree(parsed);
@@ -233,6 +338,10 @@ bool TextureLoader::loadFromMemory(const void* data, std::size_t size, ImageAsse
     image.mipCount = static_cast<uint8_t>(std::max<uint32_t>(converted->m_numMips, 1));
     image.format = destination == bimg::TextureFormat::RGBA32F ? gfx::TextureFormat::RGBA32F
                                                                : gfx::TextureFormat::RGBA8;
+    if (!applyContainerLayout(*converted, image, error)) {
+        bimg::imageFree(converted);
+        return false;
+    }
     image.pixels.assign(static_cast<const uint8_t*>(converted->m_data),
                         static_cast<const uint8_t*>(converted->m_data) + converted->m_size);
     bimg::imageFree(converted);

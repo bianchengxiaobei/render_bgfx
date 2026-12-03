@@ -794,9 +794,21 @@
       "depthPyramidMaxCompute": {
         "compute": "build/dxbc/depth_pyramid_max_compute.cs.bin"
       },
+      "probeConvolveCompute": {
+        "compute": "build/dxbc/probe_convolve.cs.bin"
+      },
       "sky": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/sky.fs.bin"
+      },
+      "fogVoxelization": {
+        "compute": "build/dxbc/fog_voxelization.cs.bin"
+      },
+      "volumetricLighting": {
+        "compute": "build/dxbc/volumetric_lighting.cs.bin"
+      },
+      "volumetricLightingFiltering": {
+        "compute": "build/dxbc/volumetric_lighting_filtering.cs.bin"
       },
       "volumetricFog": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
@@ -843,6 +855,10 @@
       "debugLightmap": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/debug_lightmap.fs.bin"
+      },
+      "debugReflectionProbe": {
+        "vertex": "build/dxbc/depth_pyramid.vs.bin",
+        "fragment": "build/dxbc/debug_reflection_probe.fs.bin"
       },
       "debugSsao": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
@@ -956,6 +972,34 @@
       "wireframe": {
         "vertex": "build/dxbc/wireframe.vs.bin",
         "fragment": "build/dxbc/wireframe.fs.bin"
+      },
+      "sprite": {
+        "vertex": "build/dxbc/sprite.vs.bin",
+        "fragment": "build/dxbc/sprite.fs.bin"
+      },
+      "spritePlanarLit": {
+        "vertex": "build/dxbc/sprite_planar_lit.vs.bin",
+        "fragment": "build/dxbc/sprite_planar_lit.fs.bin"
+      },
+      "spritePlanarNormal": {
+        "vertex": "build/dxbc/sprite_planar_normal.vs.bin",
+        "fragment": "build/dxbc/sprite_planar_normal.fs.bin"
+      },
+      "planarLight": {
+        "vertex": "build/dxbc/planar_light.vs.bin",
+        "fragment": "build/dxbc/planar_light.fs.bin"
+      },
+      "planarLightVolume": {
+        "vertex": "build/dxbc/planar_light_volume.vs.bin",
+        "fragment": "build/dxbc/planar_light_volume.fs.bin"
+      },
+      "planarShadow": {
+        "vertex": "build/dxbc/planar_shadow.vs.bin",
+        "fragment": "build/dxbc/planar_shadow.fs.bin"
+      },
+      "planarShadowVolume": {
+        "vertex": "build/dxbc/planar_shadow.vs.bin",
+        "fragment": "build/dxbc/planar_shadow.fs.bin"
       },
       "ui": {
         "vertex": "build/dxbc/imgui.vs.bin",
@@ -1738,9 +1782,21 @@
       "depthPyramidMaxCompute": {
         "compute": "build/spirv/depth_pyramid_max_compute.cs.bin"
       },
+      "probeConvolveCompute": {
+        "compute": "build/spirv/probe_convolve.cs.bin"
+      },
       "sky": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
         "fragment": "build/spirv/sky.fs.bin"
+      },
+      "fogVoxelization": {
+        "compute": "build/spirv/fog_voxelization.cs.bin"
+      },
+      "volumetricLighting": {
+        "compute": "build/spirv/volumetric_lighting.cs.bin"
+      },
+      "volumetricLightingFiltering": {
+        "compute": "build/spirv/volumetric_lighting_filtering.cs.bin"
       },
       "volumetricFog": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
@@ -1787,6 +1843,10 @@
       "debugLightmap": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
         "fragment": "build/spirv/debug_lightmap.fs.bin"
+      },
+      "debugReflectionProbe": {
+        "vertex": "build/spirv/depth_pyramid.vs.bin",
+        "fragment": "build/spirv/debug_reflection_probe.fs.bin"
       },
       "debugSsao": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
@@ -1900,6 +1960,34 @@
       "wireframe": {
         "vertex": "build/spirv/wireframe.vs.bin",
         "fragment": "build/spirv/wireframe.fs.bin"
+      },
+      "sprite": {
+        "vertex": "build/spirv/sprite.vs.bin",
+        "fragment": "build/spirv/sprite.fs.bin"
+      },
+      "spritePlanarLit": {
+        "vertex": "build/spirv/sprite_planar_lit.vs.bin",
+        "fragment": "build/spirv/sprite_planar_lit.fs.bin"
+      },
+      "spritePlanarNormal": {
+        "vertex": "build/spirv/sprite_planar_normal.vs.bin",
+        "fragment": "build/spirv/sprite_planar_normal.fs.bin"
+      },
+      "planarLight": {
+        "vertex": "build/spirv/planar_light.vs.bin",
+        "fragment": "build/spirv/planar_light.fs.bin"
+      },
+      "planarLightVolume": {
+        "vertex": "build/spirv/planar_light_volume.vs.bin",
+        "fragment": "build/spirv/planar_light_volume.fs.bin"
+      },
+      "planarShadow": {
+        "vertex": "build/spirv/planar_shadow.vs.bin",
+        "fragment": "build/spirv/planar_shadow.fs.bin"
+      },
+      "planarShadowVolume": {
+        "vertex": "build/spirv/planar_shadow.vs.bin",
+        "fragment": "build/spirv/planar_shadow.fs.bin"
       },
       "ui": {
         "vertex": "build/spirv/imgui.vs.bin",
@@ -6738,9 +6826,49 @@
       "optimization": 3
     },
     {
+      "source": "shaders/passes/probe_convolve.cs.sc",
+      "output": "build/dxbc/probe_convolve.cs.bin",
+      "stage": "compute",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
       "source": "shaders/passes/sky.fs.sc",
       "output": "build/dxbc/sky.fs.bin",
       "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/fog_voxelization.cs.sc",
+      "output": "build/dxbc/fog_voxelization.cs.bin",
+      "stage": "compute",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/volumetric_lighting.cs.sc",
+      "output": "build/dxbc/volumetric_lighting.cs.bin",
+      "stage": "compute",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/volumetric_lighting_filtering.cs.sc",
+      "output": "build/dxbc/volumetric_lighting_filtering.cs.bin",
+      "stage": "compute",
       "backend": "dxbc",
       "defines": [],
       "varyingDef": null,
@@ -6864,6 +6992,16 @@
     {
       "source": "shaders/passes/debug_lightmap.fs.sc",
       "output": "build/dxbc/debug_lightmap.fs.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/debug_reflection_probe.fs.sc",
+      "output": "build/dxbc/debug_reflection_probe.fs.bin",
       "stage": "fragment",
       "backend": "dxbc",
       "defines": [],
@@ -8204,6 +8342,126 @@
     {
       "source": "shaders/passes/wireframe.fs.sc",
       "output": "build/dxbc/wireframe.fs.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite.vs.sc",
+      "output": "build/dxbc/sprite.vs.bin",
+      "stage": "vertex",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite.fs.sc",
+      "output": "build/dxbc/sprite.fs.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite_planar_lit.vs.sc",
+      "output": "build/dxbc/sprite_planar_lit.vs.bin",
+      "stage": "vertex",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite_planar_lit.fs.sc",
+      "output": "build/dxbc/sprite_planar_lit.fs.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite_planar_normal.vs.sc",
+      "output": "build/dxbc/sprite_planar_normal.vs.bin",
+      "stage": "vertex",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite_planar_normal.fs.sc",
+      "output": "build/dxbc/sprite_planar_normal.fs.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_light.vs.sc",
+      "output": "build/dxbc/planar_light.vs.bin",
+      "stage": "vertex",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/planar_light_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_light.fs.sc",
+      "output": "build/dxbc/planar_light.fs.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/planar_light_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_light_volume.vs.sc",
+      "output": "build/dxbc/planar_light_volume.vs.bin",
+      "stage": "vertex",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/planar_light_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_light_volume.fs.sc",
+      "output": "build/dxbc/planar_light_volume.fs.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": "shaders/include/planar_light_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_shadow.vs.sc",
+      "output": "build/dxbc/planar_shadow.vs.bin",
+      "stage": "vertex",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_shadow.fs.sc",
+      "output": "build/dxbc/planar_shadow.fs.bin",
       "stage": "fragment",
       "backend": "dxbc",
       "defines": [],
@@ -13193,9 +13451,49 @@
       "optimization": 3
     },
     {
+      "source": "shaders/passes/probe_convolve.cs.sc",
+      "output": "build/spirv/probe_convolve.cs.bin",
+      "stage": "compute",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
       "source": "shaders/passes/sky.fs.sc",
       "output": "build/spirv/sky.fs.bin",
       "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/fog_voxelization.cs.sc",
+      "output": "build/spirv/fog_voxelization.cs.bin",
+      "stage": "compute",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/volumetric_lighting.cs.sc",
+      "output": "build/spirv/volumetric_lighting.cs.bin",
+      "stage": "compute",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/volumetric_lighting_filtering.cs.sc",
+      "output": "build/spirv/volumetric_lighting_filtering.cs.bin",
+      "stage": "compute",
       "backend": "spirv",
       "defines": [],
       "varyingDef": null,
@@ -13319,6 +13617,16 @@
     {
       "source": "shaders/passes/debug_lightmap.fs.sc",
       "output": "build/spirv/debug_lightmap.fs.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/debug_reflection_probe.fs.sc",
+      "output": "build/spirv/debug_reflection_probe.fs.bin",
       "stage": "fragment",
       "backend": "spirv",
       "defines": [],
@@ -14659,6 +14967,126 @@
     {
       "source": "shaders/passes/wireframe.fs.sc",
       "output": "build/spirv/wireframe.fs.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite.vs.sc",
+      "output": "build/spirv/sprite.vs.bin",
+      "stage": "vertex",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite.fs.sc",
+      "output": "build/spirv/sprite.fs.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite_planar_lit.vs.sc",
+      "output": "build/spirv/sprite_planar_lit.vs.bin",
+      "stage": "vertex",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite_planar_lit.fs.sc",
+      "output": "build/spirv/sprite_planar_lit.fs.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite_planar_normal.vs.sc",
+      "output": "build/spirv/sprite_planar_normal.vs.bin",
+      "stage": "vertex",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/sprite_planar_normal.fs.sc",
+      "output": "build/spirv/sprite_planar_normal.fs.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/sprite_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_light.vs.sc",
+      "output": "build/spirv/planar_light.vs.bin",
+      "stage": "vertex",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/planar_light_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_light.fs.sc",
+      "output": "build/spirv/planar_light.fs.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/planar_light_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_light_volume.vs.sc",
+      "output": "build/spirv/planar_light_volume.vs.bin",
+      "stage": "vertex",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/planar_light_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_light_volume.fs.sc",
+      "output": "build/spirv/planar_light_volume.fs.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": "shaders/include/planar_light_varying.def.sc",
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_shadow.vs.sc",
+      "output": "build/spirv/planar_shadow.vs.bin",
+      "stage": "vertex",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/planar_shadow.fs.sc",
+      "output": "build/spirv/planar_shadow.fs.bin",
       "stage": "fragment",
       "backend": "spirv",
       "defines": [],

@@ -14,9 +14,10 @@
 namespace hbg {
 namespace {
 
-void updateOrbitCamera(render::RenderScene& scene, uint32_t frame, uint16_t width, uint16_t height) {
-    if (scene.cameras.empty()) {
-        scene.cameras.emplace_back();
+void updateOrbitCamera(render::RenderScene& scene, uint32_t frame, uint16_t width, uint16_t height,
+                        uint32_t cameraIndex) {
+    if (scene.cameras.size() <= cameraIndex) {
+        scene.cameras.resize(cameraIndex + 1);
     }
 
     const Bounds& bounds = scene.bounds;
@@ -27,7 +28,7 @@ void updateOrbitCamera(render::RenderScene& scene, uint32_t frame, uint16_t widt
     const float angle = static_cast<float>(frame) * 0.02f;
     const Vec3 position = center + Vec3(std::sin(angle) * distance, 0.0f, std::cos(angle) * distance);
 
-    render::Camera& camera = scene.cameras.front();
+    render::Camera& camera = scene.cameras[cameraIndex];
     camera.projection = render::Camera::Projection::Perspective;
     camera.world = inverse(lookAtRH(position, center, Vec3(0.0f, 1.0f, 0.0f)));
     camera.yfov = fov;
@@ -49,7 +50,11 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
                    const render::PostProcessProfile& postProcessProfile,
                    const render::VolumetricFogSettings& volumetricFogSettings, float renderScale,
                    const render::DynamicResolutionSettings& dynamicResolutionSettings,
-                   const std::string& skyPath, float skyIntensity, float skyRotation, bool resizeTest) {
+                   const std::string& skyPath, float skyIntensity, float skyRotation, bool resizeTest,
+                   bool volumesEnabled, uint32_t volumeLayerMask, bool hasVolumeTrigger,
+                   const Vec3& volumeTrigger, bool dumpVolumeStack, uint32_t cameraIndex,
+                   const render::VolumeDefaultProfiles& volumeDefaultProfiles, bool probeCaptureEnabled,
+                   bool probeGpuConvolveEnabled, bool dumpProbes, bool fogVBufferDebugReadback, int fogVBufferDebugSlice, bool dumpFog) {
     HBG_LOGI("running render test: '{}'", path);
     asset::SceneLoadResult loaded = asset::SceneLoader::load(path);
     if (!loaded.ok()) {
@@ -57,14 +62,18 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
         return false;
     }
     if (cameraOrbit) {
-        updateOrbitCamera(*loaded.scene, 0, width, height);
+        updateOrbitCamera(*loaded.scene, 0, width, height, cameraIndex);
     }
 
-    render::ForwardRenderer renderer;
+render::ForwardRenderer renderer;
     if (!renderer.init(resources, *loaded.scene, width, height)) {
         renderer.shutdown(resources);
         return false;
     }
+    renderer.setProbeCaptureEnabled(probeCaptureEnabled);
+    renderer.setProbeGpuConvolveEnabled(probeGpuConvolveEnabled);
+    renderer.setDumpProbes(dumpProbes);
+    renderer.setDumpFog(dumpFog);
     render::PipelineSettings pipeline = pipelineSettings;
     render::FrameSettings frameOverride = frameSettings;
     if (shadowSettings.contactShadows.enabled) {
@@ -76,8 +85,17 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
     renderer.setSsrSettings(ssrSettings);
     renderer.setSsgiSettings(ssgiSettings);
     renderer.setShadowSettings(shadowSettings);
-    renderer.setPostProcessProfile(postProcessProfile);
+renderer.setPostProcessProfile(postProcessProfile);
+    renderer.setCameraIndex(cameraIndex);
+    renderer.setVolumeDefaultProfiles(volumeDefaultProfiles);
+    renderer.setVolumes(loaded.scene->volumes, volumeLayerMask);
+    renderer.setVolumesEnabled(volumesEnabled);
+    if (hasVolumeTrigger) {
+        renderer.setVolumeTrigger(volumeTrigger);
+    }
     renderer.setVolumetricFogSettings(volumetricFogSettings);
+    renderer.setFogVBufferDebugReadback(fogVBufferDebugReadback);
+    renderer.setFogVBufferDebugSlice(fogVBufferDebugSlice);
     renderer.setRenderScale(renderScale);
     render::DynamicResolutionController dynamicResolution;
     dynamicResolution.configure(dynamicResolutionSettings);
@@ -105,7 +123,7 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
         renderer.requestClusterStatsReadback();
     }
     const uint32_t requestedFrames = frames > 0 ? frames : 1;
-    const uint32_t count = clusterStatsReadback ? std::max(requestedFrames, 8u) : requestedFrames;
+    const uint32_t count = (clusterStatsReadback || fogVBufferDebugReadback) ? std::max(requestedFrames, 8u) : requestedFrames;
     const auto renderStart = std::chrono::steady_clock::now();
     for (uint32_t frame = 0; frame < count; ++frame) {
         const bool halfSize = resizeTest && (frame % 2u) != 0u;
@@ -114,10 +132,21 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
         const float sceneTime = static_cast<float>(frame) / 60.0f;
         asset::applyAnimation(*loaded.scene, sceneTime);
         if (cameraOrbit) {
-            updateOrbitCamera(*loaded.scene, frame, renderWidth, renderHeight);
+            updateOrbitCamera(*loaded.scene, frame, renderWidth, renderHeight, cameraIndex);
         }
         const auto frameStart = std::chrono::steady_clock::now();
         renderer.render(*loaded.scene, renderWidth, renderHeight, sceneTime);
+        if (dumpVolumeStack && frame == 0) {
+            const render::VolumeUpdateStats& stats = renderer.volumeStats();
+            const render::PostProcessSettings& post = renderer.postProcessSettings();
+            HBG_LOGI("volume stack: sceneVolumes={} evaluated={} applied={} top='{}' priority={}",
+                     renderer.volumeCount(), stats.evaluatedVolumes, stats.appliedVolumes,
+                     stats.highestPriorityName, stats.highestPriority);
+            HBG_LOGI("  exposure={} tonemap={} bloom={} (intensity={:.3f}) grading={} taa={} dof={} motionBlur={} fxaa={}",
+                     render::exposureModeName(post.exposureMode), render::tonemappingModeName(post.tonemapping),
+                     post.bloom.active(), post.bloom.intensity, post.colorGrading.enabled, post.taa.enabled,
+                     post.depthOfField.enabled, post.motionBlur.enabled, post.fxaa.enabled);
+        }
         if (frame + 1 == count && !screenshotPath.empty()) {
             bgfx::requestScreenShot(BGFX_INVALID_HANDLE, screenshotPath.c_str());
         }

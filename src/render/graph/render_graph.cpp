@@ -749,7 +749,7 @@ bool RenderGraph::allocateResources(gfx::ResourceManager& resources, std::vector
 
 void RenderGraph::releasePool(gfx::ResourceManager& resources) {
     for (PooledFramebuffer& entry : m_pooledFramebuffers) {
-        if (entry.handle.valid()) {
+        if (entry.handle.valid() && resources.frameBuffer(entry.handle) != nullptr) {
             resources.destroyFrameBuffer(entry.handle);
         }
     }

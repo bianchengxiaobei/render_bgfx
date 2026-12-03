@@ -1,0 +1,195 @@
+{
+  "kind": "graph",
+  "target": {
+    "subTarget": "lit",
+    "id": "lit",
+    "settings": {
+      "surfaceType": "opaque",
+      "precision": "inherit",
+      "normalSpace": "tangent",
+      "alphaClip": false,
+      "doubleSided": false,
+      "renderQueue": -1
+    }
+  },
+  "notes": [],
+  "generatorVersion": "sg-2.0.0",
+  "properties": [
+    {
+      "vtLayers": 4,
+      "name": "VT S",
+      "exposed": true,
+      "default": "",
+      "precision": "inherit",
+      "vtLayerTextureTypes": [
+        "default",
+        "default",
+        "default",
+        "default"
+      ],
+      "refName": "_S",
+      "type": "virtualtexture",
+      "vtLayerRefNames": [
+        "_S0",
+        "_S1",
+        "_S2",
+        "_S3"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "to": {
+        "node": 2,
+        "slot": 1
+      },
+      "from": {
+        "node": 1,
+        "slot": 0
+      }
+    },
+    {
+      "to": {
+        "node": 2,
+        "slot": 0
+      },
+      "from": {
+        "node": 5,
+        "slot": 0
+      }
+    },
+    {
+      "to": {
+        "node": 7,
+        "slot": 0
+      },
+      "from": {
+        "node": 2,
+        "slot": 11
+      }
+    },
+    {
+      "to": {
+        "node": 7,
+        "slot": 1
+      },
+      "from": {
+        "node": 2,
+        "slot": 12
+      }
+    },
+    {
+      "to": {
+        "node": 8,
+        "slot": 0
+      },
+      "from": {
+        "node": 2,
+        "slot": 13
+      }
+    },
+    {
+      "to": {
+        "node": 8,
+        "slot": 1
+      },
+      "from": {
+        "node": 2,
+        "slot": 14
+      }
+    },
+    {
+      "to": {
+        "node": 9,
+        "slot": 0
+      },
+      "from": {
+        "node": 7,
+        "slot": 2
+      }
+    },
+    {
+      "to": {
+        "node": 9,
+        "slot": 1
+      },
+      "from": {
+        "node": 8,
+        "slot": 2
+      }
+    },
+    {
+      "to": {
+        "node": 100,
+        "slot": 0
+      },
+      "from": {
+        "node": 9,
+        "slot": 2
+      }
+    }
+  ],
+  "groups": [],
+  "keywords": [],
+  "nodes": [
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "Property",
+      "id": 1,
+      "settings": {
+        "property": "_S"
+      }
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "Sample Virtual Texture",
+      "id": 2,
+      "settings": {
+        "sampleQuality": "high",
+        "enableGlobalMipBias": true,
+        "addressMode": "clamp",
+        "lodCalculation": "automatic",
+        "noFeedback": false
+      }
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "UV",
+      "id": 5,
+      "settings": {}
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "Add",
+      "id": 7,
+      "settings": {}
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "Add",
+      "id": 8,
+      "settings": {}
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "Add",
+      "id": 9,
+      "settings": {}
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "BlockBaseColor",
+      "id": 100,
+      "settings": {}
+    }
+  ],
+  "schemaVersion": 1,
+  "name": "VirtualTextureSingleStackLayers"
+}

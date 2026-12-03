@@ -22,6 +22,118 @@ std::filesystem::path assetPath(const char* name) {
 
 } // namespace
 
+TEST_CASE("virtual texture cache mip layout halves page counts") {
+    using hbg::render::graph::VirtualTextureCache;
+    CHECK(VirtualTextureCache::mipCountForPages(1, 1) == 1);
+    CHECK(VirtualTextureCache::mipCountForPages(16, 16) == 5);
+    CHECK(VirtualTextureCache::mipCountForPages(3, 1) == 3);
+    CHECK(VirtualTextureCache::mipPageCount(16, 0) == 16);
+    CHECK(VirtualTextureCache::mipPageCount(16, 1) == 8);
+    CHECK(VirtualTextureCache::mipPageCount(16, 4) == 1);
+    CHECK(VirtualTextureCache::mipPageCount(3, 1) == 2);
+    CHECK(VirtualTextureCache::mipPageCount(3, 2) == 1);
+    CHECK(VirtualTextureCache::kMissingPageSlot == 255);
+    CHECK(VirtualTextureCache::kPhysicalPageCapacity < 255u);
+}
+
+TEST_CASE("virtual texture cache oversized page tables stay feedback-addressable") {
+    using hbg::render::graph::VirtualTextureCache;
+    CHECK(VirtualTextureCache::pageTableSupported(64, 64));
+    CHECK(VirtualTextureCache::pageTableSupported(256, 16));
+    CHECK_FALSE(VirtualTextureCache::pageTableSupported(256, 256));
+    CHECK_FALSE(VirtualTextureCache::pageTableSupported(512, 1));
+    CHECK_FALSE(VirtualTextureCache::pageTableSupported(0, 1));
+    CHECK(VirtualTextureCache::mipCountForPages(64, 64) == 7);
+}
+
+TEST_CASE("virtual texture next mip page ranges cover the parent page") {
+    using hbg::render::graph::VirtualTextureCache;
+    uint32_t first = 0;
+    uint32_t last = 0;
+    VirtualTextureCache::nextMipPageRange(0, 3, 2, first, last);
+    CHECK(first == 0);
+    CHECK(last == 0);
+    VirtualTextureCache::nextMipPageRange(1, 3, 2, first, last);
+    CHECK(first == 0);
+    CHECK(last == 1);
+    VirtualTextureCache::nextMipPageRange(2, 3, 2, first, last);
+    CHECK(first == 1);
+    CHECK(last == 1);
+    VirtualTextureCache::nextMipPageRange(0, 4, 2, first, last);
+    CHECK(first == 0);
+    CHECK(last == 0);
+    VirtualTextureCache::nextMipPageRange(1, 4, 2, first, last);
+    CHECK(first == 0);
+    CHECK(last == 0);
+    VirtualTextureCache::nextMipPageRange(2, 4, 2, first, last);
+    CHECK(first == 1);
+    CHECK(last == 1);
+    VirtualTextureCache::nextMipPageRange(3, 4, 2, first, last);
+    CHECK(first == 1);
+    CHECK(last == 1);
+    VirtualTextureCache::nextMipPageRange(0, 1, 1, first, last);
+    CHECK(first == 0);
+    CHECK(last == 0);
+}
+
+TEST_CASE("virtual texture source mip chain box filters") {
+    using hbg::asset::ImageAsset;
+    using hbg::render::graph::VirtualTextureCache;
+    ImageAsset source;
+    source.width = 2;
+    source.height = 2;
+    source.format = hbg::gfx::TextureFormat::RGBA8;
+    source.pixels = {
+        0, 10, 20, 255, 100, 20, 30, 255,
+        200, 30, 40, 255, 255, 40, 50, 255,
+    };
+    const std::vector<ImageAsset> mips =
+        VirtualTextureCache::buildSourceMipChain(source, 2);
+    REQUIRE(mips.size() == 2);
+    CHECK(mips[1].width == 1);
+    CHECK(mips[1].height == 1);
+    REQUIRE(mips[1].pixels.size() == 4);
+    CHECK(mips[1].pixels[0] == 139);
+    CHECK(mips[1].pixels[1] == 25);
+    CHECK(mips[1].pixels[2] == 35);
+    CHECK(mips[1].pixels[3] == 255);
+}
+
+TEST_CASE("virtual texture cache enforces independent stack page budgets") {
+    using hbg::asset::ImageAsset;
+    using hbg::render::graph::VirtualTextureCache;
+    std::vector<ImageAsset> images(5);
+    std::vector<const ImageAsset*> sources;
+    for (uint32_t layer = 0; layer < images.size(); ++layer) {
+        ImageAsset& image = images[layer];
+        image.width = 512;
+        image.height = 512;
+        image.format = hbg::gfx::TextureFormat::RGBA8;
+        image.pixels.assign(512u * 512u * 4u, static_cast<uint8_t>(layer * 40u));
+        sources.push_back(&image);
+    }
+
+    VirtualTextureCache cache;
+    std::string error;
+    REQUIRE(cache.initCpu(sources, {0xFu, 0x10u}, &error));
+    CHECK(error.empty());
+    CHECK(cache.layerCount() == 5);
+    CHECK(cache.stackCapacity() == 2u * VirtualTextureCache::kPhysicalPageCapacity);
+    CHECK(cache.stackResidentPageCount(0) ==
+          VirtualTextureCache::kPhysicalPageCapacity);
+    CHECK(cache.stackResidentPageCount(1) == 16u);
+
+    REQUIRE(cache.requestPage(0, 0, 0, 1));
+    CHECK(cache.stackResidentPageCount(0) ==
+          VirtualTextureCache::kPhysicalPageCapacity);
+    CHECK(cache.stackResidentPageCount(1) == 16u);
+    CHECK(cache.evictionCount() == 1u);
+
+    REQUIRE(cache.requestPage(4, 0, 0, 1));
+    CHECK(cache.stackResidentPageCount(1) == 17u);
+    CHECK(cache.evictionCount() == 1u);
+}
+
 TEST_CASE("sgb runtime parses a lit graph asset") {
     hbg::render::graph::Asset asset;
     std::string error;
@@ -66,6 +178,19 @@ TEST_CASE("sgb runtime parses a lit graph asset") {
     CHECK(vertex.size > 4u);
     const hbg::render::graph::ShaderBlob fragment =
         asset.blob(forward->index, 0, hbg::render::graph::Backend::Spirv, 1);
+    CHECK(fragment.data != nullptr);
+    CHECK(fragment.size > 4u);
+}
+
+TEST_CASE("sgb runtime virtual texture asset exposes gbuffer feedback") {
+    hbg::render::graph::Asset asset;
+    std::string error;
+    REQUIRE(asset.load(assetPath("virtual_texture.sgb"), &error));
+    CHECK(error.empty());
+    const auto* gbuffer = asset.findPass(hbg::render::graph::PassKind::GBuffer);
+    REQUIRE(gbuffer != nullptr);
+    const hbg::render::graph::ShaderBlob fragment =
+        asset.blob(gbuffer->index, 0, hbg::render::graph::Backend::Spirv, 1);
     CHECK(fragment.data != nullptr);
     CHECK(fragment.size > 4u);
 }
@@ -196,10 +321,15 @@ TEST_CASE("sgb runtime parses virtual texture layer properties") {
     REQUIRE(layer1 != nullptr);
     CHECK(layer0->kind == hbg::render::graph::PropertyKind::Texture2D);
     CHECK(layer1->kind == hbg::render::graph::PropertyKind::Texture2D);
-    CHECK(layer0->samplerStage == 0);
-    CHECK(layer1->samplerStage == 1);
+    CHECK(layer0->virtualTextureLayer);
+    CHECK(layer1->virtualTextureLayer);
+    CHECK(layer0->samplerStage == -1);
+    CHECK(layer1->samplerStage == -1);
     CHECK(layer0->samplerWrap == 1);
     CHECK(layer1->samplerWrap == 1);
+    REQUIRE(asset.virtualTextureStacks().size() == 1);
+    CHECK(asset.virtualTextureStacks().front().layerMask == 0x3u);
+    CHECK((asset.requiredFeatureMask() & hbg::render::graph::kGraphFeatureVirtualTexture) != 0u);
     CHECK(hbg::render::graph::validateStageContract(asset, &error));
     CHECK(error.empty());
 }
@@ -223,6 +353,51 @@ TEST_CASE("sgb runtime parses custom virtual texture stack layers") {
     CHECK(base->samplerWrap == 1);
     CHECK(normal->samplerWrap == 1);
     CHECK(data->samplerWrap == 1);
+    REQUIRE(asset.virtualTextureStacks().size() == 1);
+    CHECK(asset.virtualTextureStacks().front().layerMask == 0x7u);
+    CHECK((asset.requiredFeatureMask() & hbg::render::graph::kGraphFeatureVirtualTexture) != 0u);
+    CHECK(hbg::render::graph::validateStageContract(asset, &error));
+    CHECK(error.empty());
+}
+
+TEST_CASE("sgb runtime parses independent virtual texture stack masks") {
+    hbg::render::graph::Asset asset;
+    std::string error;
+    const auto path = std::filesystem::path(HBG_PROJECT_ROOT) /
+                      "tests/render/assets/vt_two_stack_mixed/vt_two_stack_mixed.sgb";
+    REQUIRE(asset.load(path, &error));
+    CHECK(error.empty());
+    REQUIRE(asset.virtualTextureStacks().size() == 2);
+    CHECK(asset.virtualTextureStacks()[0].layerMask == 0x1u);
+    CHECK(asset.virtualTextureStacks()[1].layerMask == 0x2u);
+}
+
+TEST_CASE("sgb runtime non-contiguous virtual texture stack masks") {
+    hbg::render::graph::Asset asset;
+    std::string error;
+    const auto path = std::filesystem::path(HBG_PROJECT_ROOT) /
+                      "tests/render/assets/vt_two_stack_layers/vt_two_stack_layers.sgb";
+    REQUIRE(asset.load(path, &error));
+    CHECK(error.empty());
+    REQUIRE(asset.virtualTextureStacks().size() == 2);
+    CHECK(asset.virtualTextureStacks()[0].layerMask == 0x9u);
+    CHECK(asset.virtualTextureStacks()[1].layerMask == 0x6u);
+}
+
+TEST_CASE("sgb runtime parses four-layer single virtual texture stack") {
+    hbg::render::graph::Asset asset;
+    std::string error;
+    const auto path = std::filesystem::path(HBG_PROJECT_ROOT) /
+                      "tests/render/assets/vt_single_stack_layers/vt_single_stack_layers.sgb";
+    REQUIRE(asset.load(path, &error));
+    CHECK(error.empty());
+    REQUIRE(asset.virtualTextureStacks().size() == 1);
+    CHECK(asset.virtualTextureStacks().front().layerMask == 0xfu);
+    REQUIRE(asset.properties().size() == 4);
+    for (const auto& property : asset.properties()) {
+        CHECK(property.virtualTextureLayer);
+        CHECK(property.samplerStage == -1);
+    }
     CHECK(hbg::render::graph::validateStageContract(asset, &error));
     CHECK(error.empty());
 }

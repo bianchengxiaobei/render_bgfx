@@ -20,6 +20,7 @@ enum class AssetBindingKind : std::uint8_t {
     Texture = 1,
     Event = 2,
     CpuEvent = 3,
+    Mesh = 4,
 };
 
 struct AssetBinding {
@@ -33,6 +34,11 @@ struct AssetBuffer {
     std::uint8_t kind = 0;
     std::uint32_t size = 0;
     std::uint32_t stride = 0;
+};
+
+struct AssetMesh {
+    std::uint32_t vertexCount = 0;
+    std::vector<std::byte> vertexData;
 };
 
 struct AssetProperty {
@@ -103,6 +109,17 @@ struct AssetProgram {
     std::array<std::vector<std::byte>, 2> computeBlobs;
     std::array<std::vector<std::byte>, 2> vertexBlobs;
     std::array<std::vector<std::byte>, 2> fragmentBlobs;
+    std::uint32_t vertexCount = 6;
+    bool ribbon = false;
+    bool externalMesh = false;
+    RibbonTilingMode ribbonTiling = RibbonTilingMode::Stretch;
+    bool ribbonSwapUV = false;
+    UVMode uvMode = UVMode::Default;
+    bool flipbookBlend = false;
+    bool flipbookShadow = false;
+    std::uint32_t flipbookTexIndexOffset = kInvalidIndex;
+    Vec2 flipbookSize{1.0f, 1.0f};
+    std::uint32_t flipbookSizeProperty = kInvalidIndex;
     BlendMode blend = BlendMode::Alpha;
     bool lit = false;
     bool softParticles = false;
@@ -121,6 +138,7 @@ struct Asset {
     std::vector<AssetProperty> properties;
     std::vector<AssetSystem> systems;
     std::vector<AssetProgram> programs;
+    AssetMesh mesh;
     std::vector<AssetEventLink> eventLinks;
     std::uint32_t eventBufferSize = 0;
 };

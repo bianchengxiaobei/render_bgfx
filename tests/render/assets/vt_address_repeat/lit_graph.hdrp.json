@@ -1,0 +1,11 @@
+{
+  "materials": {
+    "GraphMat": {
+      "shader": "vt_address_repeat.sgb",
+      "textureOverrides": {
+        "_VT_Base": "../vt_two_stack/vt_a.bmp"
+      },
+      "materialType": "lit"
+    }
+  }
+}

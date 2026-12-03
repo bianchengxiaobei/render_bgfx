@@ -55,6 +55,15 @@ sg::NodeInstance customNode(const sg::NodeRegistry& registry, sg::NodeId id) {
     return node;
 }
 
+sg::Property textureProperty(sg::ValueType type, const char* refName) {
+    sg::Property property;
+    property.name = refName;
+    property.refName = refName;
+    property.type = type;
+    property.defaultValue = sg::Value::makeString(type, "tex.png");
+    return property;
+}
+
 } // namespace
 
 TEST_CASE("Custom Function exposes Unity Utility metadata and placeholder slots") {
@@ -112,6 +121,167 @@ TEST_CASE("Custom Function emits a generated function and calls it with slot arg
           static_cast<int>(sg::ConcreteValueType::Vector3));
 }
 
+TEST_CASE("Custom Function passes a texture property sampler to its generated function") {
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    sg::Graph graph = makeGraph();
+    graph.properties.push_back(textureProperty(sg::ValueType::Texture2D, "_MainTex"));
+
+    sg::NodeInstance node = registry.instantiate("Custom Function", 1);
+    node.settings["sourceType"] = sg::Value::makeString(sg::ValueType::String, "string");
+    node.settings["functionName"] =
+        sg::Value::makeString(sg::ValueType::String, "HbgCustomTexture");
+    node.settings["functionBody"] =
+        sg::Value::makeString(sg::ValueType::String,
+                              "Out = texture2D(Tex, vec2(0.5, 0.5)).r;");
+    node.settings["inputSlots"] =
+        sg::Value::makeString(sg::ValueType::String, "Tex|texture2d");
+    node.settings["outputSlots"] =
+        sg::Value::makeString(sg::ValueType::String, "Out|float");
+    REQUIRE(graph.addNode(std::move(node)));
+
+    sg::NodeInstance property = registry.instantiate("Property", 2);
+    property.settings["property"] =
+        sg::Value::makeString(sg::ValueType::String, "_MainTex");
+    REQUIRE(graph.addNode(std::move(property)));
+    REQUIRE(graph.addNode(registry.instantiate("BlockBaseColor", 100)));
+    REQUIRE(graph.addEdge({2, 0, 1, 0}));
+    REQUIRE(graph.addEdge({1, 100, 100, 0}));
+
+    const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+    REQUIRE(emitted.ok);
+    CHECK(emitted.source.find("void HbgCustomTexture(sampler2D Tex, out float Out)") !=
+          std::string::npos);
+    CHECK(emitted.source.find("Out = texture2D(Tex, vec2(0.5, 0.5)).r;") !=
+          std::string::npos);
+    CHECK(emitted.source.find("HbgCustomTexture(s_sg__MainTex, n1_s100);") !=
+          std::string::npos);
+}
+
+TEST_CASE("Custom Function maps texture slot types to sampler parameters") {
+    const struct {
+        sg::ValueType type;
+        const char* slotType;
+        const char* parameterType;
+    } cases[] = {
+        {sg::ValueType::Texture2D, "texture2d", "sampler2D"},
+        {sg::ValueType::Texture2DArray, "texture2darray", "sampler2DArray"},
+        {sg::ValueType::Texture3D, "texture3d", "sampler3D"},
+        {sg::ValueType::Cubemap, "cubemap", "samplerCube"},
+    };
+
+    for (const auto& test : cases) {
+        CAPTURE(test.slotType);
+        sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+        sg::Graph graph = makeGraph();
+        graph.properties.push_back(textureProperty(test.type, "_MainTex"));
+
+        sg::NodeInstance node = registry.instantiate("Custom Function", 1);
+        node.settings["sourceType"] = sg::Value::makeString(sg::ValueType::String, "string");
+        node.settings["functionName"] =
+            sg::Value::makeString(sg::ValueType::String, "HbgCustomTexture");
+        node.settings["functionBody"] =
+            sg::Value::makeString(sg::ValueType::String, "Out = 1.0;");
+        node.settings["inputSlots"] = sg::Value::makeString(
+            sg::ValueType::String, std::string("Tex|") + test.slotType);
+        node.settings["outputSlots"] =
+            sg::Value::makeString(sg::ValueType::String, "Out|float");
+        REQUIRE(graph.addNode(std::move(node)));
+
+        sg::NodeInstance property = registry.instantiate("Property", 2);
+        property.settings["property"] =
+            sg::Value::makeString(sg::ValueType::String, "_MainTex");
+        REQUIRE(graph.addNode(std::move(property)));
+        REQUIRE(graph.addNode(registry.instantiate("BlockBaseColor", 100)));
+        REQUIRE(graph.addEdge({2, 0, 1, 0}));
+        REQUIRE(graph.addEdge({1, 100, 100, 0}));
+
+        const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+        REQUIRE(emitted.ok);
+        const std::string signature =
+            std::string("void HbgCustomTexture(") + test.parameterType + " Tex, out float Out)";
+        CHECK(emitted.source.find(signature) != std::string::npos);
+    }
+}
+
+TEST_CASE("Custom Function rejects unsupported texture and sampler slots") {
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+
+    {
+        sg::Graph graph = makeGraph();
+        sg::NodeInstance node = registry.instantiate("Custom Function", 1);
+        node.settings["sourceType"] = sg::Value::makeString(sg::ValueType::String, "string");
+        node.settings["functionName"] =
+            sg::Value::makeString(sg::ValueType::String, "HbgCustomTexture");
+        node.settings["functionBody"] =
+            sg::Value::makeString(sg::ValueType::String, "Out = 1.0;");
+        node.settings["inputSlots"] =
+            sg::Value::makeString(sg::ValueType::String, "Tex|texture2d");
+        node.settings["outputSlots"] =
+            sg::Value::makeString(sg::ValueType::String, "Out|float");
+        REQUIRE(graph.addNode(std::move(node)));
+        REQUIRE(graph.addNode(registry.instantiate("BlockBaseColor", 100)));
+        REQUIRE(graph.addEdge({1, 100, 100, 0}));
+
+        const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+        CHECK_FALSE(emitted.ok);
+        CHECK(std::any_of(emitted.diagnostics.begin(), emitted.diagnostics.end(),
+                          [](const sg::Diagnostic& diagnostic) {
+                              return diagnostic.message.find("must be connected") !=
+                                     std::string::npos;
+                          }));
+    }
+
+    {
+        sg::Graph graph = makeGraph();
+        sg::NodeInstance node = registry.instantiate("Custom Function", 1);
+        node.settings["sourceType"] = sg::Value::makeString(sg::ValueType::String, "string");
+        node.settings["functionName"] =
+            sg::Value::makeString(sg::ValueType::String, "HbgCustomTexture");
+        node.settings["functionBody"] =
+            sg::Value::makeString(sg::ValueType::String, "Out = 1.0;");
+        node.settings["inputSlots"] =
+            sg::Value::makeString(sg::ValueType::String, "Sampler|samplerstate");
+        node.settings["outputSlots"] =
+            sg::Value::makeString(sg::ValueType::String, "Out|float");
+        REQUIRE(graph.addNode(std::move(node)));
+        REQUIRE(graph.addNode(registry.instantiate("BlockBaseColor", 100)));
+        REQUIRE(graph.addEdge({1, 100, 100, 0}));
+
+        const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+        CHECK_FALSE(emitted.ok);
+        CHECK(std::any_of(emitted.diagnostics.begin(), emitted.diagnostics.end(),
+                          [](const sg::Diagnostic& diagnostic) {
+                              return diagnostic.message.find("SamplerState") !=
+                                     std::string::npos;
+                          }));
+    }
+
+    {
+        sg::Graph graph = makeGraph();
+        sg::NodeInstance node = registry.instantiate("Custom Function", 1);
+        node.settings["sourceType"] = sg::Value::makeString(sg::ValueType::String, "string");
+        node.settings["functionName"] =
+            sg::Value::makeString(sg::ValueType::String, "HbgCustomTexture");
+        node.settings["functionBody"] =
+            sg::Value::makeString(sg::ValueType::String, "");
+        node.settings["inputSlots"] =
+            sg::Value::makeString(sg::ValueType::String, "A|float");
+        node.settings["outputSlots"] =
+            sg::Value::makeString(sg::ValueType::String, "Tex|texture2d");
+        REQUIRE(graph.addNode(std::move(node)));
+        REQUIRE(graph.addNode(registry.instantiate("BlockBaseColor", 100)));
+        REQUIRE(graph.addEdge({1, 100, 100, 0}));
+
+        const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+        CHECK_FALSE(emitted.ok);
+        CHECK(std::any_of(emitted.diagnostics.begin(), emitted.diagnostics.end(),
+                          [](const sg::Diagnostic& diagnostic) {
+                              return diagnostic.message.find("texture and sampler outputs") !=
+                                     std::string::npos;
+                          }));
+    }
+}
+
 TEST_CASE("Custom Function supports an included HLSL file source") {
     sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
     sg::Graph graph = makeGraph();
@@ -142,6 +312,7 @@ TEST_CASE("Custom Function emits the checked-in string and file fixtures") {
     const std::vector<std::pair<std::string, std::string>> fixtures = {
         {"custom_function", "HbgCustomAdd"},
         {"custom_function_file", "HbgCustomFile"},
+        {"custom_function_texture", "HbgCustomTexture"},
     };
     for (const auto& [name, function] : fixtures) {
         sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();

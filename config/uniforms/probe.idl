@@ -1,9 +1,17 @@
 block Probe {
     mat4 worldToProbe0;
     mat4 worldToProbe1;
+    mat4 worldToProbe2;
+    mat4 worldToProbe3;
     vec4 extents0;      # xyz half extents, w blend distance
     vec4 extents1;
-    vec4 params0;       # enabled, intensity, max mip, unused
+    vec4 extents2;
+    vec4 extents3;
+    vec4 params0;       # enabled, intensity, max mip, proxy shape (0 = box, 1 = sphere)
     vec4 params1;
-    vec4 global;        # active count, loaded count, sky fallback enabled, unused
+    vec4 params2;
+    vec4 params3;
+    vec4 weights;       # per-slot blend weight (probe weight * camera fade distance)
+    vec4 layers;        # per-slot probe array layer
+    vec4 global;        # active count, loaded count, sky fallback enabled, sky proxy radius
 }

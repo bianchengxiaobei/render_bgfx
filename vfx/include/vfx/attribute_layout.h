@@ -12,6 +12,28 @@
 namespace vfx {
 
 inline constexpr std::uint32_t kAttributeCapacityAlignment = 64u;
+inline constexpr std::string_view kTexIndexAttribute = "texIndex";
+inline constexpr std::string_view kTexIndexBlendAttribute = "texIndexBlend";
+inline constexpr std::string_view kRibbonHistoryAttribute = "__vfxRibbonHistory";
+inline constexpr std::uint32_t kRibbonHistoryOffsetWords = 27u;
+inline constexpr std::uint32_t kRibbonHistoryStrideWords = 3u;
+inline constexpr std::uint32_t kRibbonMaxSegments = 7u;
+inline constexpr std::uint32_t kRibbonMaxHistoryCount = kRibbonMaxSegments - 1u;
+
+inline constexpr std::uint32_t ribbonHistoryOffsetWords(std::uint32_t index) noexcept {
+    return kRibbonHistoryOffsetWords + index * kRibbonHistoryStrideWords;
+}
+
+inline std::string ribbonHistoryAttributeName(std::uint32_t index) {
+    if (index == 0u) {
+        return std::string(kRibbonHistoryAttribute);
+    }
+    return std::string(kRibbonHistoryAttribute) + std::to_string(index);
+}
+
+inline constexpr std::uint32_t ribbonHistoryCount(std::uint32_t segments) noexcept {
+    return segments >= 2u ? segments - 1u : 1u;
+}
 
 std::uint32_t alignAttributeCapacity(std::uint32_t requestedCapacity) noexcept;
 

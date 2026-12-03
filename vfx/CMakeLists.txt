@@ -18,6 +18,7 @@ add_library(hbg_vfx_compiler STATIC
     src/compiler/codegen.cpp
     src/compiler/binary.cpp
     src/compiler/compiler.cpp
+    src/compiler/mesh_obj.cpp
 )
 target_link_libraries(hbg_vfx_compiler PUBLIC hbg_vfx)
 hbg_target_options(hbg_vfx_compiler)
@@ -31,11 +32,11 @@ target_link_libraries(hbg_vfx_runtime PUBLIC hbg_vfx)
 hbg_target_options(hbg_vfx_runtime)
 
 add_library(hbg_vfx_adapter STATIC
-    ${CMAKE_SOURCE_DIR}/src/render/vfx/hbg_vfx_backend.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/render/vfx/hbg_vfx_backend.cpp
 )
-target_include_directories(hbg_vfx_adapter PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(hbg_vfx_adapter PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(hbg_vfx_adapter PUBLIC hbg_vfx hbg_gfx)
-target_compile_definitions(hbg_vfx_adapter PRIVATE HBG_SHADER_ROOT="${CMAKE_SOURCE_DIR}/shaders")
+target_compile_definitions(hbg_vfx_adapter PRIVATE HBG_SHADER_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../shaders")
 hbg_target_options(hbg_vfx_adapter)
 
 add_executable(hbg_vfx_attributes_dump tools/attributes_dump.cpp)
@@ -83,7 +84,7 @@ if(HBG_BUILD_TESTS)
                 "-DHBG_ROUNDTRIP=$<TARGET_FILE:hbg_vfx_editor_roundtrip>"
                 "-DHBG_ASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/assets"
                 "-DHBG_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/editor_roundtrip_test"
-                "-DHBG_EXPECTED_ASSETS=31"
+                "-DHBG_EXPECTED_ASSETS=50"
                 ${vfx_editor_roundtrip_bake_args}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vfx_editor_roundtrip.cmake)
     set_tests_properties(hbg_vfx_editor_roundtrip PROPERTIES
@@ -169,6 +170,29 @@ if(HBG_BUILD_TESTS)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vfx_auto_bounds.cmake)
     set_tests_properties(hbg_vfx_reference_auto_bounds_vulkan PROPERTIES
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 120)
+
+    function(add_vfx_bounds_asset backend name bounds_min bounds_max)
+        add_test(NAME hbg_vfx_reference_${name}_${backend}
+            COMMAND ${CMAKE_COMMAND}
+                    "-DHBG_EXE=$<TARGET_FILE:hbg>"
+                    "-DHBG_BACKEND=${backend}"
+                    "-DHBG_ASSET=${CMAKE_CURRENT_SOURCE_DIR}/tests/assets/${name}.vfxb"
+                    "-DHBG_GRAPH=${CMAKE_CURRENT_SOURCE_DIR}/tests/assets/${name}.vfx.json"
+                    "-DHBG_WORKDIR=${CMAKE_SOURCE_DIR}"
+                    "-DHBG_BOUNDS_MIN=${bounds_min}"
+                    "-DHBG_BOUNDS_MAX=${bounds_max}"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vfx_bounds_asset.cmake)
+        set_tests_properties(hbg_vfx_reference_${name}_${backend} PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 120)
+    endfunction()
+    if(WIN32)
+        add_vfx_bounds_asset(d3d11 mesh_auto_bounds "(-1,-2,-3)" "(1,2,3)")
+        add_vfx_bounds_asset(d3d11 ribbon_auto_bounds "(-1,-1,-1)" "(1,1,1)")
+        add_vfx_bounds_asset(d3d11 external_mesh_auto_bounds "(-1,-2,-3)" "(1,2,3)")
+    endif()
+    add_vfx_bounds_asset(vulkan mesh_auto_bounds "(-1,-2,-3)" "(1,2,3)")
+    add_vfx_bounds_asset(vulkan ribbon_auto_bounds "(-1,-1,-1)" "(1,1,1)")
+    add_vfx_bounds_asset(vulkan external_mesh_auto_bounds "(-1,-2,-3)" "(1,2,3)")
 
     if(WIN32)
         add_test(NAME hbg_vfx_reference_forces_d3d11
@@ -363,6 +387,31 @@ if(HBG_BUILD_TESTS)
         set_tests_properties(hbg_vfx_transparent_batch_sort_${backend} PROPERTIES
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 180)
     endfunction()
+    function(add_vfx_particle_sort backend)
+        add_test(NAME hbg_vfx_particle_sort_${backend}
+            COMMAND ${CMAKE_COMMAND}
+                    "-DHBG_EXE=$<TARGET_FILE:hbg>"
+                    "-DHBG_BACKEND=${backend}"
+                    "-DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_sort_${backend}.png"
+                    "-DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}"
+                    "-DHBG_WORKDIR=${CMAKE_SOURCE_DIR}"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vfx_particle_sort.cmake)
+        set_tests_properties(hbg_vfx_particle_sort_${backend} PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 180 LABELS "vfx_particle_sort")
+    endfunction()
+
+    function(add_vfx_mesh_ribbon backend)
+        add_test(NAME hbg_vfx_mesh_ribbon_${backend}
+            COMMAND ${CMAKE_COMMAND}
+                    "-DHBG_EXE=$<TARGET_FILE:hbg>"
+                    "-DHBG_BACKEND=${backend}"
+                    "-DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vfx_mesh_ribbon_${backend}.png"
+                    "-DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}"
+                    "-DHBG_WORKDIR=${CMAKE_SOURCE_DIR}"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vfx_mesh_ribbon.cmake)
+        set_tests_properties(hbg_vfx_mesh_ribbon_${backend} PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 180 LABELS "vfx_mesh_ribbon")
+    endfunction()
     function(add_vfx_editor_smoke backend)
         add_test(NAME hbg_vfx_editor_${backend}
             COMMAND $<TARGET_FILE:hbg> --backend=${backend}
@@ -481,6 +530,19 @@ if(HBG_BUILD_TESTS)
         set_tests_properties(hbg_vfx_golden_${name}_${backend} PROPERTIES TIMEOUT 180)
     endfunction()
 
+    function(add_vfx_flipbook_gpu backend)
+        add_test(NAME hbg_vfx_golden_flipbook_gpu_${backend}
+            COMMAND ${CMAKE_COMMAND}
+                    -DHBG_EXE=$<TARGET_FILE:hbg>
+                    -DHBG_BACKEND=${backend}
+                    -DHBG_SCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/assets/vfx_flipbook_gpu.gltf
+                    -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/vfx_flipbook_gpu_${backend}.png
+                    -DHBG_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/flipbook_gpu_${backend}
+                    -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                    -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vfx_flipbook_gpu.cmake)
+        set_tests_properties(hbg_vfx_golden_flipbook_gpu_${backend} PROPERTIES TIMEOUT 240)
+    endfunction()
     function(add_vfx_deferred_golden name backend scene frames)
         add_test(NAME hbg_vfx_golden_${name}_deferred_${backend}
             COMMAND ${CMAKE_COMMAND}
@@ -532,6 +594,7 @@ if(HBG_BUILD_TESTS)
         add_vfx_feature_golden(events d3d11 vfx_events.gltf 30)
         add_vfx_feature_golden(subgraph d3d11 vfx_subgraph.gltf 30)
         add_vfx_feature_golden(custom_hlsl d3d11 vfx_custom_hlsl.gltf 30)
+        add_vfx_flipbook_gpu(d3d11)
         add_vfx_feature_golden(lit d3d11 vfx_lit.gltf 30 tolerant)
         add_vfx_deferred_golden(lit d3d11 vfx_lit.gltf 30)
         add_vfx_feature_golden(order d3d11 vfx_order.gltf 30 tolerant)
@@ -568,6 +631,8 @@ if(HBG_BUILD_TESTS)
         add_vfx_instancing_cull(d3d11)
         add_vfx_transparent_sort(d3d11)
         add_vfx_transparent_batch_sort(d3d11)
+        add_vfx_particle_sort(d3d11)
+        add_vfx_mesh_ribbon(d3d11)
         add_vfx_determinism(sort d3d11 vfx_sort.gltf 10)
         add_vfx_determinism(events d3d11 vfx_events.gltf 30)
     endif()
@@ -579,6 +644,7 @@ if(HBG_BUILD_TESTS)
     add_vfx_feature_golden(events vulkan vfx_events.gltf 30)
     add_vfx_feature_golden(subgraph vulkan vfx_subgraph.gltf 30)
     add_vfx_feature_golden(custom_hlsl vulkan vfx_custom_hlsl.gltf 30)
+    add_vfx_flipbook_gpu(vulkan)
     add_vfx_feature_golden(lit vulkan vfx_lit.gltf 30 tolerant)
     add_vfx_deferred_golden(lit vulkan vfx_lit.gltf 30)
     add_vfx_feature_golden(order vulkan vfx_order.gltf 30 tolerant)
@@ -615,6 +681,8 @@ if(HBG_BUILD_TESTS)
     add_vfx_instancing_cull(vulkan)
     add_vfx_transparent_sort(vulkan)
     add_vfx_transparent_batch_sort(vulkan)
+    add_vfx_particle_sort(vulkan)
+    add_vfx_mesh_ribbon(vulkan)
     add_vfx_determinism(sort vulkan vfx_sort.gltf 10)
     add_vfx_determinism(events vulkan vfx_events.gltf 30)
 
@@ -666,7 +734,7 @@ if(HBG_BUILD_TESTS)
     hbg_vfx_label_tests(vfx_adapter "^hbg_vfx_adapter_tests$")
     hbg_vfx_label_tests(vfx_slow "^(hbg_vfx_asset_check|hbg_vfx_editor_roundtrip|hbg_vfx_perf_.*|hbg_vfx_reference_sorted_262144_.*)$")
     hbg_vfx_label_tests(vfx_instancing "^hbg_vfx_instancing")
-    hbg_vfx_label_tests(vfx_bounds "auto_bounds")
+    hbg_vfx_label_tests(vfx_bounds "(auto_bounds|mesh_auto_bounds|ribbon_auto_bounds)")
     hbg_vfx_label_tests(vfx_motion "^hbg_vfx_motion")
     hbg_vfx_label_tests(vfx_shadow "^hbg_vfx_shadows")
     hbg_vfx_label_tests(vfx_sort "^hbg_vfx_(sort|determinism|transparent)")

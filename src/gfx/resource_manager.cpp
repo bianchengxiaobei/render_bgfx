@@ -93,6 +93,17 @@ bool ResourceManager::updateTexture(TextureHandle handle, const void* data, uint
     return texture->update(data, size, width, height, pitch, layer, mip, x, y);
 }
 
+bool ResourceManager::updateTexture3D(TextureHandle handle, const void* data, uint32_t size, uint16_t width,
+                                      uint16_t height, uint16_t depth, uint16_t pitch, uint8_t mip,
+                                      uint16_t x, uint16_t y, uint16_t z) {
+    Texture* texture = m_textures.get(handle);
+    if (texture == nullptr) {
+        HBG_LOGW("ResourceManager::updateTexture3D received an invalid handle");
+        return false;
+    }
+    return texture->update3D(data, size, width, height, depth, pitch, mip, x, y, z);
+}
+
 BufferHandle ResourceManager::createBuffer(const BufferDesc& desc) {
     if (!m_initialized) {
         HBG_LOGE("ResourceManager::createBuffer called before init");

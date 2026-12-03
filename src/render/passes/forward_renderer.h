@@ -23,11 +23,15 @@
 #include "render/postprocess/ssao_settings.h"
 #include "render/postprocess/ssr_settings.h"
 #include "render/postprocess/ssgi_settings.h"
+#include "render/scene/planar_light_run.h"
+#include "render/scene/planar_light_style.h"
 #include "render/scene/render_scene.h"
+#include "render/scene/sprite_sort.h"
 #include "render/shadergraph/graph_material_system.h"
 #include "render/shadows/shadow_manager.h"
 #include "render/sky/probe_manager.h"
 #include "render/sky/sky_manager.h"
+#include "render/volume/volume_manager.h"
 #include "shader/shader_library.h"
 
 #include <array>
@@ -35,6 +39,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace hbg::gfx {
@@ -48,10 +53,24 @@ class HbgVfxBackend;
 namespace vfx {
 class Runtime;
 class Effect;
+struct Asset;
 struct FrameContext;
 } // namespace vfx
 
 namespace hbg::render {
+
+struct ExternalVideoPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 viewProjection = Mat4::identity();
+    Vec3 cameraPosition{};
+    Vec2 screenSize{};
+};
+
+using ExternalVideoPassCallback = std::function<void(const ExternalVideoPassContext&)>;
 
 class ForwardRenderer {
   public:
@@ -89,6 +108,12 @@ class ForwardRenderer {
         float volumetricFogScale = 1.0f;
         bool volumetricFogTemporal = false;
         bool volumetricFogHistoryValid = false;
+        bool volumetricFogVBufferActive = false;
+        uint32_t volumetricFogVBufferWidth = 0;
+        uint32_t volumetricFogVBufferHeight = 0;
+        uint32_t volumetricFogVBufferDepth = 0;
+        uint64_t volumetricFogVBufferBytes = 0;
+        bool waterActive = false;
         bool ssaoTemporal = false;
         bool ssaoHistoryValid = false;
         uint32_t ssaoHistoryFrames = 0;
@@ -205,7 +230,18 @@ class ForwardRenderer {
     void shutdown(gfx::ResourceManager& resources);
 
     void render(RenderScene& scene, uint16_t width, uint16_t height, float time);
+    void setExternalVideoPassCallback(ExternalVideoPassCallback callback);
     bool valid() const { return m_valid; }
+    void setProbeCaptureEnabled(bool enabled) { m_probeCaptureEnabled = enabled; }
+    bool probeCaptureEnabled() const { return m_probeCaptureEnabled; }
+    void setProbeGpuConvolveEnabled(bool enabled) { m_probeGpuConvolveEnabled = enabled; }
+    bool probeGpuConvolveEnabled() const { return m_probeGpuConvolveEnabled; }
+    void setDumpFog(bool enabled) { m_dumpFog = enabled; }
+    void setDumpProbes(bool enabled) {
+        m_dumpProbes = enabled;
+        m_probeManager.setDumpStats(enabled);
+    }
+    bool dumpProbesEnabled() const { return m_dumpProbes; }
     void setDebugLightData(bool enabled) {
         m_debugDisplayMode = enabled ? DebugDisplayMode::LightData : DebugDisplayMode::None;
     }
@@ -229,9 +265,13 @@ class ForwardRenderer {
     bool gpuLightListActive() const { return m_gpuLightListActive; }
     void requestClusterStatsReadback();
     const ClusterStats& clusterStats() const { return m_clusterStats; }
+    void setFogVBufferDebugReadback(bool enabled) { m_fogVBufferDebugRequested = enabled; }
+    void setFogVBufferDebugSlice(int slice) { m_fogVBufferDebugSlice = slice; }
     bool clusterStatsReadbackPending() const { return m_clusterStatsReadbackPending; }
     bool gpuLightListBufferActive() const { return m_gpuLightListBufferActive; }
     void setShadowsEnabled(bool enabled) { m_shadowsEnabled = enabled; }
+    void setClearColor(const Vec4& color) { m_clearColor = color; }
+    const Vec4& clearColor() const { return m_clearColor; }
     void setWireframe(bool enabled) { m_wireframe = enabled; }
     void setRenderScale(float scale);
     float renderScale() const { return m_renderScale; }
@@ -241,6 +281,19 @@ class ForwardRenderer {
     bool setShadowSettings(const ShadowSettings& settings);
     void setPostProcessSettings(const PostProcessSettings& settings);
     void setPostProcessProfile(const PostProcessProfile& profile);
+    // Scene volumes are evaluated per frame with the camera position as trigger (HDRP default).
+    void setVolumes(const std::vector<RenderVolume>& volumes, uint32_t layerMask = 0xffffffffu);
+    void setVolumesEnabled(bool enabled);
+    void setVolumeTrigger(const Vec3& trigger);
+    void clearVolumeTrigger();
+    // HDRP-equivalent default profiles: global, quality, then custom (applied in order).
+    void setVolumeDefaultProfiles(VolumeDefaultProfiles profiles);
+    // Selects the active camera; each camera index keeps its own VolumeStack (HDCamera).
+    void setCameraIndex(uint32_t index);
+    uint32_t cameraIndex() const { return m_cameraIndex; }
+    const VolumeUpdateStats& volumeStats() const { return m_volumeManager.stats(); }
+    VolumeStack& volumeStack() { return cameraVolumeState().stack; }
+    std::size_t volumeCount() const { return m_volumeManager.volumeCount(); }
     void setSsaoSettings(const SsaoSettings& settings);
     void setSsrSettings(const SsrSettings& settings);
     void setSsgiSettings(const SsgiSettings& settings);
@@ -251,8 +304,21 @@ class ForwardRenderer {
     const SsrSettings& ssrSettings() const { return m_ssrSettings; }
     const SsgiSettings& ssgiSettings() const { return m_ssgiSettings; }
     const VolumetricFogSettings& volumetricFogSettings() const { return m_volumetricFogSettings; }
+    const ShadowSettings& shadowSettings() const { return m_shadowSettings; }
     const ViewState& viewState() const { return m_viewState; }
     FrameDiagnostics frameDiagnostics() const;
+
+    using VfxInstanceHandle = std::uint64_t;
+
+    bool createVfxInstance(const VfxInstance& instance, VfxInstanceHandle& handle,
+                           std::string& error);
+    bool updateVfxInstance(VfxInstanceHandle handle, const VfxInstance& instance,
+                           std::string& error);
+    bool destroyVfxInstance(VfxInstanceHandle handle, std::string& error);
+    bool setVfxPaused(VfxInstanceHandle handle, bool paused, std::string& error);
+    bool setVfxPlayRate(VfxInstanceHandle handle, float rate, std::string& error);
+    bool stepVfx(VfxInstanceHandle handle, std::string& error);
+    bool restartVfx(VfxInstanceHandle handle, std::string& error);
 
     bool reloadVfxAsset(const std::filesystem::path& binaryPath, std::string& error);
     bool previewVfxAsset(const std::filesystem::path& sourceAssetPath,
@@ -275,11 +341,21 @@ class ForwardRenderer {
 
     shader::ShaderLibrary& shaderLibrary() { return m_shaderLibrary; }
     const shader::ShaderLibrary& shaderLibrary() const { return m_shaderLibrary; }
+    MaterialSystem& materialSystem() { return m_materialSystem; }
+    const MaterialSystem& materialSystem() const { return m_materialSystem; }
 
   private:
+    void renderFrame(RenderScene& scene, uint16_t width, uint16_t height, float time);
+    void captureRealtimeProbes(RenderScene& scene, float time);
+    void stepProbeCapture(RenderScene& scene, float time);
+    void pollProbeCapture();
+    bool ensureProbeCaptureTargets(std::size_t probeCount);
+    void releaseProbeCaptureTargets();
+    bool convolveProbeCaptureGpu();
+
     struct VfxInstanceRuntime {
-        const VfxInstance* instance = nullptr;
-        std::vector<const VfxInstance*> instances;
+        std::vector<VfxInstance> instances;
+        std::vector<VfxInstanceHandle> handles;
         ::vfx::Effect* effect = nullptr;
         std::filesystem::path assetPath;
         float playRate = 1.0f;
@@ -291,14 +367,23 @@ class ForwardRenderer {
 
     bool ensureVfxRuntime();
     bool replaceVfxRuntime(VfxInstanceRuntime& runtime, const std::filesystem::path& binaryPath,
-                           bool preview, std::string& error);
+                           bool preview, std::string& error, bool forceReload = false);
+    bool findVfxRuntime(VfxInstanceHandle handle, std::size_t& runtimeIndex,
+                        std::size_t& instanceIndex) const;
+    void refreshVfxActive();
 
     struct FramePassResources {
         RenderGraphTextureHandle color;
+        RenderGraphTextureHandle vtFeedback;
+        RenderGraphTextureHandle vtFeedbackSecondary;
+        RenderGraphTextureHandle vtFeedbackTertiary;
         RenderGraphTextureHandle depth;
         RenderGraphTextureHandle transparentPreRefractionDepth;
         RenderGraphTextureHandle transparentPreRefractionColor;
         RenderGraphTextureHandle transparentRefractionSourceColor;
+        RenderGraphTextureHandle distortionTarget;
+        RenderGraphTextureHandle distortionSourceColor;
+        RenderGraphTextureHandle colorPyramid;
         RenderGraphTextureHandle normal;
         RenderGraphTextureHandle motionVector;
         RenderGraphTextureHandle depthPyramid;
@@ -437,6 +522,20 @@ class ForwardRenderer {
     bool drawGpuDrivenTransparentItem(gfx::Encoder& encoder, bgfx::ViewId view, const DrawItem& item,
                                       uint32_t itemIndex, const RenderScene& scene,
                                       gfx::TextureHandle contactShadow, bool clusterList);
+    struct PlanarLightFrame {
+        bool active = false;
+        SortedSprites sortedSprites;
+        PlanarLightRuns runs;
+        std::uint32_t missingCookieAssets = 0;
+        std::vector<RenderGraphTextureHandle> normalTextures;
+        std::vector<std::vector<RenderGraphTextureHandle>> shadowTextures;
+        std::vector<std::vector<RenderGraphTextureHandle>> shadowDepthTextures;
+        std::vector<std::vector<std::uint32_t>> shadowLightIndices;
+        std::vector<std::array<RenderGraphTextureHandle, kMaxPlanarLightStyles>> styleTextures;
+    };
+
+    PlanarLightFrame m_planarFrame;
+
     bool shadowsActive() const;
     bool contactShadowsActive() const;
     bool motionVectorsActive() const;
@@ -445,6 +544,10 @@ class ForwardRenderer {
     bool transparentBackfaceActive() const;
     bool transparentDepthPrepassActive() const;
     bool transparentRefractionActive();
+    bool perPixelRefractionSortingActive();
+    bool distortionActive();
+    bool roughDistortionActive();
+    bool refractionRoughnessActive();
     const char* deferredUnavailableReason() const;
     bool ensureGBufferTextures(uint16_t renderWidth, uint16_t renderHeight);
     void releaseGBufferTextures();
@@ -461,6 +564,16 @@ class ForwardRenderer {
     void buildDrawLists(const RenderScene& scene);
     const DrawList& forwardDrawList(bool transparent) const;
     void updateCamera(const RenderScene& scene, uint16_t width, uint16_t height);
+    void updateVolumes();
+    struct CameraVolumeState {
+        VolumeStack stack;
+        uint64_t hash = 0;
+        bool hasHash = false;
+    };
+    CameraVolumeState& cameraVolumeState();
+    void initializeCameraVolumeState(CameraVolumeState& state);
+    void rebuildVolumeDefaults();
+    void invalidateVolumeHashes();
     void syncTaaJitter();
     void updateGlobalUniforms();
     void updateLights(const RenderScene& scene);
@@ -515,8 +628,18 @@ class ForwardRenderer {
     void updateLocalFogUniforms(const RenderScene& scene, uint32_t& localVolumeCount);
     bool ensureLocalFogMaskTextures(gfx::ResourceManager& resources, const RenderScene& scene);
     void releaseLocalFogMaskTextures(gfx::ResourceManager& resources);
+    bool ensureWaterFoamTexture(gfx::ResourceManager& resources, const RenderScene& scene);
+    void releaseWaterFoamTexture(gfx::ResourceManager& resources);
+    bool ensureWaterFoamMaskTexture(gfx::ResourceManager& resources, const RenderScene& scene);
+    void releaseWaterFoamMaskTexture(gfx::ResourceManager& resources);
+    bool ensureWaterMaskTexture(gfx::ResourceManager& resources, const RenderScene& scene);
+    void releaseWaterMaskTexture(gfx::ResourceManager& resources);
     bool ensureVolumetricFogHistory(uint16_t fogWidth, uint16_t fogHeight);
     void releaseVolumetricFogHistory();
+    bool ensureVolumetricFogVBuffer();
+    void releaseVolumetricFogVBuffer();
+    void submitFogVBufferReadback(const RenderScene& scene);
+    void pollFogVBufferReadback();
     bool ensureSsaoHistory(uint16_t width, uint16_t height);
     void releaseSsaoHistory();
     bool ensureSsrHistory(uint16_t width, uint16_t height);
@@ -545,13 +668,24 @@ class ForwardRenderer {
                         const RenderScene& scene, bool depthOnly);
     void addObjectsMotionVectorsPass(RenderGraph& graph, RenderGraphTextureHandle motionVector,
                                      RenderGraphTextureHandle depth, const RenderScene& scene);
+    enum class TransparentPassRoute : uint8_t {
+        None,
+        PreRefractionFront,
+        PreRefractionBehind,
+    };
     void addTransparentDepthPrepass(RenderGraph& graph, RenderGraphTextureHandle depth, const RenderScene& scene);
     void addTransparentDepthPrepass(RenderGraph& graph, RenderGraphTextureHandle depth, const RenderScene& scene,
-                                    const DrawList& list, const char* passName);
+                                    const DrawList& list, const char* passName,
+                                    bool writeRefractiveStencil = false);
     void addTransparentDepthCopyPass(RenderGraph& graph, RenderGraphTextureHandle depth,
                                      RenderGraphTextureHandle destination);
     void addTransparentPreRefractionCompositePass(RenderGraph& graph, const FramePassResources& resources);
     void addTransparentRefractionSourcePass(RenderGraph& graph, const FramePassResources& resources);
+    void addDistortionPasses(RenderGraph& graph, const RenderScene& scene, const FramePassResources& resources);
+    void addColorPyramidPasses(RenderGraph& graph, RenderGraphTextureHandle color,
+                               RenderGraphTextureHandle colorPyramid);
+    void addColorPyramidMipPasses(RenderGraph& graph, RenderGraphTextureHandle colorPyramid,
+                                  uint8_t mipCount);
     void addTransparentMotionVectorsPass(RenderGraph& graph, RenderGraphTextureHandle motionVector,
                                          RenderGraphTextureHandle depth, const RenderScene& scene);
     void addCameraMotionVectorsPass(RenderGraph& graph, RenderGraphTextureHandle motionVector,
@@ -563,6 +697,8 @@ class ForwardRenderer {
     void addSkyPass(RenderGraph& graph, RenderGraphTextureHandle color, RenderGraphTextureHandle environment);
     RenderGraphTextureHandle addVolumetricFogPass(RenderGraph& graph, const FramePassResources& resources,
                                                   RenderGraphTextureHandle color, const RenderScene& scene);
+    RenderGraphTextureHandle addWaterAbsorptionPass(RenderGraph& graph, const FramePassResources& resources,
+                                                     RenderGraphTextureHandle color, const RenderScene& scene);
     void addGBufferClearPass(RenderGraph& graph, const std::array<RenderGraphTextureHandle, 5>& gbuffer,
                              RenderGraphTextureHandle depth, RenderGraphBufferHandle fullscreen);
     void addDecalPasses(RenderGraph& graph, const FramePassResources& resources, const RenderScene& scene);
@@ -588,7 +724,13 @@ class ForwardRenderer {
                         RenderGraphBufferHandle shadowContext, RenderGraphTextureHandle contactShadow,
                         const RenderScene& scene, bool transparent, bool forwardOnly = false,
                         const DrawList* listOverride = nullptr, RenderGraphTextureHandle depthOverride = {},
-                        const char* passName = nullptr);
+                        const char* passName = nullptr,
+                        TransparentPassRoute transparentRoute = TransparentPassRoute::None);
+    bool ensureVirtualTextureFeedback(uint16_t width, uint16_t height);
+    void releaseVirtualTextureFeedback();
+    void addVirtualTextureFeedbackClearPass(RenderGraph& graph, RenderGraphTextureHandle feedback);
+    void submitVirtualTextureFeedbackReadback(uint16_t width, uint16_t height);
+    void pollVirtualTextureFeedbackReadback();
     void renderBakedGIDraws(gfx::Encoder& encoder, bgfx::ViewId view, const DrawList& list,
                             const RenderScene& scene);
     void renderBakedGIPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
@@ -600,16 +742,44 @@ class ForwardRenderer {
     void renderBakedGIForwardCompositePass(gfx::Encoder& encoder, bgfx::ViewId view,
                                            gfx::FrameBufferHandle frameBuffer,
                                            gfx::TextureHandle bakedIndirect);
+    void renderDistortionVectors(gfx::Encoder& encoder, bgfx::ViewId view,
+                                 gfx::FrameBufferHandle frameBuffer, const RenderScene& scene);
     bool bakedGIProgramsReady();
     void addWireframePass(RenderGraph& graph, RenderGraphTextureHandle color, RenderGraphTextureHandle depth,
                           const RenderScene& scene);
+    void addPlanarLightPasses(RenderGraph& graph, const FramePassResources& resources,
+                              const RenderScene& scene);
+    void addPlanarVolumePasses(RenderGraph& graph, const FramePassResources& resources,
+                               const RenderScene& scene);
+    void renderPlanarNormalPass(gfx::Encoder& encoder, bgfx::ViewId view,
+                                gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                                const SortedSprites& sortedSprites, const PlanarLightRun& run);
+    void renderPlanarShadowPass(gfx::Encoder& encoder, bgfx::ViewId view,
+                                gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                                const PlanarLight& light, const std::vector<std::uint32_t>& casterIndices,
+                                float coverageScale = 1.0f, bool volumeShadow = false);
+    void renderPlanarLightVolumePass(gfx::Encoder& encoder, bgfx::ViewId view,
+                                     gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                                     const std::vector<std::uint32_t>& lightIndices,
+                                     const std::vector<gfx::TextureHandle>& shadowTextures);
+    void renderPlanarLightPass(gfx::Encoder& encoder, bgfx::ViewId view,
+                               gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
+                               const PlanarLightStylePass& stylePass, gfx::TextureHandle normalTexture,
+                               const std::vector<std::uint32_t>& shadowLightIndices,
+                               const std::vector<gfx::TextureHandle>& shadowTextures);
+    void addSpritePass(RenderGraph& graph, const FramePassResources& resources, const RenderScene& scene);
+    void renderSpritePass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
+                          const RenderScene& scene, gfx::TextureHandle sceneDepth,
+                          const PlanarLightFrame* planarFrame = nullptr,
+                          const std::vector<std::array<gfx::TextureHandle, kMaxPlanarLightStyles>>* styleTextures =
+                              nullptr);
     void ensureVfx(const RenderScene& scene);
     void releaseVfx();
     void updateVfx(const RenderScene& scene, float deltaSeconds);
     void addVfxSimulationPass(RenderGraph& graph);
-    void addVfxOutputPass(RenderGraph& graph, const FramePassResources& resources,
-                          ::vfx::Effect* effect = nullptr, const char* passName = nullptr,
-                          std::uint32_t batchIndex = 0xffffffffu);
+    void addVfxOutputPass(RenderGraph& graph, const FramePassResources& resources, ::vfx::Effect* effect = nullptr,
+                          const char* passName = nullptr, std::uint32_t batchIndex = 0xffffffffu, float bandMin = 0.0f,
+                          float bandMax = 0.0f, bool particleBand = false);
     void addVfxMotionVectorsPass(RenderGraph& graph, const FramePassResources& resources);
     void addTransparentFramePasses(RenderGraph& graph, const RenderScene& scene,
                                   FramePassResources& resources, bool vfxVisible);
@@ -622,6 +792,7 @@ class ForwardRenderer {
     void addDebugLightmapPass(RenderGraph& graph, RenderGraphTextureHandle color, RenderGraphTextureHandle depth,
                               const RenderScene& scene);
     void addDebugGBufferPass(RenderGraph& graph, const FramePassResources& resources, DebugDisplayMode debugMode);
+    void addExternalVideoPass(RenderGraph& graph, const FramePassResources& resources);
     void addPresentationPass(RenderGraph& graph, const FramePassResources& resources,
                              RenderGraphTextureHandle presentationColor, DebugDisplayMode debugMode,
                              RenderGraphTextureHandle bloomColor = {}, RenderGraphTextureHandle taaHistory = {},
@@ -643,7 +814,7 @@ class ForwardRenderer {
                                        gfx::FrameBufferHandle frameBuffer, const RenderScene& scene);
     void renderTransparentDepthPrepass(gfx::Encoder& encoder, bgfx::ViewId view,
                                        gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
-                                       const DrawList& list);
+                                       const DrawList& list, bool writeRefractiveStencil = false);
     void renderTransparentMotionVectors(gfx::Encoder& encoder, bgfx::ViewId view,
                                         gfx::FrameBufferHandle frameBuffer, const RenderScene& scene,
                                         bool objectMotion);
@@ -722,7 +893,8 @@ class ForwardRenderer {
                            const RenderScene& scene, bool transparent, bool forwardOnly,
                            gfx::TextureHandle contactShadow, gfx::TextureHandle sceneDepth,
                            gfx::TextureHandle refractionSource, bool gpuDriven,
-                           const DrawList* listOverride = nullptr);
+                           const DrawList* listOverride = nullptr,
+                           TransparentPassRoute transparentRoute = TransparentPassRoute::None);
     void renderWireframePass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                              const RenderScene& scene);
     void renderDebugMaterialPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
@@ -799,6 +971,37 @@ class ForwardRenderer {
     gfx::UniformHandle m_refractionSourceDepthSampler;
     gfx::UniformHandle m_refractionPreColorSampler;
     gfx::UniformHandle m_bakedGICompositeModeUniform;
+    gfx::UniformHandle m_waterParamsUniform;
+    gfx::UniformHandle m_waterExtinctionUniform;
+    gfx::UniformHandle m_waterScatteringUniform;
+    gfx::UniformHandle m_waterSurfaceUniform;
+    gfx::UniformHandle m_waterSurfaceColorUniform;
+    gfx::UniformHandle m_waterSurfaceWaveUniform;
+    gfx::UniformHandle m_waterSurfaceRefractionUniform;
+    gfx::UniformHandle m_waterSurfaceFadeUniform;
+    gfx::UniformHandle m_waterWindUniform;
+    gfx::UniformHandle m_waterCausticsUniform;
+    gfx::UniformHandle m_waterFoamUniform;
+    gfx::UniformHandle m_waterFoamColorUniform;
+    gfx::UniformHandle m_waterFoam2Uniform;
+    gfx::UniformHandle m_waterFoamSampler;
+    gfx::TextureHandle m_waterFoamTexture;
+    gfx::TextureHandle m_waterFoamFallback;
+    int m_waterFoamImageIndex = -1;
+    uint64_t m_waterFoamImageRevision = 0;
+    gfx::UniformHandle m_waterFoamMaskUniform;
+    gfx::UniformHandle m_waterFoamMaskSampler;
+    gfx::TextureHandle m_waterFoamMaskTexture;
+    gfx::TextureHandle m_waterFoamMaskFallback;
+    int m_waterFoamMaskImageIndex = -1;
+    uint64_t m_waterFoamMaskImageRevision = 0;
+    gfx::UniformHandle m_waterMaskUniform;
+    gfx::UniformHandle m_waterMaskRemapUniform;
+    gfx::UniformHandle m_waterMaskSampler;
+    gfx::TextureHandle m_waterMaskTexture;
+    gfx::TextureHandle m_waterMaskFallback;
+    int m_waterMaskImageIndex = -1;
+    uint64_t m_waterMaskImageRevision = 0;
     gfx::TextureHandle m_bakedIndirectFallback;
     gfx::UniformHandle m_ssgiSampler;
     gfx::UniformHandle m_ssgiRawSampler;
@@ -836,6 +1039,22 @@ class ForwardRenderer {
     gfx::TextureHandle m_shadowMomentSatFallback;
     gfx::UniformHandle m_contactShadowSampler;
     gfx::UniformHandle m_depthSourceSampler;
+    std::array<gfx::UniformHandle, kMaxSpriteSecondaryTextures> m_spriteSecondarySamplers{};
+    gfx::UniformHandle m_planarColorUniform;
+    gfx::UniformHandle m_planarParamsUniform;
+    gfx::UniformHandle m_planarPointUniform;
+    gfx::UniformHandle m_planarPositionUniform;
+    gfx::UniformHandle m_planarNormalParamsUniform;
+    gfx::UniformHandle m_planarNormalSampler;
+    gfx::UniformHandle m_planarCookieUniform;
+    gfx::UniformHandle m_planarCookieParamsUniform;
+    gfx::UniformHandle m_planarCookieSampler;
+    gfx::UniformHandle m_planarShadowParamsUniform;
+    gfx::UniformHandle m_planarShadowSampler;
+    gfx::UniformHandle m_planarModelUniform;
+    gfx::UniformHandle m_planarWorldToLightUniform;
+    std::array<gfx::UniformHandle, kMaxPlanarLightStyles> m_planarStyleSamplers{};
+    std::array<gfx::UniformHandle, kMaxPlanarLightStyles> m_planarStyleUniforms{};
     gfx::UniformHandle m_normalSampler;
     gfx::UniformHandle m_motionVectorSampler;
     gfx::UniformHandle m_depthPyramidSampler;
@@ -843,6 +1062,10 @@ class ForwardRenderer {
     gfx::UniformHandle m_shadowAtlasSampler;
     gfx::UniformHandle m_fogSourceSampler;
     gfx::UniformHandle m_fogHistorySampler;
+    gfx::UniformHandle m_fogVBufferSampler;
+    gfx::UniformHandle m_fogVBufferDensitySampler;
+    gfx::UniformHandle m_fogVBufferLightCountSampler;
+    gfx::UniformHandle m_fogVBufferHistorySampler;
     gfx::UniformHandle m_fogLowResSampler;
     std::array<gfx::UniformHandle, kMaxLocalFogMasks> m_fogMaskSamplers{};
     std::array<gfx::TextureHandle, kMaxLocalFogMasks> m_fogMaskTextures{};
@@ -871,6 +1094,8 @@ class ForwardRenderer {
     DrawList m_transparentDrawList;
     DrawList m_transparentPreRefractionDrawList;
     DrawList m_transparentRefractionDrawList;
+    DrawList m_distortionDrawList;
+    bool m_transparentRefractionHasRefractive = false;
     DrawList m_transparentBackfaceDrawList;
     DrawList m_shadowDrawList;
     DrawList m_shadowStaticDrawList;
@@ -885,9 +1110,12 @@ class ForwardRenderer {
     DrawList m_wireframeDrawList;
     ViewState m_viewState;
     Camera m_camera;
+    ExternalVideoPassCallback m_externalVideoPassCallback;
     Vec3 m_cameraPosition{0.0f, 0.0f, 0.0f};
     Vec3 m_cameraForward{0.0f, 0.0f, -1.0f};
+    Vec3 m_sceneHalfExtent{0.0f, 0.0f, 0.0f};
     Vec3 m_ambientColor{0.08f, 0.09f, 0.11f};
+    Vec4 m_clearColor{0.0627f, 0.0627f, 0.0941f, 1.0f};
     LightBuilder m_lightBuilder;
     CookieAtlas m_cookieAtlas;
     uint64_t m_cookieAtlasUploadHash = 0;
@@ -899,10 +1127,47 @@ class ForwardRenderer {
     ShadowSettings m_shadowSettings;
     SkyManager m_skyManager;
     ProbeManager m_probeManager;
+    bool m_probeCaptureEnabled = true;
+    bool m_probeGpuConvolveEnabled = true;
+    bool m_dumpProbes = false;
+    bool m_dumpFog = false;
+    bool m_dumpFogLogged = false;
+    bool m_probeCaptureScheduled = false;
+    bool m_probeCapturePending = false;
+    bool m_captureActive = false;
+    bool m_probeCaptureInFlight = false;
+    std::size_t m_probeCaptureNextFace = 0;
+    std::size_t m_probeCaptureTotalFaces = 0;
+    float m_probeCaptureNearClip = 0.05f;
+    float m_probeCaptureFarClip = 100.0f;
+    bool m_probeCaptureSavedJitter = true;
+    float m_probeCaptureSavedScale = 1.0f;
+    ColorBufferFormat m_probeCaptureSavedColorFormat = ColorBufferFormat::R11G11B10F;
+    Camera m_captureCamera;
+    std::size_t m_captureFaceIndex = 0;
+    std::size_t m_captureProbeCount = 0;
+    uint32_t m_probeCaptureReadbackFrame = 0;
+    std::vector<std::pair<std::size_t, ReflectionProbe>> m_probeCaptureRequests;
+    gfx::TextureHandle m_probeCaptureAtlas;
+    gfx::TextureHandle m_probeCaptureReadback;
+    gfx::TextureHandle m_probeCaptureKeepalive;
+    gfx::UniformHandle m_probeCaptureAtlasSampler;
+    gfx::UniformHandle m_probeConvolveParams;
+    gfx::UniformHandle m_probeConvolveInfo;
+    gfx::TextureHandle m_captureColorTexture;
+    std::vector<uint16_t> m_probeCaptureHalfData;
     PipelineSettings m_pipelineSettings;
     FrameSettings m_frameSettings;
     PostProcessSettings m_postProcessSettings;
     PostProcessChain m_postProcessChain;
+    VolumeManager m_volumeManager;
+    std::unordered_map<uint32_t, std::unique_ptr<CameraVolumeState>> m_cameraVolumeStates;
+    uint32_t m_cameraIndex = 0;
+    PostProcessSettings m_defaultPostProcessSettings;
+    uint32_t m_volumeLayerMask = 0xffffffffu;
+    Vec3 m_volumeTrigger{0.0f, 0.0f, 0.0f};
+    bool m_volumesEnabled = true;
+    bool m_hasVolumeTrigger = false;
     SsaoSettings m_ssaoSettings;
     SsrSettings m_ssrSettings;
     SsgiSettings m_ssgiSettings;
@@ -911,6 +1176,7 @@ class ForwardRenderer {
     int m_debugLightClusterSlice = -1;
     bool m_debugLightmapMask = false;
     mutable bool m_formatWarningLogged = false;
+    bool m_cameraIndexWarningLogged = false;
     bool m_shadowsEnabled = true;
     bool m_lightClusterEnabled = true;
     bool m_gpuLightListEnabled = false;
@@ -972,6 +1238,8 @@ class ForwardRenderer {
     uint32_t m_litLightFlags = 0;
     uint32_t m_usedLitVariantMask = 0;
     bool m_volumetricFogActive = false;
+    bool m_waterActive = false;
+    bool m_waterWarningLogged = false;
     uint32_t m_volumetricFogSteps = 0;
     uint16_t m_volumetricFogWidth = 0;
     uint16_t m_volumetricFogHeight = 0;
@@ -1001,6 +1269,41 @@ class ForwardRenderer {
     bool m_contactShadowLogged = false;
     bool m_volumetricFogLogged = false;
     bool m_localFogVolumeWarningLogged = false;
+    gfx::TextureHandle m_fogVBuffer{};
+    gfx::TextureHandle m_fogVBufferLighting{};
+    gfx::TextureHandle m_fogVBufferLightCount{};
+    gfx::TextureHandle m_fogVBufferLightingFiltered{};
+    gfx::TextureHandle m_fogVBufferLightingFilteredHistory{};
+    uint32_t m_fogVBufferWidth = 0;
+    uint32_t m_fogVBufferHeight = 0;
+    uint32_t m_fogVBufferDepth = 0;
+    float m_fogVBufferDepthExtent = 0.0f;
+    bool m_fogVBufferDepthLog = false;
+    bool m_fogVBufferTemporalEnabled = false;
+    uint64_t m_fogVBufferBytes = 0;
+    bool m_fogVBufferActive = false;
+    bool m_fogVBufferWarningLogged = false;
+    bool m_fogVBufferVoxelizationLogged = false;
+    bool m_fogVBufferLightingLogged = false;
+    bool m_fogVBufferLightingFilteringActive = false;
+    bool m_fogVBufferLightingFilteringLogged = false;
+    bool m_fogVBufferFilteredHistoryValid = false;
+    bool m_fogVBufferDebugRequested = false;
+    int m_fogVBufferDebugSlice = -1;
+    bool m_fogVBufferDebugLogged = false;
+    bool m_fogVBufferReadbackPending = false;
+    uint32_t m_fogVBufferReadbackFrame = 0;
+    gfx::TextureHandle m_fogVBufferReadbackTexture{};
+    gfx::TextureHandle m_fogVBufferLightingReadbackTexture{};
+    std::vector<uint16_t> m_fogVBufferReadbackData;
+    std::vector<uint16_t> m_fogVBufferLightingReadbackData;
+    bool m_fogVBufferLightingReadbackPending = false;
+    uint32_t m_fogVBufferLightingReadbackFrame = 0;
+    std::vector<LocalFogVolume> m_lastLocalFogVolumes;
+    Vec4 m_fogVBufferDebugCpu{};
+    Vec4 m_fogVBufferLightingDebugCpu{};
+    bool m_fogVBufferLightingDebugComparable = false;
+    float m_fogVBufferDebugDistance = 0.0f;
     std::array<gfx::TextureHandle, 2> m_fogHistoryTextures{};
     uint16_t m_fogHistoryWidth = 0;
     uint16_t m_fogHistoryHeight = 0;
@@ -1041,6 +1344,8 @@ class ForwardRenderer {
     uint16_t m_width = 0;
     uint16_t m_height = 0;
     uint16_t m_depthPyramidMipCount = 1;
+    uint8_t m_colorPyramidMipCount = 1;
+    uint8_t m_refractionColorPyramidMipCount = 1;
     bool m_depthPyramidComputeActive = false;
     bool m_depthPyramidComputeWarningLogged = false;
     bool m_depthPyramidFormatWarningLogged = false;
@@ -1067,6 +1372,17 @@ class ForwardRenderer {
     gfx::UniformHandle m_gpuDrivenCullModeUniform;
     gfx::UniformHandle m_gpuSortParamsUniform;
     gfx::UniformHandle m_bindlessMaterialUniform;
+    gfx::TextureHandle m_vtFeedback;
+    gfx::TextureHandle m_vtFeedbackSecondary;
+    gfx::TextureHandle m_vtFeedbackTertiary;
+    gfx::TextureHandle m_vtFeedbackReadback;
+    std::vector<uint8_t> m_vtFeedbackReadbackData;
+    uint16_t m_vtFeedbackWidth = 0;
+    uint16_t m_vtFeedbackHeight = 0;
+    uint32_t m_vtFeedbackSubmitFrame = 0;
+    uint32_t m_vtFeedbackLastSubmitFrame = 0;
+    bool m_vtFeedbackReadbackPending = false;
+    bool m_vtFeedbackLogged = false;
     uint32_t m_frameIndex = 0;
     bool m_hasLastRenderTime = false;
     bool m_valid = false;
@@ -1085,6 +1401,8 @@ class ForwardRenderer {
     std::unique_ptr<hbg::vfxbridge::HbgVfxBackend> m_vfxBackend;
     std::unique_ptr<::vfx::Runtime> m_vfxRuntime;
     std::vector<VfxInstanceRuntime> m_vfxInstanceRuntimes;
+    std::unordered_map<std::string, std::shared_ptr<const ::vfx::Asset>> m_vfxAssetCache;
+    std::uint64_t m_nextVfxHandle = 1;
     std::vector<std::unique_ptr<DrawList>> m_vfxTransparentSegments;
 };
 

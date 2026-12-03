@@ -44,8 +44,12 @@ ShaderPassMask defaultShaderPassMask(const asset::Material& material) {
     }
 
     if (material.type == asset::MaterialType::Unlit) {
-        mask |= shaderPassMask(ShaderPass::ForwardOnly) | shaderPassMask(ShaderPass::DepthForwardOnly);
-        if (transparent) {
+        const bool distortion = transparent && !material.hasGraphShader() && material.distortionEnabled &&
+                                material.distortionTexture.valid();
+        if (!distortion || !material.distortionOnly) {
+            mask |= shaderPassMask(ShaderPass::ForwardOnly) | shaderPassMask(ShaderPass::DepthForwardOnly);
+        }
+        if (distortion) {
             mask |= shaderPassMask(ShaderPass::DistortionVectors);
         }
         return mask;

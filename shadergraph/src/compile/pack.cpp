@@ -186,6 +186,9 @@ bool packSgb(const PackInput& input, std::vector<std::uint8_t>& output, std::str
         if (property.isHDR) {
             propertyFlags |= 4u;
         }
+        if (property.virtualTextureLayer) {
+            propertyFlags |= 8u;
+        }
         appendU8(properties, propertyFlags);
         appendU8(properties, property.defaultType);
         const std::vector<float> values = valueFloats(property.defaultValue);
@@ -330,6 +333,13 @@ bool packSgb(const PackInput& input, std::vector<std::uint8_t>& output, std::str
     const std::string metaText = metaJson.dump();
     meta.insert(meta.end(), metaText.begin(), metaText.end());
 
+    Bytes virtualTextureStacks;
+    appendU32(virtualTextureStacks,
+              static_cast<std::uint32_t>(input.virtualTextureStacks.size()));
+    for (const VirtualTextureStackInfo& stack : input.virtualTextureStacks) {
+        appendU16(virtualTextureStacks, stack.layerMask);
+    }
+
     struct Section {
         std::uint32_t kind;
         Bytes data;
@@ -342,6 +352,9 @@ bool packSgb(const PackInput& input, std::vector<std::uint8_t>& output, std::str
     sections.push_back({5, std::move(variants)});
     sections.push_back({6, std::move(passes)});
     sections.push_back({7, std::move(blobs)});
+    if (!input.virtualTextureStacks.empty()) {
+        sections.push_back({10, std::move(virtualTextureStacks)});
+    }
     if (input.keepHlsl && !input.hlsl.empty()) {
         Bytes hlsl;
         hlsl.insert(hlsl.end(), input.hlsl.begin(), input.hlsl.end());

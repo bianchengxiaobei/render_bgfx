@@ -1,4 +1,4 @@
-﻿#include "vfx/attribute_layout.h"
+#include "vfx/attribute_layout.h"
 
 #include <algorithm>
 #include <bit>
@@ -101,6 +101,28 @@ std::string storeExpression(const AttributeLayoutEntry& entry, std::uint32_t bas
     return expression;
 }
 
+bool graphUsesFlipbook(const Graph& graph) {
+    for (const SystemDesc& system : graph.systems) {
+        for (const OutputDesc& output : system.outputs) {
+            if (output.uvMode == UVMode::Flipbook) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool graphUsesFlipbookBlend(const Graph& graph) {
+    for (const SystemDesc& system : graph.systems) {
+        for (const OutputDesc& output : system.outputs) {
+            if (output.uvMode == UVMode::Flipbook && output.flipbookBlend) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 std::uint32_t alignAttributeCapacity(std::uint32_t requestedCapacity) noexcept {
@@ -113,7 +135,8 @@ std::uint32_t alignAttributeCapacity(std::uint32_t requestedCapacity) noexcept {
 }
 
 bool AttributeSet::add(const AttributeDesc& attribute) {
-    if (find(attribute.name) != nullptr || findBuiltInAttribute(attribute.name) != nullptr) {
+    if (find(attribute.name) != nullptr || findBuiltInAttribute(attribute.name) != nullptr ||
+        attribute.name == kTexIndexAttribute || attribute.name == kTexIndexBlendAttribute) {
         return false;
     }
     attributes.push_back(attribute);
@@ -129,10 +152,40 @@ const AttributeDesc* AttributeSet::find(std::string_view name) const noexcept {
 }
 
 AttributeSet defaultAttributeSet(const Graph& graph) {
+    std::uint32_t maxRibbonSegments = 0u;
+    for (const SystemDesc& system : graph.systems) {
+        for (const OutputDesc& output : system.outputs) {
+            if (output.type == OutputType::Ribbon) {
+                maxRibbonSegments = std::max(maxRibbonSegments, output.ribbonSegments);
+            }
+        }
+    }
+
+    const bool usesFlipbook = graphUsesFlipbook(graph);
+    const bool usesFlipbookBlend = graphUsesFlipbookBlend(graph);
     AttributeSet set;
-    set.attributes.reserve(builtInAttributes().size() + graph.attributes.size());
+    set.attributes.reserve(builtInAttributes().size() + graph.attributes.size() +
+                           (maxRibbonSegments > 0u ? ribbonHistoryCount(maxRibbonSegments) : 0u) +
+                           (usesFlipbook ? 1u : 0u) +
+                           (usesFlipbookBlend ? 1u : 0u));
     for (const AttributeDesc& attribute : builtInAttributes()) {
         set.attributes.push_back(attribute);
+    }
+    if (maxRibbonSegments > 0u) {
+        for (std::uint32_t index = 0u; index < ribbonHistoryCount(maxRibbonSegments); ++index) {
+            set.attributes.push_back(AttributeDesc{
+                ribbonHistoryAttributeName(index), AttributeType::Float3, {}, {}});
+        }
+    }
+    if (usesFlipbook) {
+        set.attributes.push_back(
+            AttributeDesc{std::string(kTexIndexAttribute), AttributeType::Float, {}, {}});
+    }
+    if (usesFlipbookBlend) {
+        set.attributes.push_back(AttributeDesc{std::string(kTexIndexBlendAttribute),
+                                               AttributeType::Float,
+                                               {1.0f, 0.0f, 0.0f, 0.0f},
+                                               {}});
     }
     for (const AttributeDesc& attribute : graph.attributes) {
         set.attributes.push_back(attribute);

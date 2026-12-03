@@ -6,6 +6,7 @@
 #include "app/sg_spike.h"
 #include "render/vfx/vfx_reference.h"
 #include "render/vfx/vfx_spike.h"
+#include "render/volume/volume_profile_io.h"
 #include "asset/animation.h"
 #include "asset/scene_loader.h"
 #include "core/log.h"
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -61,6 +63,30 @@ std::filesystem::path compilePath(const std::string& cli, const char* environmen
         return value;
     }
     return fallback;
+}
+
+render::VolumeDefaultProfiles loadVolumeDefaultProfiles(const AppOptions& options, std::string& error) {
+    render::VolumeDefaultProfiles profiles;
+    if (!options.volumeDefaultProfilePath.empty()) {
+        profiles.global = render::loadVolumeProfile(options.volumeDefaultProfilePath, error);
+        if (profiles.global == nullptr) {
+            return {};
+        }
+    }
+    if (!options.volumeQualityProfilePath.empty()) {
+        profiles.quality = render::loadVolumeProfile(options.volumeQualityProfilePath, error);
+        if (profiles.quality == nullptr) {
+            return {};
+        }
+    }
+    for (const std::string& path : options.volumeCustomProfilePaths) {
+        std::shared_ptr<render::VolumeProfile> profile = render::loadVolumeProfile(path, error);
+        if (profile == nullptr) {
+            return {};
+        }
+        profiles.custom.push_back(std::move(profile));
+    }
+    return profiles;
 }
 
 VfxEditorCompileOptions editorCompileOptions(const AppOptions& options) {
@@ -190,6 +216,14 @@ int Application::run(const AppOptions& options) {
         return ok ? 0 : 1;
     }
 
+    std::string volumeProfileError;
+    render::VolumeDefaultProfiles volumeDefaults = loadVolumeDefaultProfiles(options, volumeProfileError);
+    if (!volumeProfileError.empty()) {
+        HBG_LOGE("volume default profile: {}", volumeProfileError);
+        shutdown();
+        return 1;
+    }
+
     if (!options.renderTestPath.empty()) {
         const bool ok = runRenderTest(
             m_device.resources(), options.renderTestPath, static_cast<uint16_t>(m_window.width()),
@@ -199,7 +233,11 @@ int Application::run(const AppOptions& options) {
             !options.disableShadows, options.clusterStatsReadback, m_pipelineSettings, m_frameSettings,
             m_shadowSettings, m_ssaoSettings, m_ssrSettings, m_ssgiSettings, m_postProcessProfile,
             m_volumetricFogSettings, options.renderScale, options.dynamicResolutionSettings, options.skyPath,
-            options.skyIntensity, options.skyRotation, options.resizeTest);
+            options.skyIntensity, options.skyRotation, options.resizeTest, options.volumesEnabled,
+            options.volumeLayerMask, options.hasVolumeTrigger, options.volumeTrigger, options.dumpVolumeStack,
+            options.cameraIndex, volumeDefaults, options.probeCapture.value_or(true),
+            options.probeGpuConvolve.value_or(true), options.dumpProbes, options.fogVBufferDebugReadback,
+            options.fogVBufferDebugSlice, options.dumpFog);
         shutdown();
         return ok ? 0 : 1;
     }
@@ -241,6 +279,16 @@ int Application::run(const AppOptions& options) {
         m_dynamicResolutionScale = options.renderScale;
         m_forwardRenderer.setLightClusterEnabled(!options.disableLightCluster);
         m_forwardRenderer.setPostProcessProfile(m_postProcessProfile);
+        m_forwardRenderer.setCameraIndex(options.cameraIndex);
+        m_forwardRenderer.setVolumeDefaultProfiles(std::move(volumeDefaults));
+        if (m_scene != nullptr) {
+            m_forwardRenderer.setVolumes(m_scene->volumes, options.volumeLayerMask);
+        }
+        m_forwardRenderer.setVolumesEnabled(options.volumesEnabled);
+        if (options.hasVolumeTrigger) {
+            m_forwardRenderer.setVolumeTrigger(options.volumeTrigger);
+        }
+        m_dumpVolumeStack = options.dumpVolumeStack;
         m_forwardRenderer.setVolumetricFogSettings(m_volumetricFogSettings);
     }
 
@@ -585,6 +633,18 @@ bool Application::loadSettings(const AppOptions& options) {
              m_volumetricFogSettings.punctualShadows ? "true" : "false",
              m_volumetricFogSettings.maxPunctualLights,
              m_volumetricFogSettings.localVolumes ? "true" : "false");
+    HBG_LOGI("fog vbuffer: enabled={} resolution={}x{}x{} depth={} depth_extent={:.2f} max_lights={} "
+             "filtering={} temporal={} history_weight={:.2f} multiple_scattering={} fallback_screen_space={} "
+             "bytes={}",
+             m_volumetricFogSettings.vBuffer ? "true" : "false", m_volumetricFogSettings.vBufferWidth,
+             m_volumetricFogSettings.vBufferHeight, m_volumetricFogSettings.vBufferDepth,
+             render::vBufferDepthDistributionName(m_volumetricFogSettings.vBufferDepthDistribution),
+             m_volumetricFogSettings.vBufferDepthExtent, m_volumetricFogSettings.vBufferMaxLights,
+             m_volumetricFogSettings.vBufferFiltering ? "true" : "false",
+             m_volumetricFogSettings.vBufferTemporal ? "true" : "false", m_volumetricFogSettings.vBufferHistoryWeight,
+             m_volumetricFogSettings.vBufferMultipleScattering ? "true" : "false",
+             m_volumetricFogSettings.vBufferFallbackScreenSpace ? "true" : "false",
+             m_volumetricFogSettings.vBufferBytes());
 
     if (options.litShaderMode) {
         m_frameSettings.setLitShaderMode(*options.litShaderMode);
@@ -633,6 +693,18 @@ bool Application::loadSettings(const AppOptions& options) {
     if (options.reflectionProbes) {
         m_frameSettings.setEnabled(render::FrameSettingsField::ReflectionProbe, *options.reflectionProbes);
     }
+    if (options.probeCapture) {
+        m_forwardRenderer.setProbeCaptureEnabled(*options.probeCapture);
+    }
+    if (options.probeGpuConvolve) {
+        m_forwardRenderer.setProbeGpuConvolveEnabled(*options.probeGpuConvolve);
+    }
+    if (options.dumpProbes) {
+        m_forwardRenderer.setDumpProbes(true);
+    }
+    if (options.dumpFog) {
+        m_forwardRenderer.setDumpFog(true);
+    }
     if (options.vfx) {
         m_pipelineSettings.supportVFX = *options.vfx;
     } else if (!options.vfxEditorPath.empty()) {
@@ -643,6 +715,9 @@ bool Application::loadSettings(const AppOptions& options) {
     }
     if (options.vfxTransparentSort) {
         m_pipelineSettings.supportVFXTransparentSort = true;
+    }
+    if (options.vfxParticleSort) {
+        m_pipelineSettings.supportVFXTransparentParticleSort = true;
     }
     if (options.vfxInstanceBatchSize) {
         m_pipelineSettings.vfxInstanceBatchSize = *options.vfxInstanceBatchSize;
@@ -668,6 +743,13 @@ bool Application::loadSettings(const AppOptions& options) {
     if (options.transparentBackface) {
         m_pipelineSettings.supportTransparentBackface = *options.transparentBackface;
     }
+    if (options.distortion) {
+        m_pipelineSettings.supportDistortion = *options.distortion;
+        m_frameSettings.setEnabled(render::FrameSettingsField::Distortion, *options.distortion);
+    }
+    if (options.roughDistortion) {
+        m_frameSettings.setEnabled(render::FrameSettingsField::RoughDistortion, *options.roughDistortion);
+    }
     if (options.transparentPrepass) {
         m_pipelineSettings.supportTransparentDepthPrepass = *options.transparentPrepass;
         m_frameSettings.setEnabled(render::FrameSettingsField::TransparentPrepass, *options.transparentPrepass);
@@ -676,11 +758,24 @@ bool Application::loadSettings(const AppOptions& options) {
         m_pipelineSettings.supportTransparentRefraction = *options.transparentRefraction;
         m_frameSettings.setEnabled(render::FrameSettingsField::Refraction, *options.transparentRefraction);
     }
+    if (options.perPixelRefractionSorting) {
+        m_pipelineSettings.supportPerPixelRefractionSorting = *options.perPixelRefractionSorting;
+    }
     if (options.refractionDepthRejection) {
         m_pipelineSettings.supportRefractionDepthRejection = *options.refractionDepthRejection;
     }
     if (options.refractionRoughness) {
         m_pipelineSettings.supportRefractionRoughness = *options.refractionRoughness;
+    }
+    if (options.refractionProxyRaycast) {
+        m_pipelineSettings.supportRefractionProxyRaycast = *options.refractionProxyRaycast;
+    }
+    if (options.water) {
+        m_pipelineSettings.supportWater = *options.water;
+        m_frameSettings.setEnabled(render::FrameSettingsField::Water, *options.water);
+        if (*options.water) {
+            m_frameSettings.setEnabled(render::FrameSettingsField::Refraction, true);
+        }
     }
     if (options.lightListFeatureFlags) {
         m_pipelineSettings.supportLightListFeatureFlags = *options.lightListFeatureFlags;
@@ -835,6 +930,18 @@ void Application::frame(const WindowInput& input, double deltaSeconds, bool fina
         const float animationTime = m_animationTime.value_or(m_time);
         asset::applyAnimation(*m_scene, animationTime);
         m_forwardRenderer.render(*m_scene, width, height, animationTime);
+        if (m_dumpVolumeStack && !m_volumeStackDumped) {
+            m_volumeStackDumped = true;
+            const render::VolumeUpdateStats& stats = m_forwardRenderer.volumeStats();
+            const render::PostProcessSettings& post = m_forwardRenderer.postProcessSettings();
+            HBG_LOGI("volume stack: sceneVolumes={} evaluated={} applied={} top='{}' priority={}",
+                     m_forwardRenderer.volumeCount(), stats.evaluatedVolumes, stats.appliedVolumes,
+                     stats.highestPriorityName, stats.highestPriority);
+            HBG_LOGI("  exposure={} tonemap={} bloom={} (intensity={:.3f}) grading={} taa={} dof={} motionBlur={} fxaa={}",
+                     render::exposureModeName(post.exposureMode), render::tonemappingModeName(post.tonemapping),
+                     post.bloom.active(), post.bloom.intensity, post.colorGrading.enabled, post.taa.enabled,
+                     post.depthOfField.enabled, post.motionBlur.enabled, post.fxaa.enabled);
+        }
         if (!m_debugUi.valid() || !m_debugUi.settings().freezeTime) {
             m_time += static_cast<float>(deltaSeconds);
         }

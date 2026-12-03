@@ -16,7 +16,9 @@ constexpr uint32_t kKeywordsSection = 4;
 constexpr uint32_t kVariantsSection = 5;
 constexpr uint32_t kPassesSection = 6;
 constexpr uint32_t kBlobsSection = 7;
+constexpr uint32_t kVirtualTextureStacksSection = 10;
 constexpr int kMaxGraphTextureStage = 4;
+constexpr uint32_t kMaxVirtualTextureLayers = 16;
 
 struct Section {
     uint64_t offset = 0;
@@ -247,6 +249,7 @@ void Asset::reset() {
     m_keywords.clear();
     m_passes.clear();
     m_variants.clear();
+    m_virtualTextureStacks.clear();
     m_groups.clear();
     m_target.clear();
     m_contentHash = 0;
@@ -330,8 +333,8 @@ bool Asset::parseBytes(std::string* error) {
         return false;
     }
 
-    std::array<Section, 8> sections{};
-    std::array<bool, 8> present{};
+    std::array<Section, 11> sections{};
+    std::array<bool, 11> present{};
     for (uint32_t index = 0; index < sectionCount; ++index) {
         const uint8_t* entry = data + 28 + static_cast<std::size_t>(index) * 20;
         const uint32_t kind = readU32(entry);
@@ -406,6 +409,7 @@ bool Asset::parseBytes(std::string* error) {
             property.kind = propertyKindFromPacked(packedType);
             property.useTilingAndOffset = (flags & 2u) != 0;
             property.isHDR = (flags & 4u) != 0;
+            property.virtualTextureLayer = (flags & 8u) != 0;
             if (packedDefaultType >
                 static_cast<uint8_t>(TextureDefaultType::Red)) {
                 if (error != nullptr) {
@@ -467,10 +471,52 @@ bool Asset::parseBytes(std::string* error) {
                 return false;
             }
             (void)defaultTextureIndex;
-            if (isTextureKind(property.kind)) {
+            if (property.virtualTextureLayer) {
+                if (property.kind != PropertyKind::Texture2D) {
+                    if (error != nullptr) {
+                        *error = "virtual texture layer must be a Texture2D property";
+                    }
+                    return false;
+                }
+                property.samplerStage = -1;
+            } else if (isTextureKind(property.kind)) {
                 property.samplerStage = samplerStage++;
             }
             m_properties.push_back(std::move(property));
+        }
+    }
+
+    if (present[kVirtualTextureStacksSection]) {
+        uint32_t textureLayerCount = 0;
+        for (const PropertyDesc& property : m_properties) {
+            if (isTextureKind(property.kind)) {
+                ++textureLayerCount;
+            }
+        }
+        const Section& section = sections[kVirtualTextureStacksSection];
+        Reader reader{data + section.offset, static_cast<uint32_t>(section.size)};
+        uint32_t count = 0;
+        if (!reader.u32(count) || count > kMaxVirtualTextureLayers) {
+            if (error != nullptr) {
+                *error = "invalid virtual texture stack count";
+            }
+            return false;
+        }
+        const uint32_t layerLimit =
+            textureLayerCount >= kMaxVirtualTextureLayers
+                ? (1u << kMaxVirtualTextureLayers)
+                : (1u << textureLayerCount);
+        m_virtualTextureStacks.reserve(count);
+        for (uint32_t index = 0; index < count; ++index) {
+            VirtualTextureStackDesc stack;
+            if (!reader.u16(stack.layerMask) || stack.layerMask == 0u ||
+                stack.layerMask >= layerLimit) {
+                if (error != nullptr) {
+                    *error = "invalid virtual texture stack layer mask";
+                }
+                return false;
+            }
+            m_virtualTextureStacks.push_back(stack);
         }
     }
 

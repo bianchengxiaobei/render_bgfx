@@ -62,6 +62,10 @@ struct Material {
     AlphaMode alphaMode = AlphaMode::Opaque;
     bool doubleSided = false;
     bool transparentBackface = false;
+    bool distortionEnabled = false;
+    bool distortionOnly = false;
+    bool distortionDepthTest = true;
+    int distortionBlendMode = 0;
     uint32_t features = MaterialFeatureNone;
     int renderQueue = kRenderQueueOpaque;
 
@@ -79,6 +83,7 @@ struct Material {
     TextureRef normalTexture;
     TextureRef occlusionTexture;
     TextureRef emissiveTexture;
+    TextureRef distortionTexture;
 
     std::string diffusionProfile;
     bool maskMapPacked = true;
@@ -102,6 +107,12 @@ struct Material {
     float anisotropy = 0.0f;
     float anisotropyRotation = 0.0f;
     float subsurfaceMask = 0.0f;
+    float distortionScale = 1.0f;
+    float distortionVectorScale = 2.0f;
+    float distortionVectorBias = -1.0f;
+    float distortionBlurScale = 1.0f;
+    float distortionBlurRemapMin = 0.0f;
+    float distortionBlurRemapMax = 1.0f;
 };
 
 struct MaterialKey {
@@ -110,6 +121,10 @@ struct MaterialKey {
     uint32_t features = 0;
     bool doubleSided = false;
     bool transparentBackface = false;
+    bool distortionEnabled = false;
+    bool distortionOnly = false;
+    bool distortionDepthTest = true;
+    int distortionBlendMode = 0;
     int renderQueue = 0;
     Vec4 baseColorFactor;
     float metallic = 0.0f;
@@ -131,6 +146,14 @@ struct MaterialKey {
     float anisotropy = 0.0f;
     float anisotropyRotation = 0.0f;
     float subsurfaceMask = 0.0f;
+    float distortionScale = 0.0f;
+    float distortionVectorScale = 0.0f;
+    float distortionVectorBias = 0.0f;
+    float distortionBlurScale = 0.0f;
+    float distortionBlurRemapMin = 0.0f;
+    float distortionBlurRemapMax = 0.0f;
+    int distortionImage = -1;
+    int distortionUv = 0;
     int baseColorImage = -1;
     int baseColorUv = 0;
     int metallicRoughnessImage = -1;
@@ -146,6 +169,7 @@ struct MaterialKey {
     uint32_t normalSampler = 0;
     uint32_t occlusionSampler = 0;
     uint32_t emissiveSampler = 0;
+    uint32_t distortionSampler = 0;
 
     bool operator==(const MaterialKey&) const = default;
 };

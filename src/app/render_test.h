@@ -11,6 +11,7 @@
 #include "render/postprocess/ssr_settings.h"
 #include "render/postprocess/ssgi_settings.h"
 #include "render/shadows/shadow_settings.h"
+#include "render/volume/volume_manager.h"
 
 #include <cstdint>
 #include <string>
@@ -29,6 +30,10 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
                    const render::PostProcessProfile& postProcessProfile,
                    const render::VolumetricFogSettings& volumetricFogSettings, float renderScale,
                    const render::DynamicResolutionSettings& dynamicResolutionSettings,
-                   const std::string& skyPath, float skyIntensity, float skyRotation, bool resizeTest);
+                   const std::string& skyPath, float skyIntensity, float skyRotation, bool resizeTest,
+                   bool volumesEnabled, uint32_t volumeLayerMask, bool hasVolumeTrigger,
+                   const Vec3& volumeTrigger, bool dumpVolumeStack, uint32_t cameraIndex,
+                   const render::VolumeDefaultProfiles& volumeDefaultProfiles, bool probeCaptureEnabled,
+                   bool probeGpuConvolveEnabled, bool dumpProbes, bool fogVBufferDebugReadback, int fogVBufferDebugSlice, bool dumpFog);
 
 } // namespace hbg

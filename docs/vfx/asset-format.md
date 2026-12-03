@@ -33,7 +33,7 @@
 ```json
 { "name": "Tint", "type": "color", "default": [1, 0.8, 0.4, 1] }
 { "name": "MainTex", "type": "texture", "default": "textures/spark.png" }
-{ "name": "SizeCurve", "type": "curve", "keys": [[0,0],[0.2,1],[1,0]] }
+{ "name": "SizeCurve", "type": "curve", "preWrapMode": "loop", "postWrapMode": "clamp", "keys": [[0,0],[0.2,1],[1,0]] }
 { "name": "ColorRamp", "type": "gradient", "keys": [
   {"t":0.0,"color":[1,1,1,1]},
   {"t":0.5,"color":[1,0.5,0.1,1]},
@@ -50,13 +50,14 @@
 | `vector3` | [x,y,z] | `props[i].xyz` |
 | `vector4` / `color` | [x,y,z,w] | `props[i]` |
 | `texture` | path/GUID（编辑器用） | 适配层绑定 sampler；`.vfxb` 只存名称 |
-| `curve` | keys | 编译期烘焙 LUT |
+| `curve` | keys + optional pre/post wrap | 编译期烘焙 LUT；wrap 作用于采样时间 |
 | `gradient` | keys | 编译期烘焙 LUT |
 
 - 名称唯一；内置属性名不能作为 property 名（例如 `position`）。
 - 属性顺序按 JSON 顺序；运行时按名称查找；`.vfxb` 内索引稳定。
 - `texture` 的路径不写入 `.vfxb`（引擎资产管理）；适配层按名称绑定。
 - `curve`/`gradient` 的 keys 允许乱序输入，编译器按 `time` 升序稳定排序；重复 `time` 报错（确定性 LUT）。
+- `curve` property 可选 `preWrapMode`/`postWrapMode`，接受字符串 `default`/`once`/`loop`/`pingPong`/`clamp`/`clampForever` 或 Unity 数值 0/1/2/4/8；缺省 Clamp。wrap 只改 shader 采样时间（`sample_curve`/curve frame rate/customCurve），不改变 256 sample 的 0..1 LUT，也不改变旧资产 hash/字节。
 - 属性名必须是标识符 `[A-Za-z_][A-Za-z0-9_]*`。
 
 ## 3. 内置属性（V1）
@@ -78,9 +79,11 @@
 | `scale` | float3 | 1 | |
 | `targetPosition` | float3 | 0 | 预留 |
 | `oldPosition` | float3 | 0 | 上一帧 position；init/update codegen 维护，V3.0 motion vectors 使用 |
+| `texIndex` | float | 0 | V3.35；仅含 `uvMode:"flipbook"` output 的 graph 自动加入 layout，位于 built-in/ribbon history 之后；`flipbook` color VS 用它选帧，可由 `flipbook_play`/`set_random`/`custom_hlsl` 写入 |
+| `texIndexBlend` | float | 1 | V3.36/V3.37；仅 `flipbookBlend` output 自动加入 layout，紧接 `texIndex`；表示下一帧偏移，color VS 用它计算第二套 atlas UV；range 播放时可能为负的跨 range 回绕偏移 |
 
 - Unity 的 `angleX/Y/Z`、`axisX/Y/Z`、`pivotX/Y/Z` 在 V1.1 后按需加入；V1 billboard 只用 `angle`。
-- 自定义属性放在顶层 `attributes` 数组：`{"name":"user0","type":"float4","default":[0,0,0,0]}`，最多 8 个，名称不得与内置冲突。V1 的 layout 固定包含全部内置属性 + 已声明自定义属性（按此表顺序/JSON 顺序）；后续按 block 读写集合收窄。
+- 自定义属性放在顶层 `attributes` 数组：`{"name":"user0","type":"float4","default":[0,0,0,0]}`，最多 8 个，名称不得与内置冲突。`texIndex`/`texIndexBlend` 由 flipbook graph 自动注入，也不能作为 property/custom attribute 名。V1 的 layout 固定包含全部内置属性 + 已声明自定义属性（按此表顺序/JSON 顺序）；后续按 block 读写集合收窄。
 
 ## 4. System
 
@@ -109,13 +112,13 @@
 |---|---|
 | `capacity` | 1..1048576；编译期按 64 对齐（内部 capacity 可能大于请求值） |
 | `space` | `world` / `local`（local 使用 effect transform） |
-| `bounds.mode` | `manual`（缺省）或 `automatic`；manual 时 `center`/`extents` 必填，automatic 可省略 center/extents。V3.5 起 `bounds.padding` 可选，仅 automatic 生效（由 GPU alive 粒子计算后加 padding） |
+| `bounds.mode` | `manual`（缺省）或 `automatic`；manual 时 `center`/`extents` 必填，automatic 可省略 center/extents。V3.5 起 `bounds.padding` 可选，仅 automatic 生效（由 GPU alive 粒子计算后加 padding）。V3.27 起 automatic bounds kernel 会按 system outputs 合并 quad/mesh/ribbon extents；V3.28 的外部 mesh 也使用其局部 AABB；不新增 JSON 字段。 |
 | `sort.mode` | `none` / `distance` / `custom` / `cameraDepth` / `youngest`；`order` = `ascending` / `descending`。V1.2.2 `distance` 的 key 为相机空间平方距离；`custom` 读取系统声明的 scalar `sortKey` 属性；V3.8 `cameraDepth` 为相机前向距离，`youngest` 为 `age` |
 | `spawner.rate` | 每秒粒子数；可为 0 |
 | `spawner.bursts` | 单次（无 period）或周期（有 period/repeat）；`time` 为首次触发时间，`repeat` 为总次数上限（0=无限） |
 | `init.blocks` / `update.blocks` | 块列表（见 §6） |
 | `events` | V1.2.3/4；`receive`/`emit` 按事件名连接；无 emit 的 receive 是 CPU 事件；属性映射见 §5.2 |
-| `outputs` | 至少 1 个（V1 只支持 quad） |
+| `outputs` | 至少 1 个；V3.25 起支持 `quad` / `mesh` / `ribbon`，V3.28 的 `mesh` 可引用单 `.obj` |
 
 ## 5. Output
 
@@ -139,14 +142,24 @@
 
 | 字段 | 说明 |
 |---|---|
-| `type` | V1 固定 `quad` |
+| `type` | `quad`（默认）/ `mesh` / `ribbon`；V3.25/V3.28 的 mesh 可用 `"cube"`（默认，36 顶点）、`"triangle"`（3 顶点）或外部 `.obj` |
+| `mesh` | V3.25/V3.28；仅 `type:"mesh"` 可用，`"cube"` / `"triangle"` / 相对 `.vfx.json` 的 `.obj` 路径；一个 asset 只能引用一个外部 mesh，展开后最多 255 顶点；其他类型或未知值报错 |
 | `lit` | false = unlit；true = 复用 HDRP 光照 |
 | `blend` | `alpha` / `additive` / `premultiply` |
 | `texture` | property 名称；缺省使用白色纹理 |
 | `softParticles` | V1.4.2；需要 scene depth；透明 blend；缺省 false |
 | `softDistance` | V1.4.2；>0（最小 0.001），缺省 0.1；与粒子 eye depth 的 fade 距离 |
-| `castShadows` | V3.1；进入该 output 的 shadow caster pass；缺省 false；透明/加性输出按纹理 alpha 裁剪，opaque 输出不裁剪 |
-| `generateMotionVector` | V3.2；是否写场景 motion-vector buffer；缺省 true 以兼容 V3.0，显式 false 跳过 MV draw |
+| `castShadows` | V3.1；进入该 output 的 shadow caster pass；缺省 false；透明/加性输出按纹理 alpha 裁剪，opaque 输出不裁剪；V3.26 起 mesh/ribbon 也支持 |
+| `generateMotionVector` | V3.2；是否写场景 motion-vector buffer；quad 缺省 true，mesh/ribbon 缺省 false；V3.26 起 mesh/ribbon 可显式开启；V3.29/V3.31 ribbon MV 用 frame-history 的 previous 点近似，仍不是完整 strip history |
+| `tilingMode` | V3.30/V3.32；仅 `type:"ribbon"`；`stretch`（缺省，沿整条 trail 0..1）、`repeatPerSegment`（每段 0..1）或 `custom`（所有顶点使用输出级 `texCoord`）；对应 Unity StripTilingMode 的 Stretch/RepeatPerSegment/Custom |
+| `swapUV` | V3.30；仅 `type:"ribbon"`；缺省 false；true 时按 `float2(1.0 - uv.y, uv.x)` 交换；OUTPUTS flags bit3 |
+| `texCoord` | V3.32；仅 `tilingMode:"custom"` 的 ribbon；有限 float、graph float property 名或 V3.49 float 表达式对象，缺省 0；V3.49 支持 `{"op":"attr","name":"texCoordAttr"}` 等逐粒子表达式；只影响 color shader，shadow/MV 不使用 UV |
+| `uvMode` | V3.33–V3.36；`default`（缺省）、`scaleAndBias` 或 `flipbook`；所有 quad/mesh/ribbon color output 可用；V3.46 起 shadow/MV 消费 flipbook UV 做 alpha clip |
+| `uvScale` | V3.33；仅 `uvMode:"scaleAndBias"`；`[f32,f32]`、graph vector2 property 名或 V3.49 float2 表达式对象，缺省 `[1,1]`；color UV = `uv * uvScale + uvBias` |
+| `uvBias` | V3.33；仅 `uvMode:"scaleAndBias"`；`[f32,f32]`、graph vector2 property 名或 V3.49 float2 表达式对象，缺省 `[0,0]` |
+| `flipbookSize` | V3.34–V3.36；仅 `uvMode:"flipbook"`；`[cols,rows]` 两个正数或 graph vector2 property 名，缺省 `[1,1]`；color VS 用 `texIndex` 选帧并做行翻转 |
+| `flipbookBlend` | V3.36；仅 `uvMode:"flipbook"`；缺省 false；true 时引入 `texIndexBlend`，color VS 写第二套 atlas UV 与帧内 blend，FS 混合两次采样；OUTPUTS flags bit8 |
+| `segments` | V3.31；仅 `type:"ribbon"`；整数 2..7，缺省 2；输出顶点数为 `segments * 6`（7 段=42）；8 段被 parser 拒绝，因为会触发当前 D3DCompile internal error |
 | `sortPriority` | V3.7；output 提交顺序，int32，越小越先；缺省 0，priority 相同保持声明顺序 |
 | `metallic` | V1.4.1；0..1 常量或 float property 名；缺省 0 |
 | `roughness` | V1.4.1；0..1 常量或 float property 名；缺省 0.5 |
@@ -158,6 +171,8 @@
 - 输出材质/纹理由适配层绑定，不写入 `.vfxb`。
 - V3.1 `castShadows` 缺省 false；只控制 shadow caster pass，不改变 color output；透明/加性 output 在 shadow FS 中按 `s_vfxMain` alpha < 0.001 裁剪，opaque output 不裁剪。
 - V3.2 `generateMotionVector` 缺省 true；只控制固定 `vfx.motionVectors` pass，不改变 color/shadow output。
+- V3.26 起 `castShadows`/`generateMotionVector` 也适用于 mesh/ribbon
+- V3.49：`uvScale`/`uvBias`/`flipbookSize` 以及 ribbon custom `texCoord` 接受表达式对象；编译期用 `ExpressionContext` 生成 color VS 的逐粒子代码，`VFX_ATTR`/`VFX_PROP` 分别落到 `attributes.Load_*()`/`u_vfxProp_*`。表达式只进入烘焙后的 shader，不新增 `.vfxb` section/record/version；shadow/MV 仍使用 output 级 UV。允许无状态算术/attr/property；time/random/noise/curve/gradient/texture 会报错。；OUTPUTS record 仍 32B、version 仍 6。`flags` bit1 标记 ribbon，V3.28 bit2 标记 external mesh；旧 quad/cube 资产两位为 0。V3.28 的 `.obj` 路径在编译时解析，顶点展开后写入 optional `MESH` section；runtime 通过 stage 11 绑定 `vfx.externalMesh`，color/shadow/MV 共用；不支持 index buffer、submesh、材质槽、tangent、skinning、morph target。V3.29 的 ribbon 默认使用 12 顶点（两段）和内部 `__vfxRibbonHistory` Float3；V3.31 扩展为 `segments-1` 个 Float3 history（`__vfxRibbonHistory`、`...1`…，offset 27 + 3*i）和 `segments*6` 顶点（2..7 段，42 顶点为 7 段）。history 位于 built-in 属性之后、custom attributes 之前，仅含 ribbon output 的 graph 生成；`.vfxb` 仍为 version 6，旧 ribbon 资产默认字节不变。V3.30 的 `tilingMode`/`swapUV` 默认 stretch/false 时 flags 仍为 0，不改变旧资产字节；非默认设置写入 flags bit3-5（tiling 0/1/2，V3.32 增加 custom），并由 shadow/MV 的 `u_vfxGeometryParams.z/.w` 传递。custom 的 `texCoord` 只影响生成的 color VS；shadow/MV 仍共享同一 ribbon 几何。V3.33 的 `uvMode:"scaleAndBias"` 同样只在 color VS 末尾应用 `uv * uvScale + uvBias`；常量或 vector2 property 由烘焙时嵌入，flags bit6-7 记录模式，shadow/MV 不变。V3.34 的 `uvMode:"flipbook"` 用 `flipbookSize` 网格选择 atlas 帧；V3.35 改为读取自动加入 layout 的 `texIndex`（不再由 color VS 直接读 age/lifetime），并由 `flipbook_play` update block 维护；V3.36 的 `flipbookBlend:true` 再加入 `texIndexBlend` 和双 UV varying，color FS 用 `frac(texIndex)` 混合当前/下一帧采样；V3.37 的 range/clamp、V3.38 的 frameRate custom range、V3.39 的 random rate、V3.40 的 curve FrameRate modes、V3.41 的 random seed 与 V3.42 的 Cycles custom curve 只改变 `flipbook_play` 生成的 update 代码和 `texIndexBlend` 值形态（V3.40/V3.42 读取既有 Curve LUT，V3.41 把 seed XOR 进随机源），不新增 output flag 或 section/record；旧 runtime 忽略 flags bit6-7/bit8。
 
 ### 5.1 排序语义（V1.2.2 / V3.8 / V3.9 / V3.10）
 
@@ -283,6 +298,7 @@ V1 建议直接用 `system.spawner` 的 rate/bursts；块形式保留给后续�
 | `turbulence` | `intensity?`（默认 1）, `frequency?`（默认 1）, `octaves?`（默认 1，1..8）, `roughness?`（默认 0.5）, `lacunarity?`（默认 2）, `scroll?`（默认 0）, `mode?`（`relative` 默认 / `absolute`）, `drag?`（默认 1） | Value curl noise；坐标为 `position + scroll*time + 0.5` |
 | `integrate` | — | `position += velocity*dt` |
 | `age` | — | `age += dt` |
+| `flipbook_play` | `mode?`（parser 默认 `cycles` / `frameRate`；editor 新建 block 默认 `frameRate`）, `cycles?`（constant 标量默认 1；random/randomFullCycle 用 `[min,max]`）, `cyclesMode?`（`constant` 默认 / `random` / `randomFullCycle`）, `frameRate?`（constant 标量默认 24；random 用 `[min,max]`；curve 模式用 Curve property 名）, `frameRateMode?`（`constant` 默认 / `random` / `overLifetime` / `bySpeed` / `custom`）, `seed?`（整数/表达式，默认缺省；random 模式可覆盖 seed）, `speedRange?`（默认 `[0,1]`，bySpeed）, `sampleTime?`（默认 0，custom）, `customCurve?`（Curve property 名，仅 cycles；空串禁用）, `startOffset?`（默认 0，仅 cycles）, `reverse?`（默认 false）, `animationRange?`（`entireFlipbook` 默认 / `flipbookRow` / `flipbookColumn` / `startEndFrames`）, `useCustomRange?`（默认 false，frameRate range 开关）, `index?`（默认 0，row/column）, `frameRange?`（默认 `[0,16]`，startEndFrames，首尾均包含）, `clampBlending?`（默认 false） | V3.35–V3.42；写 `texIndex`，按 `cycles * age/lifetime * frameCount` 或 `frameRate * dt` 前进；cycles 总是可限制范围，frameRate 需 `useCustomRange:true`；random 模式用逐粒子确定性随机速率/圈数，可用 `seed` XOR 覆盖；curve 模式从既有 Curve LUT 采样 age/lifetime、速度或 sampleTime；Cycles `customCurve` 在 `frac(cyclePhase)` 上重映射 range（强制 range 路径）；有 blend 时写下一帧偏移（range 回绕时可负，非 range 仍为 ±1）；要求同 system 有 `uvMode:"flipbook"` output；V3.45 起 parser 拒绝 mode 不兼容组合和非 literal 的 clamp/range bool |
 | `reap` | `condition`（默认 `age >= lifetime`） | 标记死亡 |
 | `trigger_event` | `event`, `count?`, `condition?` | 触发 emit 事件；无 condition 时死亡触发，V1.2.3 |
 | `collision_plane` | `normal`, `distance`, `mode`, `restitution`, `friction` | 解析平面 |
@@ -291,6 +307,8 @@ V1 建议直接用 `system.spawner` 的 rate/bursts；块形式保留给后续�
 | `alpha_over_life` | `curve` | `t = saturate(age/lifetime)`；覆盖 alpha |
 | `size_over_life` | `curve` | `t = saturate(age/lifetime)`；覆盖 size |
 | `custom_hlsl` | `code`, `reads?`, `writes?` | 受限 HLSL；init/update 均可用 |
+
+`flipbook_play` 是 Unity Flipbook Player 的 V3.35–V3.38 子集：`cycles` 模式按粒子 lifetime 播放固定圈数（`texIndex = mod(startOffset ± cycles*age/lifetime*frameCount, frameCount)`）；`frameRate` 模式按帧率累加并回绕（`texIndex = mod(texIndex ± frameRate*dt, frameCount)`）。`reverse`/`animationRange`/`useCustomRange`/`clampBlending` 只支持字面量；`index`/`frameRange` 支持常量、property 或表达式。range 支持 `entireFlipbook`、`flipbookRow`（`index` 选行）、`flipbookColumn`（`index` 选列）、`startEndFrames`（`[first,last]` 首尾均包含）；cycles 总是启用 range，frameRate 只有 `useCustomRange:true` 时启用，否则忽略 `animationRange`。frameRate range 从 range 首帧开始，按 `frameRate*dt` 在 range 内前进，`startOffset` 不参与；column 的子帧偏移会保留在 `texIndex` 小数部分。`clampBlending` 只在 cycles 下有效，在生命周期首/尾半个帧时间内把 `texIndex` 固定到 range 的 start/end。`frameCount`/行列数来自同 system 第一个 `uvMode:"flipbook"` output 的 `flipbookSize`（property 形式在运行时读取）。random 模式使用逐粒子 `a_seed` 加 block salt：`cyclesMode:"random"` 在 `[cycles.x,cycles.y]` 取连续圈数，`randomFullCycle` floor 端点后取整数圈数；`frameRateMode:"random"` 在 `[frameRate.x,frameRate.y]` 取固定速率。存在 `flipbookBlend` 时 block 写下一帧偏移：非 range 为 ±1，range 回绕时为有符号 delta（如最后一帧回到第一帧为负）；FS 仍用 `frac(texIndex)` 混合。仍不实现 curve 帧率/圈数、`BySpeed`/`Custom` rate、curve remap 或完整 Unity Flipbook Player。
 
 碰撞 `mode`：`kill` / `bounce` / `stick`，默认 `bounce`；`restitution` 默认 `0.1`，`friction` 默认 `0`。`normal` 在运行时归一化，`distance` 是归一化平面到原点的有符号距离。`kill` 标记死亡；`bounce` 反射法线速度并按 friction 衰减切向速度；`stick` 将粒子放到碰撞点并清零速度。当前不使用粒子半径，也不写碰撞事件。
 
@@ -414,7 +432,7 @@ V1 的 output 不写 block；使用 §5 的 output 配置。后续允许 output 
 | 4 | 2 | version = 6 |
 | 6 | 2 | headerSize = 64 |
 | 8 | 4 | flags（bit0=little-endian；bit1 保留 debug） |
-| 12 | 4 | sectionCount = 9，最多 11（可选 BOUNDS id 11、CULLING id 12） |
+| 12 | 4 | sectionCount = 9，最多 14（可选 BOUNDS id 11、CULLING id 12、MESH id 13、FLIPBOOK id 14） |
 | 16 | 8 | contentHash（FNV-1a 64，覆盖 offset 64 之后全部字节） |
 | 24 | 4 | compilerVersion = 0x00010000 |
 | 28 | 4 | assetNameOffset（STRINGS 段偏移；0 = 空名） |
@@ -440,6 +458,9 @@ V1 的 output 不写 block；使用 §5 的 output 配置。后续允许 output 
 | 10 | DEBUG | 保留；V1.0b.5 不生成 |
 | 11 | BOUNDS | V3.5 可选；`u32 count` + `count * 3*f32` padding；无 padding 资产不生成 |
 | 12 | CULLING | V3.6 可选；`u32 flags`；无 culling 资产不生成 |
+| 13 | MESH | V3.28 可选；`u32 vertexCount` + `u32 stride=32` + `vertexCount * 8 * f32`；无外部 mesh 资产不生成 |
+
+- MESH 顶点为 `{position:3*f32, normal:3*f32, uv:2*f32}`，`vertexCount` 最多 255；OBJ face 已按 triangle list 展开，不使用 index buffer。runtime 在 stage 11 绑定 `vfx.externalMesh`，shadow/MV 的 geometry mode 为 4。
 
 #### PROPERTIES（32B/条）
 
@@ -548,15 +569,15 @@ V1.0b.5 每 system 固定 7 条；V1.2.1 为 8 条；V1.2.2 起固定 **9** 条�
 | 10 | `sortMode:u8`（effective output criterion；0=none, 1=distance, 2=custom, 3=cameraDepth, 4=youngest；V3.10 可不同于 system） |
 | 11 | `sortOrder:u8`（effective output order；V3.9 可由 JSON `sortOrder` 覆盖 system order） |
 | 12 | `textureProperty:u32`（无则 `0xffffffff`） |
-| 16 | `flags:u32`（bit0=有 texture property） |
+| 16 | `flags:u32`（bit0=有 texture property，V3.26 bit1=ribbon，V3.28 bit2=external mesh，V3.30 bit3=ribbon swapUV、bit4-5=ribbon tiling mode 0/1/2、V3.33 bit6-7=UV mode 0/1、V3.34 flipbook=2、V3.36 bit8=flipbook frame blending） |
 | 20 | `softParticles:u8` |
 | 21 | `castShadows:u8`（V3.1；旧资产为 0） |
 | 22 | `motionVectorDisabled:u8`（V3.2；0/旧资产=生成，1=跳过） |
-| 23 | `reserved:u8` |
+| 23 | `vertexCount:u8`（V3.25/V3.29/V3.31；0/旧资产=6，cube=36，triangle=3，ribbon=`segments*6`（默认 12，7 段=42）；V3.28 external mesh 写展开顶点数，0=旧/6） |
 | 24 | `softDistance:f32` |
 | 28 | `sortPriority:i32`（V3.7；旧资产为 0） |
 
-- V3.1 复用原 `reserved` byte 21，`.vfxb` v6 的 section/record 大小不变；旧资产该字节为 0，即不投影。只有带 `castShadows:true` 的 output 需要重烘焙。V3.2 用原 reserved byte 22 表示 motion-vector disabled（0/旧资产=启用，1=禁用），更新 `generateMotionVector:false` 的资产需重烘焙。V3.9 的 `sortOrder` 覆盖写入既有 OUTPUTS 偏移 11 的 effective order；旧资产该字节仍等于 system order，字节不变；只有显式覆盖的 output 需要重烘焙。V3.10 的 per-output criterion 只在 output 与 system criterion 不同时追加 KERNELS 记录：`SortReset` task 16 + 额外 `OutputUpdate`/sort pipeline，并把 criterion 写入 KERNELS offset 7；不新增 BUFFERS/section、不改变 version 6。共享 KVP/indirection，runtime 在 draw 前串行重排。含 extra pipeline 的资产旧 runtime 因 task 16 拒绝加载；无 extra criterion 的既有资产字节不变。
+- V3.1 复用原 `reserved` byte 21，`.vfxb` v6 的 section/record 大小不变；旧资产该字节为 0，即不投影。V3.25 使用原 reserved byte 23 保存 per-particle vertex count；quad 写 0 以保持旧字节兼容，mesh/ribbon 使用非 6 值时写入实际值。只有带 `castShadows:true` 的 output 需要重烘焙。V3.2 用原 reserved byte 22 表示 motion-vector disabled（0/旧资产=启用，1=禁用），更新 `generateMotionVector:false` 的资产需重烘焙。V3.9 的 `sortOrder` 覆盖写入既有 OUTPUTS 偏移 11 的 effective order；旧资产该字节仍等于 system order，字节不变；只有显式覆盖的 output 需要重烘焙。V3.10 的 per-output criterion 只在 output 与 system criterion 不同时追加 KERNELS 记录：`SortReset` task 16 + 额外 `OutputUpdate`/sort pipeline，并把 criterion 写入 KERNELS offset 7；不新增 BUFFERS/section、不改变 version 6。共享 KVP/indirection，runtime 在 draw 前串行重排。含 extra pipeline 的资产旧 runtime 因 task 16 拒绝加载；无 extra criterion 的既有资产字节不变。
 
 ### 10.3 Shader blob
 
@@ -607,6 +628,7 @@ V1.0b.5 每 system 固定 7 条；V1.2.1 为 8 条；V1.2.2 起固定 **9** 条�
 - 只有 flags 非零时写入；无 CULLING section 的旧资产 flags=0，保持 always simulate。
 - automatic bounds 与 culling 不兼容（Unity 在 automatic 模式强制 `CullNone`）；JSON/reader 拒绝，editor 切换到 automatic 时清空 `culling`。
 - `CULLING` section id 12、alignment 4；不改变 SYSTEMS/OUTPUTS record 和 `.vfxb` v6 header。
+- `FLIPBOOK` section id 14、alignment 4、可选：`u32 count` + 20B/record `{program:u32, texIndexOffset:u32, cols:f32, rows:f32, sizeProperty:u32}`。仅 flipbook output 写入；`sizeProperty` 为 vector2 property 索引或 `0xffffffff`。不改变 SYSTEMS/OUTPUTS record 和 `.vfxb` v6 header；旧 runtime 忽略该 section。runtime 用它上传 `u_vfxFlipbookParams`，shadow/MV 用当前 `texIndex` 选择 atlas tile 后做 alpha clip。
 
 ## 11. 校验规则（摘要）
 
@@ -640,7 +662,7 @@ vfxbake --check <asset-dir> --shaderc <path> --bgfx-src <path>
 
 - 退出码：0 成功；1 校验/编译失败；2 参数错误。
 - 失败信息包含源文件、JSON 路径（如 `systems[0].update.blocks[3].type`）和可得行/列；自定义 HLSL 错误为 `.code:line:column`，并附 shaderc 输出摘要。
-- `--check` 单文件模式比较 `--output`；批量模式递归查找 `*.vfx.json`，并比较同目录同名 `.vfxb`，不写文件；CMake 在 `HBG_SHADER_COMPILER` 可用时注册 `hbg_vfx_asset_check` CTest，CI 直接跑 `ctest` 即覆盖 **29** 个测试资产（V3.1 增加 `shadow_visual`），其中包括 `subgraph_visual`、`custom_hlsl_visual`、`lit_visual`、`soft_visual`/`soft_visual_off` 与性能/empty fixture。
+- `--check` 单文件模式比较 `--output`；批量模式递归查找 `*.vfx.json`，并比较同目录同名 `.vfxb`，不写文件；CMake 在 `HBG_SHADER_COMPILER` 可用时注册 `hbg_vfx_asset_check` CTest，CI 直接跑 `ctest` 即覆盖 **33** 个测试资产（V3.1 增加 `shadow_visual`），其中包括 `subgraph_visual`、`custom_hlsl_visual`、`lit_visual`、`soft_visual`/`soft_visual_off` 与性能/empty fixture。
 - `--shader-pack` 提供 HDRP 风格 include 根（`material/`、`lighting/`）；lit output 需要该路径。`compileGraphFile` 未显式提供时会从资产路径向上查找 `shaders/material/surface_data_types.sc`。
 - `--backend` 默认 `dxbc,spirv`；V1 验收要求双后端。
 - 当前未提供 `--dump-shaders`；生成 shader 仅存在于编译临时目录。

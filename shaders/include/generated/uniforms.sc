@@ -38,6 +38,8 @@ uniform vec4 u_pass_lightScreenSize;
 uniform vec4 u_pass_cookieAtlasParams;
 uniform vec4 u_pass_litVariantParams;
 uniform vec4 u_pass_lightmapParams2;
+uniform vec4 u_pass_distortionParams;
+uniform vec4 u_pass_refractionParams;
 
 // Cluster
 uniform vec4 u_cluster_params;
@@ -70,14 +72,24 @@ uniform vec4 u_material_emissiveFactor;
 uniform vec4 u_material_advanced0;
 uniform vec4 u_material_advanced1;
 uniform vec4 u_material_advanced2;
+uniform vec4 u_material_advanced3;
+uniform vec4 u_material_advanced4;
 
 // Probe
 uniform mat4 u_probe_worldToProbe0;
 uniform mat4 u_probe_worldToProbe1;
+uniform mat4 u_probe_worldToProbe2;
+uniform mat4 u_probe_worldToProbe3;
 uniform vec4 u_probe_extents0;
 uniform vec4 u_probe_extents1;
+uniform vec4 u_probe_extents2;
+uniform vec4 u_probe_extents3;
 uniform vec4 u_probe_params0;
 uniform vec4 u_probe_params1;
+uniform vec4 u_probe_params2;
+uniform vec4 u_probe_params3;
+uniform vec4 u_probe_weights;
+uniform vec4 u_probe_layers;
 uniform vec4 u_probe_global;
 
 // Contact
@@ -117,6 +129,7 @@ uniform vec4 u_fog_params3;
 uniform vec4 u_fog_params4;
 uniform vec4 u_fog_params5;
 uniform vec4 u_fog_params6;
+uniform vec4 u_fog_vbuffer;
 uniform vec4 u_fog_localObbRight[8];
 uniform vec4 u_fog_localObbUp[8];
 uniform vec4 u_fog_localObbExtents[8];

@@ -884,6 +884,7 @@ TEST_CASE("vfx runtime splits shadow draws into fixed-size batches") {
     CHECK(countCommands(backend, vfx::test::MockCommand::Type::DrawIndirect) == 2u);
 
     runtime.destroyEffect(effect);
+
     backend.destroyProgram(shadowProgram);
     CHECK(backend.liveBufferCount() == 0u);
 }
@@ -1730,7 +1731,7 @@ TEST_CASE("vfx runtime emits deterministic dispatch order and buffer bindings") 
               (reset ? 18u : 15u));
         CHECK(countCommands(backend, vfx::test::MockCommand::Type::BeginPass) == 1u);
         CHECK(countCommands(backend, vfx::test::MockCommand::Type::EndPass) == 1u);
-        CHECK(countCommands(backend, vfx::test::MockCommand::Type::SetUniform) == 5u);
+        CHECK(countCommands(backend, vfx::test::MockCommand::Type::SetUniform) == 6u);
     };
 
     runtime.update(0.1f);
@@ -2101,3 +2102,679 @@ TEST_CASE("vfx runtime rejects an asset with a broken content hash") {
     std::filesystem::remove(broken);
 }
 
+TEST_CASE("vfx runtime encodes mesh geometry and particle depth bands") {
+    vfx::test::MockBackend backend;
+    vfx::Runtime runtime(backend, &backend);
+    std::string error;
+
+    const std::shared_ptr<const vfx::Asset> mesh =
+        runtime.loadAsset(sourcePath() / "tests/assets/mesh_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(mesh != nullptr);
+    bool meshOutput = false;
+    for (const vfx::AssetProgram& program : mesh->programs) {
+        if (!program.output) {
+            continue;
+        }
+        meshOutput = true;
+        CHECK(program.vertexCount == 36u);
+        CHECK_FALSE(program.ribbon);
+        CHECK_FALSE(program.generateMotionVector);
+        CHECK_FALSE(program.castShadows);
+    }
+    CHECK(meshOutput);
+
+    vfx::EffectDesc desc;
+    desc.transform = vfx::Mat4::identity();
+    vfx::Effect* meshEffect = runtime.createEffect(*mesh, desc, &error);
+    INFO(error);
+    REQUIRE(meshEffect != nullptr);
+    CHECK(meshEffect->supportsParticleTransparentSort());
+    runtime.update(0.0f);
+    runtime.encodeSimulation(backend, {});
+
+    runtime.beginOutputFrame();
+    backend.clearCommands();
+    runtime.encodeOutputEffect(backend, {}, *meshEffect);
+    const vfx::UniformHandle vertices = findUniform(backend, "u_vfxIndirectVertices");
+    const vfx::test::MockCommand* verticesCommand = findLastUniformCommand(backend, vertices);
+    REQUIRE(verticesCommand != nullptr);
+    REQUIRE(verticesCommand->data.size() >= sizeof(float));
+    float verticesValue = 0.0f;
+    std::memcpy(&verticesValue, verticesCommand->data.data(), sizeof(verticesValue));
+    CHECK(verticesValue == doctest::Approx(36.0f));
+    CHECK(countCommands(backend, vfx::test::MockCommand::Type::DrawIndirect) == 1u);
+    runtime.destroyEffect(meshEffect);
+
+    const std::shared_ptr<const vfx::Asset> external =
+        runtime.loadAsset(sourcePath() / "tests/assets/external_mesh_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(external != nullptr);
+    CHECK(external->mesh.vertexCount == 12u);
+    CHECK(external->mesh.vertexData.size() == 12u * 32u);
+    bool externalOutput = false;
+    for (const vfx::AssetProgram& program : external->programs) {
+        if (!program.output) {
+            continue;
+        }
+        externalOutput = true;
+        CHECK(program.externalMesh);
+        CHECK(program.vertexCount == 12u);
+        CHECK(program.castShadows);
+        CHECK(program.generateMotionVector);
+    }
+    CHECK(externalOutput);
+
+    vfx::Effect* externalEffect = runtime.createEffect(*external, desc, &error);
+    INFO(error);
+    REQUIRE(externalEffect != nullptr);
+    runtime.update(0.0f);
+    runtime.encodeSimulation(backend, {});
+    runtime.beginOutputFrame();
+    backend.clearCommands();
+    runtime.encodeOutputEffect(backend, {}, *externalEffect);
+    const vfx::test::MockCommand* meshBuffer = nullptr;
+    for (const vfx::test::MockCommand& command : backend.commands()) {
+        if (command.type == vfx::test::MockCommand::Type::SetStorageBuffer &&
+            command.stage == 11u) {
+            meshBuffer = &command;
+            break;
+        }
+    }
+    REQUIRE(meshBuffer != nullptr);
+    CHECK(backend.buffers()[meshBuffer->buffer.index].name == "vfx.externalMesh");
+    CHECK(backend.buffers()[meshBuffer->buffer.index].desc.size == 12u * 32u);
+    const vfx::UniformHandle externalVertices = findUniform(backend, "u_vfxIndirectVertices");
+    const vfx::test::MockCommand* externalVerticesCommand =
+        findLastUniformCommand(backend, externalVertices);
+    REQUIRE(externalVerticesCommand != nullptr);
+    float externalVerticesValue = 0.0f;
+    std::memcpy(&externalVerticesValue, externalVerticesCommand->data.data(),
+                sizeof(externalVerticesValue));
+    CHECK(externalVerticesValue == doctest::Approx(12.0f));
+    CHECK(countCommands(backend, vfx::test::MockCommand::Type::DrawIndirect) == 1u);
+    runtime.destroyEffect(externalEffect);
+
+    const std::shared_ptr<const vfx::Asset> ribbon =
+        runtime.loadAsset(sourcePath() / "tests/assets/ribbon_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(ribbon != nullptr);
+    bool ribbonOutput = false;
+    for (const vfx::AssetProgram& program : ribbon->programs) {
+        if (!program.output) {
+            continue;
+        }
+        ribbonOutput = true;
+        CHECK(program.vertexCount == 12u);
+        CHECK(program.ribbon);
+        CHECK_FALSE(program.generateMotionVector);
+    }
+    CHECK(ribbonOutput);
+
+    vfx::Effect* ribbonEffect = runtime.createEffect(*ribbon, desc, &error);
+    INFO(error);
+    REQUIRE(ribbonEffect != nullptr);
+    CHECK(ribbonEffect->supportsParticleTransparentSort());
+    runtime.update(0.0f);
+    runtime.encodeSimulation(backend, {});
+    runtime.beginOutputFrame();
+    backend.clearCommands();
+    runtime.encodeOutputEffectParticleBand(backend, {}, *ribbonEffect, 1.25f, 3.5f);
+    const vfx::UniformHandle band = findUniform(backend, "u_vfxParticleBand");
+    CHECK(band.valid());
+    CHECK(countCommands(backend, vfx::test::MockCommand::Type::SetUniform) > 0u);
+    const vfx::test::MockCommand* bandCommand = findLastUniformCommand(backend, band);
+    REQUIRE(bandCommand != nullptr);
+    REQUIRE(bandCommand->data.size() >= sizeof(float) * 4u);
+    std::array<float, 4> bandValue{};
+    std::memcpy(bandValue.data(), bandCommand->data.data(), sizeof(bandValue));
+    CHECK(bandValue[0] == doctest::Approx(1.25f));
+    CHECK(bandValue[1] == doctest::Approx(3.5f));
+    CHECK(bandValue[2] == doctest::Approx(1.0f));
+    CHECK(bandValue[3] == doctest::Approx(0.0f));
+    const vfx::UniformHandle ribbonVertices = findUniform(backend, "u_vfxIndirectVertices");
+    const vfx::test::MockCommand* ribbonVerticesCommand =
+        findLastUniformCommand(backend, ribbonVertices);
+    REQUIRE(ribbonVerticesCommand != nullptr);
+    float ribbonVertexCount = 0.0f;
+    std::memcpy(&ribbonVertexCount, ribbonVerticesCommand->data.data(),
+                sizeof(ribbonVertexCount));
+    CHECK(ribbonVertexCount == doctest::Approx(12.0f));
+    CHECK(countCommands(backend, vfx::test::MockCommand::Type::DrawIndirect) == 1u);
+    runtime.destroyEffect(ribbonEffect);
+    CHECK(backend.liveBufferCount() == 0u);
+}
+
+TEST_CASE("vfx runtime creates mesh-specific shadow indirect args") {
+    vfx::test::MockBackend backend;
+    vfx::Runtime runtime(backend, &backend);
+    std::string error;
+    const std::shared_ptr<const vfx::Asset> loaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/mesh_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(loaded != nullptr);
+    vfx::Asset shadowAsset = *loaded;
+    for (vfx::AssetProgram& program : shadowAsset.programs) {
+        if (program.output) {
+            program.castShadows = true;
+        }
+    }
+
+    const std::array<std::byte, 4> dummyShader{};
+    const std::array<vfx::ShaderBlob, 2> blobs{{
+        {vfx::ShaderStage::Vertex, vfx::ShaderBackend::Dxbc, dummyShader},
+        {vfx::ShaderStage::Fragment, vfx::ShaderBackend::Dxbc, dummyShader},
+    }};
+    const vfx::ProgramHandle shadowProgram = backend.createProgram(blobs);
+    REQUIRE(shadowProgram.valid());
+    backend.setOutputProgram(shadowProgram);
+
+    vfx::Effect* effect = runtime.createEffect(shadowAsset, {}, &error);
+    INFO(error);
+    REQUIRE(effect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeShadow(backend, vfx::Mat4::identity());
+
+    const vfx::BufferHandle shadowArgs =
+        bufferByName(backend, "vfx.MeshParticles.shadow.indirect.36");
+    REQUIRE(shadowArgs.valid());
+    CHECK(runtime.diagnostics().shadowDraws == 1u);
+    CHECK(countCommands(backend, vfx::test::MockCommand::Type::DrawIndirect) == 1u);
+    const vfx::test::MockCommand* draw =
+        findFirstCommand(backend, vfx::test::MockCommand::Type::DrawIndirect);
+    REQUIRE(draw != nullptr);
+    CHECK(draw->buffer.index == shadowArgs.index);
+
+    const vfx::test::MockCommand* geometry =
+        findLastUniformCommand(backend, findUniform(backend, "u_vfxGeometryParams"));
+    REQUIRE(geometry != nullptr);
+    std::array<float, 4> geometryValues{};
+    std::memcpy(geometryValues.data(), geometry->data.data(), sizeof(geometryValues));
+    CHECK(geometryValues[0] == doctest::Approx(36.0f));
+    CHECK(geometryValues[1] == doctest::Approx(1.0f));
+    const vfx::test::MockCommand* vertices =
+        findLastUniformCommand(backend, findUniform(backend, "u_vfxIndirectVertices"));
+    REQUIRE(vertices != nullptr);
+    float vertexCount = 0.0f;
+    std::memcpy(&vertexCount, vertices->data.data(), sizeof(vertexCount));
+    CHECK(vertexCount == doctest::Approx(36.0f));
+
+    runtime.destroyEffect(effect);
+
+    const std::shared_ptr<const vfx::Asset> external =
+        runtime.loadAsset(sourcePath() / "tests/assets/external_mesh_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(external != nullptr);
+    vfx::Effect* externalEffect = runtime.createEffect(*external, {}, &error);
+    INFO(error);
+    REQUIRE(externalEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeShadow(backend, vfx::Mat4::identity());
+    const vfx::BufferHandle externalArgs =
+        bufferByName(backend, "vfx.ExternalMeshParticles.shadow.indirect.12");
+    REQUIRE(externalArgs.valid());
+    const vfx::test::MockCommand* externalDraw =
+        findFirstCommand(backend, vfx::test::MockCommand::Type::DrawIndirect);
+    REQUIRE(externalDraw != nullptr);
+    CHECK(externalDraw->buffer.index == externalArgs.index);
+    const vfx::test::MockCommand* externalGeometry =
+        findLastUniformCommand(backend, findUniform(backend, "u_vfxGeometryParams"));
+    REQUIRE(externalGeometry != nullptr);
+    std::memcpy(geometryValues.data(), externalGeometry->data.data(), sizeof(geometryValues));
+    CHECK(geometryValues[0] == doctest::Approx(12.0f));
+    CHECK(geometryValues[1] == doctest::Approx(4.0f));
+    const vfx::test::MockCommand* externalMeshBinding = nullptr;
+    for (const vfx::test::MockCommand& command : backend.commands()) {
+        if (command.type == vfx::test::MockCommand::Type::SetStorageBuffer &&
+            command.stage == 11u) {
+            externalMeshBinding = &command;
+            break;
+        }
+    }
+    REQUIRE(externalMeshBinding != nullptr);
+    CHECK(backend.buffers()[externalMeshBinding->buffer.index].name == "vfx.externalMesh");
+    runtime.destroyEffect(externalEffect);
+
+    const std::shared_ptr<const vfx::Asset> ribbonLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/ribbon_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(ribbonLoaded != nullptr);
+    vfx::Asset ribbonAsset = *ribbonLoaded;
+    for (vfx::AssetProgram& program : ribbonAsset.programs) {
+        if (program.output) {
+            program.castShadows = true;
+            program.ribbonTiling = vfx::RibbonTilingMode::RepeatPerSegment;
+            program.ribbonSwapUV = true;
+        }
+    }
+    vfx::Effect* ribbonEffect = runtime.createEffect(ribbonAsset, {}, &error);
+    INFO(error);
+    REQUIRE(ribbonEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeShadow(backend, vfx::Mat4::identity());
+    const vfx::BufferHandle ribbonArgs =
+        bufferByName(backend, "vfx.RibbonParticles.shadow.indirect.12");
+    REQUIRE(ribbonArgs.valid());
+    const vfx::test::MockCommand* ribbonDraw =
+        findFirstCommand(backend, vfx::test::MockCommand::Type::DrawIndirect);
+    REQUIRE(ribbonDraw != nullptr);
+    CHECK(ribbonDraw->buffer.index == ribbonArgs.index);
+    const vfx::test::MockCommand* ribbonGeometry =
+        findLastUniformCommand(backend, findUniform(backend, "u_vfxGeometryParams"));
+    REQUIRE(ribbonGeometry != nullptr);
+    std::memcpy(geometryValues.data(), ribbonGeometry->data.data(), sizeof(geometryValues));
+    CHECK(geometryValues[0] == doctest::Approx(12.0f));
+    CHECK(geometryValues[1] == doctest::Approx(3.0f));
+    CHECK(geometryValues[2] == doctest::Approx(1.0f));
+    CHECK(geometryValues[3] == doctest::Approx(1.0f));
+    runtime.destroyEffect(ribbonEffect);
+
+    const std::shared_ptr<const vfx::Asset> segmentsLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/ribbon_segments_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(segmentsLoaded != nullptr);
+    vfx::Asset segmentsAsset = *segmentsLoaded;
+    for (vfx::AssetProgram& program : segmentsAsset.programs) {
+        if (program.output) {
+            CHECK(program.vertexCount == 42u);
+            program.castShadows = true;
+        }
+    }
+    vfx::Effect* segmentsEffect = runtime.createEffect(segmentsAsset, {}, &error);
+    INFO(error);
+    REQUIRE(segmentsEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeShadow(backend, vfx::Mat4::identity());
+    const vfx::BufferHandle segmentsArgs =
+        bufferByName(backend, "vfx.RibbonSegments.shadow.indirect.42");
+    REQUIRE(segmentsArgs.valid());
+    const vfx::test::MockCommand* segmentsDraw =
+        findFirstCommand(backend, vfx::test::MockCommand::Type::DrawIndirect);
+    REQUIRE(segmentsDraw != nullptr);
+    CHECK(segmentsDraw->buffer.index == segmentsArgs.index);
+    const vfx::test::MockCommand* segmentsGeometry =
+        findLastUniformCommand(backend, findUniform(backend, "u_vfxGeometryParams"));
+    REQUIRE(segmentsGeometry != nullptr);
+    std::memcpy(geometryValues.data(), segmentsGeometry->data.data(), sizeof(geometryValues));
+    CHECK(geometryValues[0] == doctest::Approx(42.0f));
+    CHECK(geometryValues[1] == doctest::Approx(3.0f));
+    const vfx::test::MockCommand* segmentsVertices =
+        findLastUniformCommand(backend, findUniform(backend, "u_vfxIndirectVertices"));
+    REQUIRE(segmentsVertices != nullptr);
+    float segmentsVertexCount = 0.0f;
+    std::memcpy(&segmentsVertexCount, segmentsVertices->data.data(),
+                sizeof(segmentsVertexCount));
+    CHECK(segmentsVertexCount == doctest::Approx(42.0f));
+    runtime.destroyEffect(segmentsEffect);
+
+    const std::shared_ptr<const vfx::Asset> customLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/ribbon_custom_uv.vfxb", &error);
+    INFO(error);
+    REQUIRE(customLoaded != nullptr);
+    vfx::Asset customAsset = *customLoaded;
+    for (vfx::AssetProgram& program : customAsset.programs) {
+        if (program.output) {
+            CHECK(program.vertexCount == 18u);
+            CHECK(static_cast<int>(program.ribbonTiling) ==
+                  static_cast<int>(vfx::RibbonTilingMode::Custom));
+            program.castShadows = true;
+        }
+    }
+    vfx::Effect* customEffect = runtime.createEffect(customAsset, {}, &error);
+    INFO(error);
+    REQUIRE(customEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeShadow(backend, vfx::Mat4::identity());
+    const vfx::BufferHandle customArgs =
+        bufferByName(backend, "vfx.RibbonCustom.shadow.indirect.18");
+    REQUIRE(customArgs.valid());
+    const vfx::test::MockCommand* customDraw =
+        findFirstCommand(backend, vfx::test::MockCommand::Type::DrawIndirect);
+    REQUIRE(customDraw != nullptr);
+    CHECK(customDraw->buffer.index == customArgs.index);
+    const vfx::test::MockCommand* customGeometry =
+        findLastUniformCommand(backend, findUniform(backend, "u_vfxGeometryParams"));
+    REQUIRE(customGeometry != nullptr);
+    std::memcpy(geometryValues.data(), customGeometry->data.data(), sizeof(geometryValues));
+    CHECK(geometryValues[0] == doctest::Approx(18.0f));
+    CHECK(geometryValues[1] == doctest::Approx(3.0f));
+    CHECK(geometryValues[2] == doctest::Approx(2.0f));
+
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle texCoordUniform =
+        findUniform(backend, "u_vfxProp_UOffset");
+    REQUIRE(texCoordUniform.valid());
+    const vfx::test::MockCommand* texCoordCommand =
+        findLastUniformCommand(backend, texCoordUniform);
+    REQUIRE(texCoordCommand != nullptr);
+    float texCoordValue = 0.0f;
+    std::memcpy(&texCoordValue, texCoordCommand->data.data(), sizeof(texCoordValue));
+    CHECK(texCoordValue == doctest::Approx(0.25f));
+    runtime.destroyEffect(customEffect);
+
+    const std::shared_ptr<const vfx::Asset> uvScaleLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/uv_scale_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(uvScaleLoaded != nullptr);
+    vfx::Asset uvScaleAsset = *uvScaleLoaded;
+    for (vfx::AssetProgram& program : uvScaleAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::ScaleAndBias));
+        }
+    }
+    vfx::Effect* uvScaleEffect = runtime.createEffect(uvScaleAsset, {}, &error);
+    INFO(error);
+    REQUIRE(uvScaleEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle uvScaleUniform =
+        findUniform(backend, "u_vfxProp_UVScale");
+    const vfx::UniformHandle uvBiasUniform =
+        findUniform(backend, "u_vfxProp_UVBias");
+    REQUIRE(uvScaleUniform.valid());
+    REQUIRE(uvBiasUniform.valid());
+    const vfx::test::MockCommand* uvScaleCommand =
+        findLastUniformCommand(backend, uvScaleUniform);
+    const vfx::test::MockCommand* uvBiasCommand =
+        findLastUniformCommand(backend, uvBiasUniform);
+    REQUIRE(uvScaleCommand != nullptr);
+    REQUIRE(uvBiasCommand != nullptr);
+    float uvScaleValues[4] = {};
+    float uvBiasValues[4] = {};
+    std::memcpy(uvScaleValues, uvScaleCommand->data.data(), sizeof(uvScaleValues));
+    std::memcpy(uvBiasValues, uvBiasCommand->data.data(), sizeof(uvBiasValues));
+    CHECK(uvScaleValues[0] == doctest::Approx(2.0f));
+    CHECK(uvScaleValues[1] == doctest::Approx(3.0f));
+    CHECK(uvBiasValues[0] == doctest::Approx(0.1f));
+    CHECK(uvBiasValues[1] == doctest::Approx(0.2f));
+    runtime.destroyEffect(uvScaleEffect);
+
+    const std::shared_ptr<const vfx::Asset> flipbookLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(flipbookLoaded != nullptr);
+    vfx::Asset flipbookAsset = *flipbookLoaded;
+    for (vfx::AssetProgram& program : flipbookAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+            CHECK(program.flipbookShadow);
+            CHECK(program.flipbookTexIndexOffset != 0xffffffffu);
+            CHECK(program.flipbookSizeProperty != 0xffffffffu);
+            program.castShadows = true;
+        }
+    }
+    vfx::Effect* flipbookEffect = runtime.createEffect(flipbookAsset, {}, &error);
+    INFO(error);
+    REQUIRE(flipbookEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle gridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(gridUniform.valid());
+    const vfx::test::MockCommand* gridCommand = findLastUniformCommand(backend, gridUniform);
+    REQUIRE(gridCommand != nullptr);
+    float gridValues[4] = {};
+    std::memcpy(gridValues, gridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(2.0f));
+    CHECK(gridValues[1] == doctest::Approx(2.0f));
+    backend.clearCommands();
+    runtime.encodeShadow(backend, vfx::Mat4::identity());
+    const vfx::UniformHandle flipbookShadowUniform =
+        findUniform(backend, "u_vfxFlipbookParams");
+    REQUIRE(flipbookShadowUniform.valid());
+    const vfx::test::MockCommand* flipbookShadowCommand =
+        findLastUniformCommand(backend, flipbookShadowUniform);
+    REQUIRE(flipbookShadowCommand != nullptr);
+    float flipbookValues[4] = {};
+    std::memcpy(flipbookValues, flipbookShadowCommand->data.data(), sizeof(flipbookValues));
+    CHECK(flipbookValues[0] != 0.0f);
+    CHECK(flipbookValues[1] == doctest::Approx(2.0f));
+    CHECK(flipbookValues[2] == doctest::Approx(2.0f));
+    CHECK(flipbookValues[3] == doctest::Approx(1.0f));
+    runtime.destroyEffect(flipbookEffect);
+
+    const std::shared_ptr<const vfx::Asset> texIndexLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_texindex_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(texIndexLoaded != nullptr);
+    vfx::Asset texIndexAsset = *texIndexLoaded;
+    for (vfx::AssetProgram& program : texIndexAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+        }
+    }
+    vfx::Effect* texIndexEffect = runtime.createEffect(texIndexAsset, {}, &error);
+    INFO(error);
+    REQUIRE(texIndexEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle texIndexGridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(texIndexGridUniform.valid());
+    const vfx::test::MockCommand* texIndexGridCommand =
+        findLastUniformCommand(backend, texIndexGridUniform);
+    REQUIRE(texIndexGridCommand != nullptr);
+    std::memcpy(gridValues, texIndexGridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(4.0f));
+    CHECK(gridValues[1] == doctest::Approx(4.0f));
+    runtime.destroyEffect(texIndexEffect);
+
+    const std::shared_ptr<const vfx::Asset> blendLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_blend_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(blendLoaded != nullptr);
+    vfx::Asset blendAsset = *blendLoaded;
+    for (vfx::AssetProgram& program : blendAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+            CHECK(program.flipbookBlend);
+        }
+    }
+    vfx::Effect* blendEffect = runtime.createEffect(blendAsset, {}, &error);
+    INFO(error);
+    REQUIRE(blendEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle blendGridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(blendGridUniform.valid());
+    const vfx::test::MockCommand* blendGridCommand =
+        findLastUniformCommand(backend, blendGridUniform);
+    REQUIRE(blendGridCommand != nullptr);
+    std::memcpy(gridValues, blendGridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(2.0f));
+    CHECK(gridValues[1] == doctest::Approx(2.0f));
+    runtime.destroyEffect(blendEffect);
+    const std::shared_ptr<const vfx::Asset> rangeLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_range_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(rangeLoaded != nullptr);
+    vfx::Asset rangeAsset = *rangeLoaded;
+    for (vfx::AssetProgram& program : rangeAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+            CHECK(program.flipbookBlend);
+        }
+    }
+    vfx::Effect* rangeEffect = runtime.createEffect(rangeAsset, {}, &error);
+    INFO(error);
+    REQUIRE(rangeEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle rangeGridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(rangeGridUniform.valid());
+    const vfx::test::MockCommand* rangeGridCommand =
+        findLastUniformCommand(backend, rangeGridUniform);
+    REQUIRE(rangeGridCommand != nullptr);
+    std::memcpy(gridValues, rangeGridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(2.0f));
+    CHECK(gridValues[1] == doctest::Approx(2.0f));
+    runtime.destroyEffect(rangeEffect);
+    const std::shared_ptr<const vfx::Asset> frameRangeLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_framerange_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(frameRangeLoaded != nullptr);
+    vfx::Asset frameRangeAsset = *frameRangeLoaded;
+    for (vfx::AssetProgram& program : frameRangeAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+            CHECK(program.flipbookBlend);
+        }
+    }
+    vfx::Effect* frameRangeEffect = runtime.createEffect(frameRangeAsset, {}, &error);
+    INFO(error);
+    REQUIRE(frameRangeEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle frameRangeGridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(frameRangeGridUniform.valid());
+    const vfx::test::MockCommand* frameRangeGridCommand =
+        findLastUniformCommand(backend, frameRangeGridUniform);
+    REQUIRE(frameRangeGridCommand != nullptr);
+    std::memcpy(gridValues, frameRangeGridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(2.0f));
+    CHECK(gridValues[1] == doctest::Approx(2.0f));
+    runtime.destroyEffect(frameRangeEffect);
+    const std::shared_ptr<const vfx::Asset> randomLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_random_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(randomLoaded != nullptr);
+    vfx::Asset randomAsset = *randomLoaded;
+    for (vfx::AssetProgram& program : randomAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+            CHECK(program.flipbookBlend);
+        }
+    }
+    vfx::Effect* randomEffect = runtime.createEffect(randomAsset, {}, &error);
+    INFO(error);
+    REQUIRE(randomEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle randomGridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(randomGridUniform.valid());
+    const vfx::test::MockCommand* randomGridCommand =
+        findLastUniformCommand(backend, randomGridUniform);
+    REQUIRE(randomGridCommand != nullptr);
+    std::memcpy(gridValues, randomGridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(2.0f));
+    CHECK(gridValues[1] == doctest::Approx(2.0f));
+    runtime.destroyEffect(randomEffect);
+    const std::shared_ptr<const vfx::Asset> seedLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_seed_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(seedLoaded != nullptr);
+    vfx::Asset seedAsset = *seedLoaded;
+    for (vfx::AssetProgram& program : seedAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+            CHECK(program.flipbookBlend);
+        }
+    }
+    vfx::Effect* seedEffect = runtime.createEffect(seedAsset, {}, &error);
+    INFO(error);
+    REQUIRE(seedEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle seedGridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(seedGridUniform.valid());
+    const vfx::test::MockCommand* seedGridCommand =
+        findLastUniformCommand(backend, seedGridUniform);
+    REQUIRE(seedGridCommand != nullptr);
+    std::memcpy(gridValues, seedGridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(2.0f));
+    CHECK(gridValues[1] == doctest::Approx(2.0f));
+    runtime.destroyEffect(seedEffect);
+    const std::shared_ptr<const vfx::Asset> customCurveLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_customcurve_visual.vfxb",
+                          &error);
+    INFO(error);
+    REQUIRE(customCurveLoaded != nullptr);
+    vfx::Asset customCurveAsset = *customCurveLoaded;
+    for (vfx::AssetProgram& program : customCurveAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+            CHECK(program.flipbookBlend);
+        }
+    }
+    vfx::Effect* customCurveEffect = runtime.createEffect(customCurveAsset, {}, &error);
+    INFO(error);
+    REQUIRE(customCurveEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle customCurveGridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(customCurveGridUniform.valid());
+    const vfx::test::MockCommand* customCurveGridCommand =
+        findLastUniformCommand(backend, customCurveGridUniform);
+    REQUIRE(customCurveGridCommand != nullptr);
+    std::memcpy(gridValues, customCurveGridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(2.0f));
+    CHECK(gridValues[1] == doctest::Approx(2.0f));
+    runtime.destroyEffect(customCurveEffect);
+    const std::shared_ptr<const vfx::Asset> curveLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_curve_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(curveLoaded != nullptr);
+    vfx::Asset curveAsset = *curveLoaded;
+    for (vfx::AssetProgram& program : curveAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::Flipbook));
+            CHECK(program.flipbookBlend);
+        }
+    }
+    vfx::Effect* curveEffect = runtime.createEffect(curveAsset, {}, &error);
+    INFO(error);
+    REQUIRE(curveEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle curveGridUniform = findUniform(backend, "u_vfxProp_Grid");
+    REQUIRE(curveGridUniform.valid());
+    const vfx::test::MockCommand* curveGridCommand =
+        findLastUniformCommand(backend, curveGridUniform);
+    REQUIRE(curveGridCommand != nullptr);
+    std::memcpy(gridValues, curveGridCommand->data.data(), sizeof(gridValues));
+    CHECK(gridValues[0] == doctest::Approx(2.0f));
+    CHECK(gridValues[1] == doctest::Approx(2.0f));
+    runtime.destroyEffect(curveEffect);
+
+    backend.destroyProgram(shadowProgram);
+    CHECK(backend.liveBufferCount() == 0u);
+}

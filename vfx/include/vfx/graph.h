@@ -65,6 +65,28 @@ enum class SortOrder : std::uint8_t {
 
 enum class OutputType : std::uint8_t {
     Quad,
+    Mesh,
+    Ribbon,
+};
+
+enum class RibbonTilingMode : std::uint8_t {
+    Stretch,
+    RepeatPerSegment,
+    Custom,
+};
+
+enum class UVMode : std::uint8_t {
+    Default,
+    ScaleAndBias,
+    Flipbook,
+};
+
+enum class CurveWrapMode : std::uint8_t {
+    Default = 0,
+    Once = 1,
+    Loop = 2,
+    PingPong = 4,
+    Clamp = 8,
 };
 
 struct CurveKey {
@@ -84,6 +106,8 @@ struct Property {
     std::array<std::uint32_t, 4> defaultUint{};
     std::string defaultTexture;
     std::vector<CurveKey> curve;
+    CurveWrapMode preWrapMode = CurveWrapMode::Clamp;
+    CurveWrapMode postWrapMode = CurveWrapMode::Clamp;
     std::vector<GradientKey> gradient;
 };
 
@@ -159,12 +183,35 @@ struct SortDesc {
 
 struct OutputDesc {
     OutputType type = OutputType::Quad;
+    std::string mesh;
     bool lit = false;
     BlendMode blend = BlendMode::Alpha;
     std::string texture;
     bool softParticles = false;
     bool castShadows = false;
     bool generateMotionVector = true;
+    RibbonTilingMode ribbonTiling = RibbonTilingMode::Stretch;
+    bool ribbonSwapUV = false;
+    std::uint32_t ribbonSegments = 2;
+    float ribbonTexCoord = 0.0f;
+    std::string ribbonTexCoordProperty;
+    UVMode uvMode = UVMode::Default;
+    Vec2 uvScale{1.0f, 1.0f};
+    Vec2 uvBias{};
+    std::string uvScaleProperty;
+    std::string uvBiasProperty;
+    Value uvScaleExpression;
+    Value uvBiasExpression;
+    Vec2 flipbookSize{1.0f, 1.0f};
+    std::string flipbookSizeProperty;
+    Value flipbookSizeExpression;
+    Value ribbonTexCoordExpression;
+    bool flipbookBlend = false;
+    std::string uvScaleExpressionCode;
+    std::string uvBiasExpressionCode;
+    std::string flipbookSizeExpressionCode;
+    std::string ribbonTexCoordExpressionCode;
+    std::vector<std::string> expressionProperties;
     std::int32_t sortPriority = 0;
     float softDistance = 0.1f;
     float metallic = 0.0f;
@@ -210,6 +257,7 @@ struct SubgraphDesc {
 struct Graph {
     std::uint32_t version = 1;
     std::string name;
+    std::string sourcePath;
     std::uint32_t cullingFlags = 0;
     std::vector<Property> properties;
     std::vector<AttributeDesc> attributes;

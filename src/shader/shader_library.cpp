@@ -198,9 +198,13 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto depthPyramidDownsample = backend->find("depthPyramidDownsample");
     const auto depthPyramidCompute = backend->find("depthPyramidCompute");
     const auto depthPyramidMaxCompute = backend->find("depthPyramidMaxCompute");
+    const auto probeConvolveCompute = backend->find("probeConvolveCompute");
     const auto sky = backend->find("sky");
     const auto volumetricFog = backend->find("volumetricFog");
     const auto volumetricFogComposite = backend->find("volumetricFogComposite");
+    const auto fogVoxelization = backend->find("fogVoxelization");
+    const auto volumetricLighting = backend->find("volumetricLighting");
+    const auto volumetricLightingFiltering = backend->find("volumetricLightingFiltering");
     const auto debugLightData = backend->find("debugLightData");
     const auto debugNormal = backend->find("debugNormal");
     const auto debugMotionVectors = backend->find("debugMotionVectors");
@@ -210,10 +214,18 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto debugShadowAtlas = backend->find("debugShadowAtlas");
     const auto debugColor = backend->find("debugColor");
     const auto debugLightmap = backend->find("debugLightmap");
+    const auto debugReflectionProbe = backend->find("debugReflectionProbe");
     const auto debugAlbedo = backend->find("debugAlbedo");
     const auto debugRoughness = backend->find("debugRoughness");
     const auto debugGbuffer = backend->find("debugGbuffer");
     const auto wireframe = backend->find("wireframe");
+    const auto sprite = backend->find("sprite");
+    const auto spritePlanarLit = backend->find("spritePlanarLit");
+    const auto spritePlanarNormal = backend->find("spritePlanarNormal");
+    const auto planarLight = backend->find("planarLight");
+    const auto planarLightVolume = backend->find("planarLightVolume");
+    const auto planarShadow = backend->find("planarShadow");
+    const auto planarShadowVolume = backend->find("planarShadowVolume");
     const auto gbuffer = backend->find("gbuffer");
     const auto gbufferInstanced = backend->find("gbufferInstanced");
     const auto gbufferClear = backend->find("gbufferClear");
@@ -279,8 +291,10 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         debugNormal == backend->end() || debugMotionVectors == backend->end() ||
         debugDepth == backend->end() || debugDepthPyramid == backend->end() || debugLightCluster == backend->end() ||
         debugShadowAtlas == backend->end() || debugColor == backend->end() ||
-        debugLightmap == backend->end() || debugAlbedo == backend->end() ||
+        debugLightmap == backend->end() || debugReflectionProbe == backend->end() ||
+        debugAlbedo == backend->end() ||
         debugRoughness == backend->end() || debugGbuffer == backend->end() || wireframe == backend->end() ||
+        sprite == backend->end() ||
         gbufferDecals == backend->end() ||
         decal == backend->end() || decalClear == backend->end() || deferredLighting == backend->end() ||
         deferredLightingAdvanced == backend->end() || deferredLightingAdvancedIms == backend->end() ||
@@ -425,9 +439,21 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     if (depthPyramidMaxCompute != backend->end()) {
         m_files.depthPyramidMaxCompute = readCompute(*depthPyramidMaxCompute);
     }
+    if (probeConvolveCompute != backend->end()) {
+        m_files.probeConvolveCompute = readCompute(*probeConvolveCompute);
+    }
     m_files.sky = readFiles(*sky, false);
     m_files.volumetricFog = readFiles(*volumetricFog, false);
     m_files.volumetricFogComposite = readFiles(*volumetricFogComposite, false);
+    if (fogVoxelization != backend->end()) {
+        m_files.fogVoxelization = readCompute(*fogVoxelization);
+    }
+    if (volumetricLighting != backend->end()) {
+        m_files.volumetricLighting = readCompute(*volumetricLighting);
+    }
+    if (volumetricLightingFiltering != backend->end()) {
+        m_files.volumetricLightingFiltering = readCompute(*volumetricLightingFiltering);
+    }
     m_files.debugLightData = readFiles(*debugLightData, false);
     m_files.debugNormal = readFiles(*debugNormal, false);
     m_files.debugMotionVectors = readFiles(*debugMotionVectors, false);
@@ -437,10 +463,30 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.debugShadowAtlas = readFiles(*debugShadowAtlas, false);
     m_files.debugColor = readFiles(*debugColor, false);
     m_files.debugLightmap = readFiles(*debugLightmap, false);
+    m_files.debugReflectionProbe = readFiles(*debugReflectionProbe, false);
     m_files.debugAlbedo = readFiles(*debugAlbedo, true);
     m_files.debugRoughness = readFiles(*debugRoughness, true);
     m_files.debugGbuffer = readFiles(*debugGbuffer, false);
     m_files.wireframe = readFiles(*wireframe, false);
+    m_files.sprite = readFiles(*sprite, false);
+    if (spritePlanarLit != backend->end()) {
+        m_files.spritePlanarLit = readFiles(*spritePlanarLit, false);
+    }
+    if (spritePlanarNormal != backend->end()) {
+        m_files.spritePlanarNormal = readFiles(*spritePlanarNormal, false);
+    }
+    if (planarLight != backend->end()) {
+        m_files.planarLight = readFiles(*planarLight, false);
+    }
+    if (planarLightVolume != backend->end()) {
+        m_files.planarLightVolume = readFiles(*planarLightVolume, false);
+    }
+    if (planarShadow != backend->end()) {
+        m_files.planarShadow = readFiles(*planarShadow, false);
+    }
+    if (planarShadowVolume != backend->end()) {
+        m_files.planarShadowVolume = readFiles(*planarShadowVolume, false);
+    }
     if (gbuffer != backend->end()) {
         m_files.gbuffer = readFiles(*gbuffer, true);
     }
@@ -529,11 +575,13 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.debugLightCluster.fragments.empty() && !m_files.debugShadowAtlas.vertex.empty() &&
               !m_files.debugShadowAtlas.fragments.empty() && !m_files.debugColor.vertex.empty() &&
               !m_files.debugColor.fragments.empty() && !m_files.debugLightmap.vertex.empty() &&
-              !m_files.debugLightmap.fragments.empty() && !m_files.debugAlbedo.vertex.empty() &&
+              !m_files.debugLightmap.fragments.empty() && !m_files.debugReflectionProbe.vertex.empty() &&
+              !m_files.debugReflectionProbe.fragments.empty() && !m_files.debugAlbedo.vertex.empty() &&
               !m_files.debugAlbedo.fragments.empty() && !m_files.debugRoughness.vertex.empty() &&
               !m_files.debugRoughness.fragments.empty() && !m_files.debugGbuffer.vertex.empty() &&
               !m_files.debugGbuffer.fragments.empty() && !m_files.wireframe.vertex.empty() &&
-              !m_files.wireframe.fragments.empty() && !m_files.gbufferDecals.vertex.empty() &&
+              !m_files.wireframe.fragments.empty() && !m_files.sprite.vertex.empty() &&
+              !m_files.sprite.fragments.empty() && !m_files.gbufferDecals.vertex.empty() &&
               !m_files.gbufferDecals.fragments.empty() && !m_files.decal.vertex.empty() &&
               !m_files.decal.fragments.empty() && !m_files.decalClear.vertex.empty() &&
               !m_files.decalClear.fragments.empty() && !m_files.deferredLighting.vertex.empty() &&
@@ -601,7 +649,10 @@ gfx::ProgramHandle ShaderLibrary::createProgram(const PassFiles& files, uint32_t
     if (lightLayers) {
         variant += kMaterialVariantCount;
     }
-    if (variant >= fragments.size()) {
+    const auto available = [&fragments](uint32_t index) {
+        return index < fragments.size() && !fragments[index].empty();
+    };
+    if (!available(variant)) {
         if (bufferPath) {
             HBG_LOGW("buffer light-list shader variant {} is not compiled", variant);
             return {};
@@ -609,7 +660,7 @@ gfx::ProgramHandle ShaderLibrary::createProgram(const PassFiles& files, uint32_t
         HBG_LOGW("shader variant {} is not compiled; falling back to variant 0", variant);
         variant = 0;
     }
-    if (variant >= fragments.size()) {
+    if (!available(variant)) {
         return {};
     }
 
@@ -861,6 +912,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         files = &m_files.depthPyramidMaxCompute;
         variant = 0;
         break;
+    case PassId::ProbeConvolveCompute:
+        files = &m_files.probeConvolveCompute;
+        variant = 0;
+        break;
     case PassId::Sky:
         files = &m_files.sky;
         variant = 0;
@@ -871,6 +926,18 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::VolumetricFogComposite:
         files = &m_files.volumetricFogComposite;
+        variant = 0;
+        break;
+    case PassId::FogVoxelization:
+        files = &m_files.fogVoxelization;
+        variant = 0;
+        break;
+    case PassId::VolumetricLighting:
+        files = &m_files.volumetricLighting;
+        variant = 0;
+        break;
+    case PassId::VolumetricLightingFiltering:
+        files = &m_files.volumetricLightingFiltering;
         variant = 0;
         break;
     case PassId::DebugLightData:
@@ -909,6 +976,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         files = &m_files.debugLightmap;
         variant = 0;
         break;
+    case PassId::DebugReflectionProbe:
+        files = &m_files.debugReflectionProbe;
+        variant = 0;
+        break;
     case PassId::DebugAlbedo:
         files = &m_files.debugAlbedo;
         break;
@@ -921,6 +992,34 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::Wireframe:
         files = &m_files.wireframe;
+        variant = 0;
+        break;
+    case PassId::Sprite:
+        files = &m_files.sprite;
+        variant = 0;
+        break;
+    case PassId::SpritePlanarLit:
+        files = &m_files.spritePlanarLit;
+        variant = 0;
+        break;
+    case PassId::SpritePlanarNormal:
+        files = &m_files.spritePlanarNormal;
+        variant = 0;
+        break;
+    case PassId::PlanarLight:
+        files = &m_files.planarLight;
+        variant = 0;
+        break;
+    case PassId::PlanarLightVolume:
+        files = &m_files.planarLightVolume;
+        variant = 0;
+        break;
+    case PassId::PlanarShadow:
+        files = &m_files.planarShadow;
+        variant = 0;
+        break;
+    case PassId::PlanarShadowVolume:
+        files = &m_files.planarShadowVolume;
         variant = 0;
         break;
     case PassId::GBuffer:

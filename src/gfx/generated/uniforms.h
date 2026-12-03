@@ -103,13 +103,15 @@ struct PassUniforms {
     Vec4 cookieAtlasParams;
     Vec4 litVariantParams;
     Vec4 lightmapParams2;
+    Vec4 distortionParams;
+    Vec4 refractionParams;
 };
 
 class PassUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_pass_";
 
-    inline static const std::array<UniformDesc, 14> kDescriptors = {
+    inline static const std::array<UniformDesc, 16> kDescriptors = {
         UniformDesc{"u_pass_shadowMatrix", UniformType::Mat4, 1},
         UniformDesc{"u_pass_shadowViewProj", UniformType::Mat4, 1},
         UniformDesc{"u_pass_shadowParams", UniformType::Vec4, 1},
@@ -124,6 +126,8 @@ class PassUniformBinder {
         UniformDesc{"u_pass_cookieAtlasParams", UniformType::Vec4, 1},
         UniformDesc{"u_pass_litVariantParams", UniformType::Vec4, 1},
         UniformDesc{"u_pass_lightmapParams2", UniformType::Vec4, 1},
+        UniformDesc{"u_pass_distortionParams", UniformType::Vec4, 1},
+        UniformDesc{"u_pass_refractionParams", UniformType::Vec4, 1},
     };
 
     bool init(ResourceManager& resources) { return m_block.init(resources, kDescriptors, kPrefix); }
@@ -146,6 +150,8 @@ class PassUniformBinder {
         m_block.set(11, uniforms.cookieAtlasParams);
         m_block.set(12, uniforms.litVariantParams);
         m_block.set(13, uniforms.lightmapParams2);
+        m_block.set(14, uniforms.distortionParams);
+        m_block.set(15, uniforms.refractionParams);
     }
 
   private:
@@ -295,19 +301,23 @@ struct MaterialUniforms {
     Vec4 advanced0;
     Vec4 advanced1;
     Vec4 advanced2;
+    Vec4 advanced3;
+    Vec4 advanced4;
 };
 
 class MaterialUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_material_";
 
-    inline static const std::array<UniformDesc, 6> kDescriptors = {
+    inline static const std::array<UniformDesc, 8> kDescriptors = {
         UniformDesc{"u_material_baseColorFactor", UniformType::Vec4, 1},
         UniformDesc{"u_material_metallicRoughness", UniformType::Vec4, 1},
         UniformDesc{"u_material_emissiveFactor", UniformType::Vec4, 1},
         UniformDesc{"u_material_advanced0", UniformType::Vec4, 1},
         UniformDesc{"u_material_advanced1", UniformType::Vec4, 1},
         UniformDesc{"u_material_advanced2", UniformType::Vec4, 1},
+        UniformDesc{"u_material_advanced3", UniformType::Vec4, 1},
+        UniformDesc{"u_material_advanced4", UniformType::Vec4, 1},
     };
 
     bool init(ResourceManager& resources) { return m_block.init(resources, kDescriptors, kPrefix); }
@@ -322,6 +332,8 @@ class MaterialUniformBinder {
         m_block.set(3, uniforms.advanced0);
         m_block.set(4, uniforms.advanced1);
         m_block.set(5, uniforms.advanced2);
+        m_block.set(6, uniforms.advanced3);
+        m_block.set(7, uniforms.advanced4);
     }
 
   private:
@@ -331,10 +343,18 @@ class MaterialUniformBinder {
 struct ProbeUniforms {
     Mat4 worldToProbe0;
     Mat4 worldToProbe1;
+    Mat4 worldToProbe2;
+    Mat4 worldToProbe3;
     Vec4 extents0;
     Vec4 extents1;
+    Vec4 extents2;
+    Vec4 extents3;
     Vec4 params0;
     Vec4 params1;
+    Vec4 params2;
+    Vec4 params3;
+    Vec4 weights;
+    Vec4 layers;
     Vec4 global;
 };
 
@@ -342,13 +362,21 @@ class ProbeUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_probe_";
 
-    inline static const std::array<UniformDesc, 7> kDescriptors = {
+    inline static const std::array<UniformDesc, 15> kDescriptors = {
         UniformDesc{"u_probe_worldToProbe0", UniformType::Mat4, 1},
         UniformDesc{"u_probe_worldToProbe1", UniformType::Mat4, 1},
+        UniformDesc{"u_probe_worldToProbe2", UniformType::Mat4, 1},
+        UniformDesc{"u_probe_worldToProbe3", UniformType::Mat4, 1},
         UniformDesc{"u_probe_extents0", UniformType::Vec4, 1},
         UniformDesc{"u_probe_extents1", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_extents2", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_extents3", UniformType::Vec4, 1},
         UniformDesc{"u_probe_params0", UniformType::Vec4, 1},
         UniformDesc{"u_probe_params1", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_params2", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_params3", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_weights", UniformType::Vec4, 1},
+        UniformDesc{"u_probe_layers", UniformType::Vec4, 1},
         UniformDesc{"u_probe_global", UniformType::Vec4, 1},
     };
 
@@ -360,11 +388,19 @@ class ProbeUniformBinder {
     void upload(const ProbeUniforms& uniforms) const {
         m_block.set(0, uniforms.worldToProbe0);
         m_block.set(1, uniforms.worldToProbe1);
-        m_block.set(2, uniforms.extents0);
-        m_block.set(3, uniforms.extents1);
-        m_block.set(4, uniforms.params0);
-        m_block.set(5, uniforms.params1);
-        m_block.set(6, uniforms.global);
+        m_block.set(2, uniforms.worldToProbe2);
+        m_block.set(3, uniforms.worldToProbe3);
+        m_block.set(4, uniforms.extents0);
+        m_block.set(5, uniforms.extents1);
+        m_block.set(6, uniforms.extents2);
+        m_block.set(7, uniforms.extents3);
+        m_block.set(8, uniforms.params0);
+        m_block.set(9, uniforms.params1);
+        m_block.set(10, uniforms.params2);
+        m_block.set(11, uniforms.params3);
+        m_block.set(12, uniforms.weights);
+        m_block.set(13, uniforms.layers);
+        m_block.set(14, uniforms.global);
     }
 
   private:
@@ -530,6 +566,7 @@ struct FogUniforms {
     Vec4 params4;
     Vec4 params5;
     Vec4 params6;
+    Vec4 vbuffer;
     std::array<Vec4, 8> localObbRight;
     std::array<Vec4, 8> localObbUp;
     std::array<Vec4, 8> localObbExtents;
@@ -546,7 +583,7 @@ class FogUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_fog_";
 
-    inline static const std::array<UniformDesc, 17> kDescriptors = {
+    inline static const std::array<UniformDesc, 18> kDescriptors = {
         UniformDesc{"u_fog_params", UniformType::Vec4, 1},
         UniformDesc{"u_fog_params2", UniformType::Vec4, 1},
         UniformDesc{"u_fog_albedo", UniformType::Vec4, 1},
@@ -554,6 +591,7 @@ class FogUniformBinder {
         UniformDesc{"u_fog_params4", UniformType::Vec4, 1},
         UniformDesc{"u_fog_params5", UniformType::Vec4, 1},
         UniformDesc{"u_fog_params6", UniformType::Vec4, 1},
+        UniformDesc{"u_fog_vbuffer", UniformType::Vec4, 1},
         UniformDesc{"u_fog_localObbRight", UniformType::Vec4, 8},
         UniformDesc{"u_fog_localObbUp", UniformType::Vec4, 8},
         UniformDesc{"u_fog_localObbExtents", UniformType::Vec4, 8},
@@ -579,16 +617,17 @@ class FogUniformBinder {
         m_block.set(4, uniforms.params4);
         m_block.set(5, uniforms.params5);
         m_block.set(6, uniforms.params6);
-        m_block.setArray(7, uniforms.localObbRight.data(), 8);
-        m_block.setArray(8, uniforms.localObbUp.data(), 8);
-        m_block.setArray(9, uniforms.localObbExtents.data(), 8);
-        m_block.setArray(10, uniforms.localObbCenter.data(), 8);
-        m_block.setArray(11, uniforms.localScattering.data(), 8);
-        m_block.setArray(12, uniforms.localFaceFadePos.data(), 8);
-        m_block.setArray(13, uniforms.localFaceFadeNeg.data(), 8);
-        m_block.setArray(14, uniforms.localDistanceFade.data(), 8);
-        m_block.setArray(15, uniforms.localMaskTiling.data(), 8);
-        m_block.setArray(16, uniforms.localMaskScroll.data(), 8);
+        m_block.set(7, uniforms.vbuffer);
+        m_block.setArray(8, uniforms.localObbRight.data(), 8);
+        m_block.setArray(9, uniforms.localObbUp.data(), 8);
+        m_block.setArray(10, uniforms.localObbExtents.data(), 8);
+        m_block.setArray(11, uniforms.localObbCenter.data(), 8);
+        m_block.setArray(12, uniforms.localScattering.data(), 8);
+        m_block.setArray(13, uniforms.localFaceFadePos.data(), 8);
+        m_block.setArray(14, uniforms.localFaceFadeNeg.data(), 8);
+        m_block.setArray(15, uniforms.localDistanceFade.data(), 8);
+        m_block.setArray(16, uniforms.localMaskTiling.data(), 8);
+        m_block.setArray(17, uniforms.localMaskScroll.data(), 8);
     }
 
   private:

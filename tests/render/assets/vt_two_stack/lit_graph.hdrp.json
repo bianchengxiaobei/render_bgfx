@@ -1,0 +1,12 @@
+{
+  "materials": {
+    "GraphMat": {
+      "shader": "vt_two_stack.sgb",
+      "textureOverrides": {
+        "_VTA_Base": "vt_a.bmp",
+        "_VTB_Base": "vt_b.bmp"
+      },
+      "materialType": "lit"
+    }
+  }
+}

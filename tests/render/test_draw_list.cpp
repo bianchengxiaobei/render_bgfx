@@ -178,6 +178,25 @@ TEST_CASE("shader pass tags follow HDRP material pass support") {
     CHECK((unlitMask & shaderPassMask(ShaderPass::DepthForwardOnly)) != 0);
     CHECK((unlitMask & shaderPassMask(ShaderPass::Forward)) == 0);
     CHECK((unlitMask & shaderPassMask(ShaderPass::GBuffer)) == 0);
+
+    asset::Material distortion;
+    distortion.type = asset::MaterialType::Unlit;
+    distortion.alphaMode = asset::AlphaMode::Blend;
+    distortion.distortionEnabled = true;
+    distortion.distortionTexture.imageIndex = 0;
+    const ShaderPassMask distortionMask = defaultShaderPassMask(distortion);
+    CHECK((distortionMask & shaderPassMask(ShaderPass::DistortionVectors)) != 0);
+    CHECK((distortionMask & shaderPassMask(ShaderPass::ForwardOnly)) != 0);
+
+    distortion.distortionOnly = true;
+    const ShaderPassMask distortionOnlyMask = defaultShaderPassMask(distortion);
+    CHECK((distortionOnlyMask & shaderPassMask(ShaderPass::DistortionVectors)) != 0);
+    CHECK((distortionOnlyMask & shaderPassMask(ShaderPass::ForwardOnly)) == 0);
+
+    distortion.distortionTexture.imageIndex = -1;
+    const ShaderPassMask missingMapMask = defaultShaderPassMask(distortion);
+    CHECK((missingMapMask & shaderPassMask(ShaderPass::DistortionVectors)) == 0);
+    CHECK((missingMapMask & shaderPassMask(ShaderPass::ForwardOnly)) != 0);
 }
 
 TEST_CASE("draw list filters by pass tag and HDRP render queue") {

@@ -155,6 +155,8 @@ CompileResult compile(const Graph& source, const NodeRegistry& registry, const C
         result.error = "property collection failed";
         return result;
     }
+    const std::vector<detail::VirtualTextureStackInfo> virtualTextureStacks =
+        detail::collectVirtualTextureStacks(graph, active, properties);
     detail::KeywordSet keywords = detail::collectKeywords(graph, *target, options.variants,
                                                           options.maxVariants);
     if (!keywords.ok) {
@@ -267,19 +269,29 @@ CompileResult compile(const Graph& source, const NodeRegistry& registry, const C
                     file << "#include \"" << (stage == 0 ? pass.vertexTemplate : pass.fragmentTemplate)
                          << "\"\n";
                 }
+                std::vector<std::string> passDefines = defines;
+                std::string passDefineText = defineText;
+                if ((pass.id == "forward" || pass.id == "gbuffer") && target->id != "preview" &&
+                    (emitted.requiredFeatureMask & detail::kGraphFeatureVirtualTexture) != 0u) {
+                    passDefines.push_back("HBG_SG_VT_FEEDBACK=1");
+                    if (!passDefineText.empty()) {
+                        passDefineText.push_back(';');
+                    }
+                    passDefineText += "HBG_SG_VT_FEEDBACK=1";
+                }
                 for (Backend backend : options.backends.empty()
                                            ? std::vector<Backend>{Backend::Dxbc, Backend::Spirv}
                                            : options.backends) {
                     const std::string outputName = pass.id + "." + std::to_string(variant.key) + "." +
                                                    backendName(backend) + "." + stageSuffix + ".bin";
                     const std::string hashKey = templateHash + "|" + std::to_string(content) + "|" +
-                                                generatorVersion() + "|" + defineText + "|" +
+                                                generatorVersion() + "|" + passDefineText + "|" +
                                                 std::to_string(fnv1a(emitted.source)) + "|" +
                                                 std::to_string(passIndex) + "|" +
                                                 std::to_string(variant.key);
                     detail::ShadercResult compiled = detail::compileShader(
                         shaderc, wrapper.string(), (cache / outputName).string(), stageName, backend,
-                        defines, hashKey);
+                        passDefines, hashKey);
                     if (!compiled.ok) {
                         Diagnostic diagnostic;
                         diagnostic.severity = Severity::Error;
@@ -315,6 +327,7 @@ CompileResult compile(const Graph& source, const NodeRegistry& registry, const C
     packed.graph = &graph;
     packed.target = target;
     packed.properties = properties.properties;
+    packed.virtualTextureStacks = virtualTextureStacks;
     packed.keywords = keywords.keywords;
     packed.variants = keywords.variants;
     packed.blobs = std::move(blobs);

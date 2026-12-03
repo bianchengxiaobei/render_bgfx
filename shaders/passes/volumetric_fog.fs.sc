@@ -7,6 +7,7 @@ $input v_texcoord0
 SAMPLER2D(s_depthSource, 2);
 SAMPLER2D(s_motionVectors, 3);
 SAMPLER2D(s_fogHistory, 4);
+SAMPLER3D(s_fogVBufferLighting, 14);
 SAMPLER2D(s_fogMask0, 10);
 SAMPLER2D(s_fogMask1, 11);
 SAMPLER2D(s_fogMask2, 12);
@@ -18,6 +19,33 @@ vec3 hbgFogWorldPosition(vec2 uv, float rawDepth)
     vec4 world = mul(u_global_invViewProj, clip);
     world.xyz /= max(world.w, 1.0e-6);
     return world.xyz;
+}
+
+bool hbgFogVBufferActive()
+{
+    return mod(floor(u_fog_vbuffer.y), 2.0) > 0.5;
+}
+
+bool hbgFogVBufferFiltered()
+{
+    return mod(floor(u_fog_vbuffer.y * 0.5), 2.0) > 0.5;
+}
+
+float hbgFogVBufferDepth(float distance)
+{
+    const float extent = max(u_fog_vbuffer.x, 0.1);
+    const float normalized = clamp(distance / extent, 0.0, 1.0);
+    if (u_fog_params5.w > 0.5)
+    {
+        return clamp(log2(normalized * 15.0 + 1.0) * 0.25, 0.0, 1.0);
+    }
+    return normalized;
+}
+
+vec4 hbgFogVBufferSample(vec2 uv, float distance)
+{
+    const vec2 clampedUv = clamp(uv, vec2(0.0, 0.0), vec2(1.0, 1.0));
+    return texture3DLod(s_fogVBufferLighting, vec3(clampedUv, hbgFogVBufferDepth(distance)), 0.0);
 }
 
 float hbgFogHeightMultiplier(float height)
@@ -202,7 +230,7 @@ float hbgFogLocalFade(int index, vec3 local, float distance)
         {
             return 0.0;
         }
-        const float edge = clamp(facePos.x, 1.0e-4, 1.0);
+        const float edge = clamp(1.0 / facePos.x, 1.0e-4, 1.0);
         fade = saturate((1.0 - radius) / edge);
     }
     else
@@ -336,6 +364,29 @@ vec3 hbgFogLocalScattering(vec3 samplePosition, float distance, out float extinc
     return scattering;
 }
 
+void hbgFogM4Sample(vec3 samplePosition, vec3 rayDirection, float distance, float baseExtinction,
+                    vec3 fogAlbedo, float anisotropy, float phase, vec3 directionalRadiance,
+                    vec3 ambientRadiance, out vec3 scatteringCoefficient, out float extinction,
+                    out vec3 radiance)
+{
+    const float heightMultiplier = hbgFogHeightMultiplier(samplePosition.y);
+    const float globalExtinction = baseExtinction * heightMultiplier;
+    float localExtinction = 0.0;
+    const vec3 localScattering = hbgFogLocalScattering(samplePosition, distance, localExtinction);
+    extinction = globalExtinction + localExtinction;
+
+    float directionalVisibility = 1.0;
+    if (u_fog_params3.x > 0.5)
+    {
+        directionalVisibility = hbgSampleDirectionalShadowVolumetric(samplePosition, -rayDirection);
+    }
+
+    const vec3 directional = directionalRadiance * phase * directionalVisibility;
+    const vec3 punctual = hbgFogPunctualRadiance(samplePosition, rayDirection, anisotropy);
+    radiance = directional + punctual + ambientRadiance;
+    scatteringCoefficient = fogAlbedo * globalExtinction + localScattering;
+}
+
 void main()
 {
     const vec2 uv = v_texcoord0;
@@ -369,7 +420,7 @@ void main()
     const float baseExtinction = max(u_fog_params.z, 0.0);
     const float anisotropy = clamp(u_fog_params.w, -0.99, 0.99);
     const float globalLightProbeDimmer = max(u_fog_params2.w, 0.0);
-    const bool temporal = u_fog_params3.z > 0.5;
+    const bool temporal = u_fog_params3.z > 0.5 && !hbgFogVBufferActive();
     const bool temporalJitter = temporal && u_fog_params5.y > 0.5;
     const float frameIndex = floor(u_global_time.z);
     const float jitter = temporalJitter ? hbgFogHash(gl_FragCoord.xy + frameIndex * 17.0) : 0.5;
@@ -382,34 +433,72 @@ void main()
 
     vec3 inScattering = vec3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
-    for (int stepIndex = 0; stepIndex < 64; ++stepIndex)
+    if (hbgFogVBufferActive())
     {
-        if (stepIndex >= stepCount)
+        const float vBufferExtent = min(rayDistance, max(u_fog_vbuffer.x, 0.1));
+        const float vBufferStepLength = vBufferExtent / float(stepCount);
+        for (int stepIndex = 0; stepIndex < 64; ++stepIndex)
         {
-            break;
+            if (stepIndex >= stepCount)
+            {
+                break;
+            }
+            const float distance = (float(stepIndex) + jitter) * vBufferStepLength;
+            const vec3 samplePosition = cameraPosition + rayDirection * distance;
+            const vec4 vbuffer = hbgFogVBufferSample(uv, distance);
+            const float extinction = max(vbuffer.a, 0.0);
+            inScattering += transmittance * max(vbuffer.rgb, vec3(0.0, 0.0, 0.0)) * vBufferStepLength;
+            transmittance *= exp(-extinction * vBufferStepLength);
         }
 
-        const float distance = (float(stepIndex) + jitter) * stepLength;
-        const vec3 samplePosition = cameraPosition + rayDirection * distance;
-        const float heightMultiplier = hbgFogHeightMultiplier(samplePosition.y);
-        const float globalExtinction = baseExtinction * heightMultiplier;
-        float localExtinction = 0.0;
-        const vec3 localScattering = hbgFogLocalScattering(samplePosition, distance, localExtinction);
-        const float extinction = globalExtinction + localExtinction;
-        const float opacity = 1.0 - exp(-extinction * stepLength);
-
-        float directionalVisibility = 1.0;
-        if (u_fog_params3.x > 0.5)
+        const float fallbackStart = vBufferExtent;
+        const float fallbackLength = rayDistance - fallbackStart;
+        if (fallbackLength > 1.0e-4)
         {
-            directionalVisibility = hbgSampleDirectionalShadowVolumetric(samplePosition, -rayDirection);
+            const float fallbackStepLength = fallbackLength / float(stepCount);
+            for (int stepIndex = 0; stepIndex < 64; ++stepIndex)
+            {
+                if (stepIndex >= stepCount)
+                {
+                    break;
+                }
+                const float distance = fallbackStart + (float(stepIndex) + jitter) * fallbackStepLength;
+                const vec3 samplePosition = cameraPosition + rayDirection * distance;
+                vec3 scatteringCoefficient;
+                float extinction;
+                vec3 radiance;
+                hbgFogM4Sample(samplePosition, rayDirection, distance, baseExtinction, fogAlbedo, anisotropy,
+                               phase, directionalRadiance, ambientRadiance, scatteringCoefficient, extinction,
+                               radiance);
+                const float opacity = 1.0 - exp(-extinction * fallbackStepLength);
+                inScattering += transmittance *
+                                (scatteringCoefficient / max(extinction, 1.0e-6)) * radiance * opacity;
+                transmittance *= 1.0 - opacity;
+            }
         }
+    }
+    else
+    {
+        for (int stepIndex = 0; stepIndex < 64; ++stepIndex)
+        {
+            if (stepIndex >= stepCount)
+            {
+                break;
+            }
 
-        const vec3 directional = directionalRadiance * phase * directionalVisibility;
-        const vec3 punctual = hbgFogPunctualRadiance(samplePosition, rayDirection, anisotropy);
-        const vec3 radiance = directional + punctual + ambientRadiance;
-        const vec3 scatteringCoefficient = fogAlbedo * globalExtinction + localScattering;
-        inScattering += transmittance * (scatteringCoefficient / max(extinction, 1.0e-6)) * radiance * opacity;
-        transmittance *= 1.0 - opacity;
+            const float distance = (float(stepIndex) + jitter) * stepLength;
+            const vec3 samplePosition = cameraPosition + rayDirection * distance;
+            vec3 scatteringCoefficient;
+            float extinction;
+            vec3 radiance;
+            hbgFogM4Sample(samplePosition, rayDirection, distance, baseExtinction, fogAlbedo, anisotropy,
+                           phase, directionalRadiance, ambientRadiance, scatteringCoefficient, extinction,
+                           radiance);
+            const float opacity = 1.0 - exp(-extinction * stepLength);
+            inScattering += transmittance *
+                            (scatteringCoefficient / max(extinction, 1.0e-6)) * radiance * opacity;
+            transmittance *= 1.0 - opacity;
+        }
     }
 
     if (temporal && u_fog_params4.w > 0.5 && u_fog_params4.z > 0.0)

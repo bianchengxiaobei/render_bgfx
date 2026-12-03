@@ -676,4 +676,247 @@ V1.0b.3 在 `vfx/include/vfx/expression.h` / `vfx/src/compiler/expression.cpp` �
 - Renderer: `addTransparentFramePasses()` walks active instances in order (skipping `isInstanceCulled`), groups by `outputBatchSize()`, unions each group's `instanceBounds()`, and creates a submission with that union-center key. Each submission becomes a `VFX Output N Batch B` pass at its sorted transparent cursor; segment insertion is unchanged. The log reports `effects=<unique> batches=<submissions> segments=<segments>`.
 - Unchanged paths: VFX internal particle KVP/indirection sorting, simulation, motion-vector submission, shadows, pre-refraction, transparent backface, and GPU-driven transparent fallback. MV still runs after all transparent segments; shadow still draws every instance.
 - Verification: runtime 34/34 (843 assertions) covers a 3-instance limit-1 effect: `outputBatchCount()==3`, batch 1 uses `vfx.CurveVisual.active.indirect.1` with `{3,1,97,1}`, culling the middle instance yields 2 batches over active `[0,2]`, and destroy leaves zero live buffers. New `hbg_vfx_transparent_batch_sort_d3d11/vulkan`: 3 grouped `curve_unlit` instances at z=0.5/1.0/2.0 plus a transparent panel at z=1.4; effect-level logs `batches=1`, `vfx_draws=2`, batch mode logs `batches=3`, `vfx_draws=6`, and the two orders differ by 4,680 px / max delta 81 on both backends. Per-backend goldens pass; cross-backend is max 1 px/delta 1. Existing transparent-sort, instancing/cull, and shadow suites pass; VFX CTest 106/106 after rerunning transient/missing-target failures, runtime 34/34 (843), VFX tests 98/98, compiler 30/30 (507), adapter 8/8, `hbg_tests` 325/33,719, CTest 150.
-- Limits: interleaving is per batch, not per particle; with batch size >1 transparent objects cannot split a batch. Keys use the batch union bounds center, not per-particle depth. Pre-refraction/backface/GPU-driven transparent paths remain effect-level. Splitting increases pass/draw count and CPU submission; the default `--vfx-instance-batch=0` avoids it. Shadow and MV are never split by this feature.
+- Limits: interleaving is per batch, not per particle; with batch size >1 transparent objects cannot split a batch. Keys use the batch union bounds center, not per-particle depth. V3.25 later adds an opt-in depth-band approximation, but V3.24 itself remains per-batch. Pre-refraction/backface/GPU-driven transparent paths remain effect-level. Splitting increases pass/draw count and CPU submission; the default `--vfx-instance-batch=0` avoids it. Shadow and MV are never split by this feature.
+
+## 38. V3.25 Mesh/Ribbon outputs and per-particle transparent bands
+
+- Boundary: V3.25 adds two color output shapes beyond the quad: `mesh` with a built-in `cube` (36 vertices) or `triangle` (3 vertices), and `ribbon` as one camera-facing segment (6 vertices) built from `oldPosition`→`position`. It also adds opt-in `--vfx-particle-sort` / `PipelineSettings::supportVFXTransparentParticleSort`, a depth-band approximation that lets scene transparent items split one VFX effect without a CPU particle readback.
+- Reference: Unity `Editor/Models/Contexts/Implementations/VFXMeshOutput.cs:10`, `VFXPlanarPrimitiveOutput.cs:26-55`, `VFXComposedParticleStripOutput.cs:17`, and `VFXQuadStripOutput.cs:8` define the output families; HDRP `HDRenderPipeline.cs:3475,3498` defines transparent sorting. hdrp-bgfx intentionally scopes v1 to built-in meshes and one-segment ribbons rather than importing Unity mesh/strip assets.
+- Asset contract: output JSON accepts `type:"mesh"` with optional `mesh:"cube"|"triangle"`, or `type:"ribbon"`. Mesh/ribbon default `generateMotionVector=false`; V3.25 itself rejects shadow/MV, and V3.26 adds the geometry-specific static paths. The 32-byte OUTPUTS record keeps its size and uses reserved byte 23 for per-particle vertex count: `0` means legacy 6, cube=36, triangle=3, ribbon=6. Existing quad bytes are preserved apart from the normal shader-contract rebake.
+- Compiler: output VS uses `localVertex = vertexID % N`; cube expands six faces, triangle expands three vertices, ribbon expands six vertices from current/previous world positions, cross-product side, and `size/scale` width. `v_uv`, `v_worldPos`, and `v_normal` feed the existing unlit/lit/soft fragment paths. The fill-indirect kernel declares `u_vfxIndirectVertices` and writes `numVertices=count*N` (0 falls back to 6).
+- Runtime: mesh outputs (vertex count != 6) get an output-specific active-indirect cache so they can reuse active-list/instancing/cull/batch behavior with their own vertex count; ribbon stays on the six-vertex path. `Effect::supportsParticleTransparentSort()` is true only when every output is non-opaque. `Runtime::encodeOutputEffectParticleBand()` sets `u_vfxParticleBand={min,max,1,0}`; VS rejects band-outside particles by zeroing `gl_Position`.
+- Renderer: the particle path is enabled only for a distance-monotonic transparent DrawList and only when every active effect supports banding. It creates `N+1` distance bands around the sorted scene transparent items, emits a VFX band pass before/between/after the item segments, and falls back to V3.24/V3.16 when unsupported. Scene transparent items are still separated as one-item `DrawList` segments in this v1.
+- Verification: parser/compiler/runtime additions are covered by focused unit tests (runtime 35/35, 870 assertions; compiler mesh/ribbon source tests; all checked-in assets rebaked and individually `vfxbake --check` clean). New `hbg_vfx_mesh_ribbon_*` and `hbg_vfx_particle_sort_*` CTests pass on D3D11/Vulkan in V3.27. No broad smoke suite was run.
+- Limits: external mesh assets/submeshes/material slots, multi-segment ribbon history, true strip MV, pre-refraction/backface integration, and true per-surface particle interleaving remain future work. V3.26 adds mesh/ribbon shadow and mesh MV; band passes can be numerous and do not compact particles on GPU.
+
+## 39. V3.26 Mesh/Ribbon shadow and motion vectors
+
+- Boundary: V3.26 lets the V3.25 `mesh` and `ribbon` outputs use `castShadows` and `generateMotionVector`. It adds no external mesh/strip asset, no multi-segment ribbon history, and no public API change. Mesh/ribbon still use the built-in cube/triangle and one-segment ribbon geometry.
+- Reference: Unity `Editor/Models/Contexts/Implementations/VFXMeshOutput.cs:16` and `VFXQuadStripOutput.cs:29` mark mesh/strip outputs as implementing motion vectors; `Shaders/ParticleMeshes/PassShadowCaster.template:17-18` and `PassVelocity.template:12` route both passes through the mesh vertex generator; `Shaders/ParticleMeshes/Pass.template:73-103` builds `elementToVFX` from position/rotation/scale, and `Shaders/VFXParticleCommon.template:198` computes current/previous clip positions.
+- Asset contract: no OUTPUTS record growth or binary version change. The existing `flags:u32` at offset 16 keeps bit0 as "has texture property" and uses bit1 as the ribbon marker; old quad/cube outputs keep their prior bytes. `generateMotionVector:false` still uses byte 22's disabled encoding. `ribbon_visual.vfxb` was rebaked for the flag; `mesh_visual.vfxb` was rebaked for the position fix and generated output VS.
+- Mesh position fix: the V3.25 mesh VS generated only the rotated/scaled local mesh vertex and omitted the particle `position`; V3.26 uses `rotated + position` before the effect/instance transform. This matches the Unity element-to-VFX matrix semantics and makes cube/triangle particles appear at their particle positions.
+- Runtime: `AssetProgram::ribbon` is decoded from flag bit1. `encodeShadow()` and `encodeMotionVectors()` upload `u_vfxGeometryParams={vertexCount, mode}` per output, with mode 0=quad, 1=cube, 2=triangle, 3=ribbon. Shadow indirect args are cached per per-particle vertex count (`.shadow.indirect.36`/`.3`; six-vertex quad/ribbon keeps `.shadow.indirect`), while V3.23 total-instance batching remains unchanged. `u_vfxIndirectVertices` sets the matching shadow fill count.
+- Shaders: `vfx_shadow.vs.sc` and `vfx_motion_vectors.vs.sc` expand quad/cube/triangle/ribbon in the same vertex-count/local-vertex layout as the color output. Mesh current/previous positions use `position`/`oldPosition`; ribbon current geometry uses the one-segment side vector. The shared shadow/MV programs therefore stay single fixed programs; only two uniforms select the geometry.
+- Verification: runtime 36/36 (886) covers mesh shadow args `vfx.MeshParticles.shadow.indirect.36`, `u_vfxGeometryParams={36,1,0,0}`, `u_vfxIndirectVertices=36`, one draw, and ribbon `program.ribbon`; compiler 32/32 (680) covers allowed flags and `rotated + position`; `hbg_vfx_tests` 99/99 (38,300), adapter 8/8 (328), all assets pass `vfxbake --check`, and the shadow/MV DXBC and SPIR-V variants compile (4 each). CTest 158. The V3.25 mesh/ribbon and particle-sort GPU CTests now pass on D3D11/Vulkan; no glTF crash reproduced.
+- Limits: ribbon MV has no strip history, so previous clip positions are approximated by translating the current segment by `previousEndpoint - currentEndpoint`; it is not Unity's full per-strip history. External mesh assets/submeshes/material slots, mesh UV/tangent asset data, multi-segment ribbon, and depth/normal mesh shadows remain missing. Shadow args are shared by outputs with the same vertex count; no GPU cull compaction.
+
+## 40. V3.27 Mesh/Ribbon automatic bounds
+
+- Boundary: V3.20 tightens the camera-facing quad AABB; V3.27 extends automatic bounds to the V3.25 built-in mesh and one-segment ribbon outputs. It changes only the per-system bounds compute kernel. Binary format, runtime API, static shadow/MV shaders, culling flags, and the quad-only bounds path are unchanged.
+- Reference: Unity `Shaders/VFXBoundsUtils.hlsl:41-65` computes a 3D radius from all three element axes, `:73-85` derives tight extents from element-matrix columns, and `:150-168` writes the per-instance bound words. `Editor/Data/VFXDataParticle.cs:928-938` applies this path to automatic-bounds systems. hdrp-bgfx has no `axisX/Y/Z` or `pivotX/Y/Z`, so this step uses the existing `angle` (Z rotation), `size`, `scale`, `position`, and `oldPosition`.
+- Compiler: `makeBoundsSource()` selects the output geometry at bake time. Quad-only systems keep the V3.20 source verbatim. Mesh extents use `halfSize=0.5*abs(size)*abs(scale)` and Z-rotated axis extents; cube includes `halfSize.z`, triangle uses `z=0`. Ribbon extents are the AABB of `position`/`oldPosition` expanded by half the same width used by the ribbon VS. Multiple outputs are unioned with per-particle min/max before the existing FloatFlip atomics.
+- Assets: `mesh_auto_bounds` (cube `size=2`, `scale=(1,2,3)`) and `ribbon_auto_bounds` exercise the GPU readback. They bring the checked-in asset count to 35. `lit_visual`, `shadow_visual`, and `soft_visual` were rebaked against the current lit shader pack so the asset check remains clean; the quad-only `auto_bounds` kernel source did not change.
+- Verification: compiler 32/32 (680) includes mesh/ribbon bounds source assertions and a quad fallback assertion; D3D11/Vulkan reference tests read back mesh `min=(-1,-2,-3)/max=(1,2,3)` and ribbon `min=(-1,-1,-1)/max=(1,1,1)`; the original auto-bounds test still passes. Runtime 36/36 (886), VFX 99/99 (38,300), adapter 8/8 (328), asset check 35/35 (856s), editor roundtrip 35 assets (533s), VFX fast suite 104/104, CTest 158. The V3.25 `hbg_vfx_mesh_ribbon_*` and `hbg_vfx_particle_sort_*` GPU CTests pass 4/4; the earlier glTF loader crash did not reproduce.
+- Limits: still an axis-aligned conservative box, not Unity's axis/angle/pivot OBB. Mesh coverage is limited to built-in cube/triangle with Z rotation; no external mesh/submesh, tangent/UV, or material slots. Ribbon expands its finite-width segment in all axes and includes `oldPosition`; no multi-segment history or per-segment OBB. Bounds remain an async GPU readback; camera changes while paused do not dispatch new bounds.
+## 41. V3.28 External mesh v1（OBJ）
+
+- Boundary: V3.25/V3.26/V3.27 cover built-in cube/triangle and one-segment ribbon. V3.28 lets `mesh` reference one external `.obj`, bakes expanded triangle vertices into the asset, and reuses the same mesh buffer for color, shadow, and motion vectors. It keeps `.vfxb` version 6 and the 32-byte OUTPUTS record; the optional `MESH` section and OUTPUTS flags bit2 are additive.
+- Reference: Unity `VFXMeshOutput.cs:10-22` and `VFXStaticMeshOutput.cs:13-50` render mesh particle/static mesh outputs; `VFXCommon.hlsl:693-715` builds the element-to-VFX matrix from axis/angle/pivot/size/position. hdrp-bgfx supports only one OBJ primitive and no material/submesh.
+- Compiler: `mesh_obj.cpp` parses `v`/`vn`/`vt`/`f`, fan-triangulates polygons, and expands face corners into at most 255 vertices; missing normals use the triangle normal, missing UVs use zero. `OutputProgram.vertexCount` is the expanded count and `externalMesh=true`; the color VS reads stage 11, while `makeBoundsSource()` emits `meshCenter`/`meshHalf` scaled by `size*scale` and rotated by Z `angle`.
+- Binary/runtime: optional `MESH` section id 13 stores `{u32 vertexCount, u32 stride=32, float8[count]}`; OUTPUTS flags bit2 marks external; runtime creates `vfx.externalMesh` as a storage-vertex buffer, binds it at stage 11 for color/shadow/MV, and uses geometry mode 4.
+- Shaders: `vfx_shadow.vs.sc` and `vfx_motion_vectors.vs.sc` read position/normal/UV from stage 11 in mode 4; MV reuses the current mesh vertex with the particle's `position`/`oldPosition`.
+- Assets/tests: `external_mesh.obj`, `external_mesh_visual` (color + shadow/MV), and `external_mesh_auto_bounds` bring the checked-in count to 37. `vfx_mesh_ribbon` adds a green external-mesh effect; `check_green.py` verifies visible green pixels on D3D11/Vulkan. Compiler 33/33 (704), runtime 36/36 (911), `hbg_vfx_tests` 99/99 (38,300), asset check 37/37, external bounds 2/2, CTest 160/VFX 116; focused external editor roundtrip 1 passed. Static shadow/MV stage-11 shaders compile 4 DXBC + 4 SPIR-V variants.
+- Limits: single OBJ primitive, single external mesh per asset, no index buffer, submesh, material slot, tangent/second UV, skinning, or morph targets. Shadow/MV are current-mesh approximations; bounds remain AABB and asynchronous. Full VFX fast/full smoke was not rerun for this step.
+
+## 42. V3.29 Ribbon history v1（2 段 trail）
+
+- Boundary: V3.25/V3.26/V3.27/V3.28 cover built-in mesh and one-segment ribbon; V3.29 extends only the ribbon output to a fixed two-segment frame-history trail. No JSON or .vfxb section/version change; the OUTPUTS byte-23 vertex count changes from 6 to 12 for ribbon assets.
+- Data: when any system has a ribbon output, defaultAttributeSet() inserts an internal Float3 __vfxRibbonHistory after the built-ins (offset 27) and before custom attributes. init/event-init set it to position; update copies oldPosition into it before overwriting oldPosition, so the render points are [position, oldPosition, history]. Non-ribbon graphs keep the old 27-word layout.
+- Geometry: outputVertexCount(Ribbon)=12; color and shadow VS build two camera-facing quads with a shared middle edge, using a central tangent at the middle point, width from size*scale.x, and UV.x spanning 0..1. Motion-vector VS uses current points [p0,p1,p2] and previous points [p1,p2,p2+(p2-p1)]; the last point is extrapolated, not true history.
+- Bounds/runtime: automatic bounds include position, oldPosition, and history; runtime output-specific active args, shadow args, and u_vfxIndirectVertices use 12. u_vfxGeometryParams={12,3} identifies ribbon.
+- Verification: compiler 33/33 (712), runtime 36/36 (921), hbg_vfx_tests 99/99 (38,300), focused ribbon asset check 2/2, D3D11/Vulkan ribbon bounds 2/2, mesh/ribbon GPU 2/2 with green external and orange ribbon pixel checks, static shadow/MV shaders 4 DXBC + 4 SPIR-V variants. CTest remains 160/VFX 116. Full asset check is not a V3.29 result because parallel worktree lit/shadow/soft shader-pack drift makes those unrelated assets differ.
+- Limits: only two segments/fixed frame history; no true particle-strip topology, arbitrary history, per-segment UV tiling/fade, vertical texture, or full strip MV. The previous third point is linear extrapolation; first-frame/static ribbons can be degenerate. The internal attribute name is reserved for the compiler.
+
+## 43. V3.30 Ribbon UV modes v1
+
+- Boundary: adds only ribbon `tilingMode` (stretch/repeatPerSegment) and `swapUV`; no new segment count, no Custom texCoord, no flips/UV animation. Default stretch/no-swap keeps old output bytes and generated color source.
+- Parser/model: `OutputDesc.ribbonTiling`/`ribbonSwapUV`; JSON fields are valid only for ribbon and are included in the graph hash only when non-default. Editor JSON copies unknown fields unchanged.
+- Color VS: default stretch emits `(segment + corner.x) * 0.5`; repeat emits `corner.x`; swap emits `float2(1.0 - uv.y, uv.x)` (Unity `PassVS.template`/`VFXConfigPlanarPrimitive` semantics).
+- Binary/runtime: OUTPUTS flags bit3=swap and bit4-5=tiling; `AssetProgram` decodes them; shadow/MV receive `{vertexCount, mode, tiling, swap}` in `u_vfxGeometryParams`.
+- Verification: parser/compiler 34/34 (724), runtime 36/36 (923), temporary non-default ribbon bake, focused ribbon asset check 2/2, default mesh/ribbon GPU 2/2, static shadow/MV 4+4 variants; CTest 160/VFX 116.
+- Limits: flipbook/UV animation, per-segment independent UV, arbitrary segment count, and complete strip MV remain future work; V3.32 later added output-level Custom texCoord. Full asset check excluded due parallel lit/shadow/soft shader-pack drift.
+
+## 44. V3.31 Ribbon segments v2（2–7 段）
+
+- Boundary: extends the fixed frame-history ribbon from two segments to 2–7; it is still not Unity particle-strip topology. Binary version/OUTPUTS record are unchanged; the existing byte-23 vertex count carries `segments * 6`.
+- Parser/model: `OutputDesc.ribbonSegments=2`; JSON `"segments":2..7` is ribbon-only and participates in the graph hash only when non-default. Eight segments is rejected because 22 `VfxAttributes` members trigger a D3DCompile internal error.
+- History layout: internal Float3 histories start at word 27 and use 3 words each (`__vfxRibbonHistory`, `...1`, …); init writes position, update shifts from the tail and writes oldPosition into history 0. Non-default segment graphs therefore shift custom attributes after the histories.
+- Geometry: color VS emits `segments+1` points and `segments` shared-edge quads; shadow derives the segment count from `u_vfxGeometryParams.x / 6`; MV uses current points plus the previous-frame shifted set and extrapolates only the final point. Stretch UV divides by `segments`; RepeatPerSegment/swap rules are unchanged.
+- Bounds/runtime: automatic bounds merge position, oldPosition and all histories; output/shadow indirect args and `u_vfxIndirectVertices` use 42 for the 7-segment fixture.
+- Verification: compiler 36/36 (751 with shaderc), runtime 36/36 (934), hbg_vfx_tests 99/99 (38,317), focused asset check 3/3, new 7-segment asset baked for DXBC/SPIR-V, static shadow/MV 4 variants, CTest 160/VFX 116, assets 38. Manual RelWithDebInfo D3D11/Vulkan screenshots each contain 183 magenta pixels; current Debug hbg crashes on every `--no-vfx` scene in the parallel worktree, so the GPU CTest is not a V3.31 conclusion.
+- Limits: at most 7 segments; fixed frame history, no arbitrary strip topology/lifetime, no true per-segment UV/fade, and only color has GPU pixel evidence. Seven-segment shadow/MV have runtime/mock and static-shader coverage only.
+
+## 45. V3.32 Ribbon UV custom v1
+
+- Boundary: adds Unity `StripTilingMode.Custom` for ribbon color UVs. The output-level `texCoord` is a finite constant or graph float property; this is not ShaderGraph slot evaluation or a per-particle attribute.
+- Model/parser: `RibbonTilingMode::Custom` and `OutputDesc.ribbonTexCoord`/`ribbonTexCoordProperty`; `texCoord` is ribbon-only and custom-mode-only, and participates in the graph hash only when non-default.
+- Binary/runtime: reuses OUTPUTS flags bit4-5 with tiling value 2; no new section or record field. The old runtime rejects value 2. Shadow/MV consume the same geometry and ignore UV.
+- Shader: custom color VS emits `vec2(texCoord, corner.y)`; with swap it emits `vec2(1 - corner.y, texCoord)`, matching `PassVS.template`. Property form declares `u_vfxProp_<name>`; the color runtime binds property uniforms for custom outputs (previously lit-only).
+- Assets/tests: `ribbon_custom_uv` is a 3-segment custom fixture using `UOffset=0.25`, bringing the checked-in count to 39. Parser covers custom property/constant/error paths; compiler 36/36 (760 with shaderc), runtime 36/36 (948), hbg_vfx_tests 99/99 (38,327), focused ribbon check 4/4, CTest 160/VFX 116. Default ribbon assets remain byte-identical.
+- Limits: no editor field, no per-particle/custom expression texCoord, no custom UV GPU pixel test, and no custom shadow/MV UV because those passes do not read UVs. Arbitrary segment count/true strip topology/full strip MV remain open.
+
+## 46. V3.33 UV scale/bias v1
+
+- Boundary: adds Unity `UVMode.ScaleAndBias` for all color outputs. The scale/bias are output-level constants or graph vector2 properties; not per-particle UV animation or ShaderGraph slots.
+- Model/parser: `UVMode::ScaleAndBias`, `OutputDesc.uvScale`/`uvBias` and optional property names; `uvMode:"scaleAndBias"` accepts `[f32,f32]` or a vector2 property; fields without the mode are rejected.
+- Binary/runtime: OUTPUTS flags bit6-7 carry the UV mode (0/1); no new section or record field. Constants are embedded in the generated color VS; property form declares `u_vfxProp_<name>` and runtime binds property uniforms for scaleAndBias outputs. Shadow/MV do not read UV.
+- Shader: after quad/mesh/ribbon base UV assignment, color VS appends `v_uv = v_uv * scale + bias`, matching `VFXParticleCommon.template`; default mode emits no extra line.
+- Assets/tests: `uv_scale_visual` uses `UVScale=[2,3]`, `UVBias=[0.1,0.2]`, bringing assets to 40. Parser covers defaults/errors; compiler 36/36 (766 with shaderc; 642 direct), runtime 36/36 (959), hbg_vfx_tests 99/99 (38,339), focused check 5/5, CTest 160/VFX 116.
+- Limits: no flipbook/UV animation, per-particle UV, editor field, or scaleAndBias GPU pixel test; old runtime ignores flags bit6-7 and therefore draws default UV. Default assets remain byte-identical.
+
+## 47. V3.34 UV flipbook v1 (age/lifetime atlas)
+
+- Boundary: adds Unity `UVMode.Flipbook` atlas mapping for color outputs, but drives the frame from `age / lifetime` instead of a `texIndex` attribute or Flipbook Player. No frame blending, cycles, or row/column ranges.
+- Model/parser: `UVMode::Flipbook`, `OutputDesc.flipbookSize`/property; `uvMode:"flipbook"` accepts `[cols,rows]` positive numbers or a vector2 property and rejects fields in other modes.
+- Binary/runtime: OUTPUTS flags bit6-7 store mode 2; no new section/record. `flipbookSize` is baked into the color VS; property form uses `u_vfxProp_<name>.xy`, and runtime binds property uniforms for flipbook outputs. Shadow/MV ignore UV.
+- Shader: base UV is converted with `frame = min(floor(clamp(age/lifetime,0,0.999999) * cols * rows), frames-1)`; `tile = (mod(frame, cols), rows - 1 - floor(frame/cols))`; then `v_uv = (tile + v_uv) / grid`, matching Unity `GetSubUV` row orientation.
+- Assets/tests: `flipbook_visual` (`Grid=[2,2]`) brings assets to 41. Compiler 36/36 (773 with shaderc; 649 direct), runtime 36/36 (966), hbg_vfx_tests 99/99 (38,349), focused check 6/6, CTest 160/VFX 116.
+- Limits: no texIndex/texIndexBlend, Flipbook Player, blend frames, framerate/cycles/row-column range, editor field, or GPU pixel test; old runtime ignores flags bit6-7. Default assets remain byte-identical.
+
+## 48. V3.35 texIndex + Flipbook Player v1
+
+- Boundary: promotes the V3.34 atlas mapping to Unity's `texIndex` standard attribute and adds a `flipbook_play` update block with Cycles and constant FrameRate modes. No `texIndexBlend`, frame blending, ranges, random rates, curves, or full Flipbook Player settings.
+- Attribute model: graphs with any `uvMode:"flipbook"` output get an internal `texIndex` Float (default 0) after ribbon history and before custom attributes; the name is reserved from properties/custom attributes. Old graphs keep the 27-word built-in layout and their bytes.
+- Shader: color VS reads `attributes.Load_texIndex()`, wraps it by `cols*rows`, floors it, and applies the Unity `GetSubUV` row-flipped tile. The V3.34 age/lifetime read is removed; default texIndex 0 selects the first frame.
+- Player: `flipbook_play` requires a flipbook output in the same system and derives `frameCount` from the first such output (constant or `u_vfxProp_<name>.x*y`). Cycles uses `mod(startOffset ± cycles*age/lifetime*frameCount, frameCount)`; FrameRate uses `mod(texIndex ± frameRate*dt, frameCount)`. `mode` and `reverse` are literals; cycles/startOffset/frameRate accept graph expressions.
+- Transport: OUTPUTS flags/section/record stay unchanged; runtime already decodes UV mode 2 and binds flipbook property uniforms. `set_random` and `custom_hlsl` can write `texIndex`.
+- Assets/tests: `flipbook_visual` now drives cycles=1; new `flipbook_texindex_visual` sets per-particle random texIndex over a 4x4 grid, bringing assets to 42. Compiler 36/36 (791 with shaderc; 667 direct), runtime 36/36 (973), hbg_vfx_tests 99/99 (38,358), focused check 7/7, CTest 162/VFX 116.
+- Limits: no texIndexBlend/blending, row/column/start-end ranges, random frame rate/cycles, BySpeed/OverLifetime/Custom curves, editor field, or GPU pixel test; FrameRate ignores startOffset. Shadow/MV ignore UV.
+
+## 49. V3.36 Flipbook frame blending v1
+
+- Boundary: adds Unity-style `texIndexBlend` and dual-UV frame interpolation for color outputs when `flipbookBlend:true`. No ranges, blend clamp, random/curve rates, or full Flipbook Player settings.
+- Model/parser: `OutputDesc.flipbookBlend`, JSON `flipbookBlend` only with `uvMode:"flipbook"`; graph hash includes it. Blend graphs get an internal `texIndexBlend` Float (default 1) immediately after `texIndex`, reserved from user names.
+- Binary/runtime: OUTPUTS flags bit8 stores the blend bit; no section/record change. `AssetProgram.flipbookBlend` decodes it; runtime command encoding is unchanged because both samples use the same bound texture and shader.
+- Shader: color VS keeps the V3.35 single-UV path when blending is off. With blending it computes `raw=max(texIndex,0)`, current/next tiles via `mod(floor(raw)+texIndexBlend, frameCount)`, writes `v_uv`, `v_uv2`, and `v_frameBlend=frac(raw)`; FS samples both and mixes with `saturate(v_frameBlend)`. Extra varyings use TEXCOORD2/3.
+- Player: `flipbook_play` writes `texIndexBlend=±1` (reverse=-1) only when the layout contains the blend attribute.
+- Assets/tests: new `flipbook_blend_visual` (Grid=[2,2], cycles=2) brings assets to 43. Compiler 36/36 (805 with shaderc; 681 direct), runtime 36/36 (981), hbg_vfx_tests 99/99 (38,364), focused check 8/8, CTest 162/VFX 116. Non-blend flipbook assets remain byte-identical.
+- Limits: no range/row/column/start-end, random/curve rates, blend clamp, editor field, or GPU pixel test; next-frame wrapping is modulo-based. Shadow/MV ignore UV.
+## 50. V3.37 Flipbook range and blend clamp v1
+
+- Boundary: extends `flipbook_play` Cycles with Unity-style animation ranges and boundary blend clamp. FrameRate custom range, random/curve rates, and curve remapping remain out of scope.
+- Parser/model: `animationRange` (`entireFlipbook`/`flipbookRow`/`flipbookColumn`/`startEndFrames`), `clampBlending`, and `reverse` are literals; `index` and `frameRange` (`[first,last]`, inclusive) accept expressions; constants validate shape/order. No output/section/record change.
+- Shader: range setup derives `first`, `length`, and `stride` from the first flipbook output. Row uses `index*cols`, length `cols`; column uses `index`, length `rows`, stride `cols`; start/end clamps both bounds into the atlas. Cycles computes `first + mod(startOffset ± cycles*age/lifetime*length, length)*stride`.
+- Blend: with `texIndexBlend`, the player writes the signed next-frame delta within the range, including negative wrap from the last frame to the first; FS keeps the V3.36 modulo two-sample mix.
+- Clamp: `clampBlending` computes half a cycle-frame in seconds and pins the first/last half-frame to the range start/end; reverse swaps those endpoints.
+- Assets/tests: new `flipbook_range_visual` (Grid=[2,2], cycles=2, startEnd [1,3], clamp) brings assets to 44. Compiler 36/36 (832 with shaderc; 708 direct), runtime 36/36 (989), hbg_vfx_tests 99/99 (38,378), focused check 9/9, CTest 162/VFX 116. Existing flipbook/UV/ribbon assets remain byte-identical.
+- Limits: range only applies to Cycles; no FrameRate custom range, `useCustomRange`, random/curve frame rate or cycles, curve remap, editor field, or flipbook GPU pixel test. Shadow/MV ignore UV.
+## 51. V3.38 Flipbook FrameRate custom range v1
+
+- Boundary: adds `useCustomRange` for FrameRate playback and preserves column sub-frame offsets in all range paths. Random/curve rates, curve remap, and editor fields remain out of scope.
+- Parser/model: `useCustomRange` is a literal bool (default false); FrameRate ranges require it, Cycles ignores it. No output/section/record or runtime API change.
+- Range math: the shared range setup emits first/length/stride for entire/row/column/start-end. Cycles encodes the playhead as integer frame plus fraction, so a column range keeps its row fraction in `texIndex`. FrameRate normalizes an out-of-range `texIndex` to the range first frame, advances `frameRate*VFX_DT` in range units, preserves the fractional playhead for columns, and wraps within the range.
+- Blend: range paths write the signed next-frame delta; FrameRate custom range reuses the V3.36 two-sample FS mix. `clampBlending` remains Cycles-only.
+- Assets/tests: new `flipbook_framerange_visual` (Grid=[2,2], frameRate=24, row index 1, blend) brings assets to 45. Compiler 36/36 (843 with shaderc; 719 direct), runtime 36/36 (997), hbg_vfx_tests 99/99 (38,383), focused check 10/10, CTest 162/VFX 116. Existing non-range assets remain byte-identical.
+- Limits: no random/curve frame rate or cycles, no `RandomFullCycle`, curve remap, FrameRate clamp, editor field, or GPU pixel test. Shadow/MV ignore UV.
+## 52. V3.39 Flipbook random rate modes v1
+
+- Boundary: adds deterministic per-particle random Cycles (`random`, `randomFullCycle`) and random FrameRate. Curve/BySpeed/Custom rates, user seed fields, and curve remap remain out of scope.
+- Parser/model: `cyclesMode` and `frameRateMode` are literals; `cycles`/`frameRate` accept a scalar in constant mode and `[min,max]` in random modes. Mode and playback-mode mismatches fail with located errors. No output/section/record or runtime API change.
+- Shader: random values use `a_seed ^ blockSeed(path,"flipbook_play")`; Cycles random lerps the pair, RandomFullCycle floors the pair into an inclusive integer count, and FrameRate random lerps a stable per-particle rate. The existing Cycles range/custom-range and two-sample blend paths consume the computed rate unchanged.
+- Assets/tests: new `flipbook_random_visual` (Grid=[2,2], cycles [1,2], randomFullCycle, blend) brings assets to 46. Compiler 36/36 (862 with shaderc; 738 direct), runtime 36/36 (1005), hbg_vfx_tests 99/99 (38,391), focused check 11/11, CTest 162/VFX 116. Existing non-random assets remain byte-identical.
+- Limits: no user seed property, curve/BySpeed/Custom frame rate or cycles, curve remap, editor field, or GPU pixel test; randomFullCycle approximates Unity's integer random range. Shadow/MV ignore UV.
+## 53. V3.40 Flipbook curve FrameRate modes v1
+
+- Boundary: adds FrameRate `overLifetime`, `bySpeed`, and `custom` modes that sample a named graph Curve property. Curve remap, custom Cycles curves, user seed fields, and editor fields remain out of scope.
+- Parser/model: `frameRateMode` accepts the three curve literals; `frameRate` becomes a curve property name, `bySpeed` adds `speedRange` (default `[0,1]`), and `custom` adds `sampleTime` (default 0). Missing curve references or mode-specific fields fail with located errors. No output/section/record or runtime API change.
+- Shader: the existing `vfxSampleCurve_<name>` LUT function is called with `VFX_LIFETIME_RATIO`, `saturate((length(a_velocity)-min)/max(max-min,1e-5))`, or `saturate(sampleTime)`. BySpeed adds `velocity` to attribute reads. Existing range, signed blend, and clamp paths consume the sampled rate unchanged.
+- Assets/tests: new `flipbook_curve_visual` (Grid=[2,2], OverLifetime `RateCurve`, blend) brings assets to 47. Compiler 36/36 (881 with shaderc; 757 direct), runtime 36/36 (1013), hbg_vfx_tests 99/99 (38,406), focused check 12/12, CTest 164/VFX 116. Existing non-curve assets remain byte-identical.
+- Limits: curve modes accept only declared Curve property names, with no inline curve expression or wrap metadata/remap; no user seed, editor field, or GPU pixel test. Shadow/MV ignore UV.
+## 54. V3.41 Flipbook random seed input
+
+- Boundary: adds an optional `seed` integer/expression to `flipbook_play` for random Cycles and random FrameRate. Constant/curve modes ignore it; no output/section/record or runtime API change.
+- Parser/model: `seed` accepts an integer literal or expression (`integer` shape validation). Absent seed preserves the previous `a_seed ^ blockSeed(path,"flipbook_play")` source; block catalog exposes the field without changing stored defaults.
+- Shader: random source becomes `a_seed ^ blockSeed(...) ^ (seed)`. Existing random Cycles/FrameRate interpolation, RandomFullCycle floor, range, signed blend, and clamp paths consume it unchanged.
+- Assets/tests: new `flipbook_seed_visual` (Grid=[2,2], randomFullCycle [1,2], seed=7, blend) brings assets to 48. Compiler 36/36 (886 with shaderc; 762 direct), runtime 36/36 (1021), hbg_vfx_tests 99/99 (38,412), focused check 13/13, CTest 164/VFX 116. Existing non-seed assets remain byte-identical.
+- Limits: no curve remap, seed editor field, custom hash/random stream, or GPU pixel test; shadow/MV ignore UV.
+## 55. V3.42 Flipbook Cycles custom curve remap v1
+
+- Boundary: adds optional `customCurve` to Cycles `flipbook_play`; presence enables curve remapping and forces the range path. No output/section/record or runtime API change.
+- Parser/model: `customCurve` is a non-empty Curve property name; compiler rejects unknown/non-Curve properties and rejects it on FrameRate playback.
+- Shader: computes `phase = age/lifetime*cycles`, samples `vfxSampleCurve_<name>(frac(phase))`, and maps the curve value to `mod(startOffset ± curve*rangeLength, rangeLength)`. Existing signed blend is reused; custom clamp pins the last/first frame when `phase > cycles - 0.9`.
+- Assets/tests: new `flipbook_customcurve_visual` (Grid=[2,2], cycles=2, `Remap`, clamp, blend) brings assets to 49. Compiler 36/36 (896 with shaderc; 772 direct), runtime 36/36 (1029), hbg_vfx_tests 99/99 (38,416), focused check 14/14, CTest 164/VFX 116. Existing non-custom assets remain byte-identical.
+- Limits: no inline curve expression, curve wrap metadata, editor field, or GPU pixel test; absolute-phase remap differs from Unity's per-frame `RemapCurve` accumulation. Shadow/MV ignore UV.
+## 56. V3.43 Flipbook Inspector fields v1
+
+- Boundary: adds flipbook-specific Inspector dropdowns and curve property pickers; optional `customCurve` now defaults to an empty string, which parser/codegen treat as disabled. No asset format, compiler source, output, or runtime API change.
+- UI: `mode`/`cyclesMode`/`frameRateMode`/`animationRange` use enum combos; `frameRate` in curve modes and `customCurve` use graph Curve property pickers, with `(none)` disabling custom remap.
+- Data: `customCurve` optional default is `""`; non-empty values still require a Cycles Curve property. Existing assets and baked binaries are unchanged.
+- Verification: hbg_vfx_tests 99/99 (38,417); `hbg_vfx_editor_compile` passes; compiler 36/36 (896/772), runtime 36/36 (1029), focused 14/14, 49 assets, CTest 164/VFX 116.
+- Limits: no mode-based field hiding, curve-key editor UI, or GPU pixel test; shadow/MV ignore UV.
+## 57. V3.44 Flipbook Inspector field visibility/value coercion
+
+- Boundary: editor-only visibility and atomic enum edits; `Document::setFlipbookSetting` updates `mode`/`cyclesMode`/`frameRateMode` and dependent JSON in one mutation. No asset format, compiler source, output, or runtime API change.
+- Visibility: `flipbookParameterVisible` hides FrameRate fields in Cycles mode (and vice versa), shows `seed` only for random modes, `speedRange`/`sampleTime` only for bySpeed/custom, and `index`/`frameRange` only for the matching range.
+- Coercion: random/randomFullCycle converts `cycles` to `[1,3]`, random frameRate to `[24,30]`; curve modes select the first Curve property and add `speedRange`/`sampleTime` as needed. Missing Curve property aborts and restores the previous graph.
+- Defaults: catalog block default is `mode:"frameRate"` to match Unity; parser remains `cycles` for old assets. Existing assets and baked binaries are unchanged.
+- Verification: hbg_vfx_tests 100/100 (38,462); `hbg_vfx_editor_compile` passes; compiler 36/36 (896/772), runtime 36/36 (1029), focused 14/14, 49 assets, CTest 164/VFX 116.
+- Limits: V3.44 `clampBlending` visibility does not inspect output frame blending; V3.45 adds the `flipbookBlend` check. No curve-key editor or GPU pixel test; shadow/MV ignore UV.
+## 58. V3.45 Flipbook mode validation/blend-aware clamp
+
+- Boundary: parser hardening and Inspector visibility only; no `.vfxb`/runtime/output changes.
+- Parser: rejects playback-mode mismatches before codegen (Cycles+nonconstant `frameRateMode`, FrameRate+`customCurve`, FrameRate+`clampBlending`, FrameRate range without `useCustomRange`) and requires literal booleans for `clampBlending`/`useCustomRange`.
+- Inspector: `flipbookParameterVisible` takes a `frameBlending` flag; UI sets it when any system output has `uvMode:"flipbook"` and `flipbookBlend:true`, so `clampBlending` is hidden when it cannot matter.
+- Verification: hbg_vfx_tests 100/100 (38,471); `hbg_vfx_editor_compile` passes; compiler 36/36 (896/772), runtime 36/36 (1029), flipbook asset check 9/9, 49 assets, CTest 164/VFX 116.
+- Limits: output detection is system-level, not per-block/output; still no GPU pixel test and shadow/MV ignore UV.
+## 59. V3.46 Flipbook shadow/MV UV v1
+
+- Boundary: adds an optional `FLIPBOOK` binary section and runtime uniform; OUTPUTS record/version and public runtime API unchanged.
+- Compiler: each flipbook output writes program id, `texIndex` offset words, constant cols/rows, and optional vector2 property index into section id 14.
+- Runtime: `AssetProgram` stores the metadata; shadow/MV encode uploads `u_vfxFlipbookParams` (offset, cols, rows, enabled) and resolves property-driven dimensions from current property values.
+- Shaders: `vfx_shadow.vs.sc`/`vfx_motion_vectors.vs.sc` replace base UV with the current atlas tile before the existing alpha discard; `w=0` preserves the old base-UV path.
+- Assets/tests: 9 flipbook `.vfxb` files rebaked; runtime 36/36 (1038), compiler 36/36 (896/772), hbg_vfx_tests 100/100 (38,471), flipbook asset check 9/9, 49 assets, CTest 164/VFX 116.
+- Limits: shadow/MV sample only the current frame, not `texIndexBlend`; no GPU pixel test; `hbg_shaders` overall remains blocked by an unrelated volumetric_lighting failure.
+## 60. V3.47 Flipbook GPU pixel verification
+
+- Fixture: `flipbook_gpu_visual` uses 8 static quads with a 2×2 flipbook output and an update custom-HLSL color mapping keyed by `floor(texIndex)`.
+- Harness: `run_vfx_flipbook_gpu.cmake` renders frame 1 and frame 30 on the requested backend, requires frame 30 to match a per-backend golden, then requires frame 1 vs 30 to differ by at least one pixel.
+- Goldens: `vfx_flipbook_gpu_d3d11.png` / `vfx_flipbook_gpu_vulkan.png`; current cross-backend 30-frame diff is 0.
+- Boundary: tests GPU playback visibility, not atlas sampling; sidecar texture properties remain unsupported. Compiler shader-source/runtime metadata tests still own tile UV math.
+- Counts: assets 50, CTest 170/VFX 118, GPU flipbook 2/2, flipbook asset check 10/10, hbg_vfx_tests 100/100 (38,471), compiler 36/36 (896/772), runtime 36/36 (1038).
+- Cost: two 640×360 renders per backend (~3–5s each locally); no full smoke.
+## 61. V3.48 customCurve Unity RemapCurve
+
+- Boundary: codegen-only change; no binary/API/section change. Curve helper generation is opt-in to graphs that reference a customCurve property, so unrelated curve assets keep identical shader bytes.
+- Helper: `vfxRemapCurve_<property>(u, t)` computes `sample(frac(u+t)) - sample(frac(u)) + floor(u+t) - floor(u)`.
+- Cycles path: computes `frameRate = cycles * rangeLength / lifetime`, `curveU = age * frameRate / rangeLength`, `step = remap(curveU, frameRate * dt)`; initializes `texIndex` from `startOffset` on the first update and accumulates by direction; then re-wraps range and computes `texIndexBlend`.
+- Clamp: existing `phase > cycles - 0.9` clamp retained.
+- Re-bake: only `flipbook_customcurve_visual.vfxb`; checked-in curve assets without customCurve unchanged.
+- Verification: compiler 36/36 (898/774), runtime 36/36 (1038), hbg_vfx_tests 100/100 (38,471), flipbook asset check 10/10, 50 assets, CTest 170/VFX 118; no full smoke/GPU customCurve golden.
+- Limits: curve LUT still saturates instead of Unity wrap metadata; column stride customCurve edge not independently audited; `floor` vs `modf` only equivalent for non-negative u.
+## 62. V3.49 Per-particle output UV expressions
+
+- Boundary: JSON output slots gain expression objects; `.vfxb`, OUTPUTS records, runtime API and asset count are unchanged.
+- Parse: `uvScale`/`uvBias`/`flipbookSize` accept expression objects or existing constant/property forms; ribbon custom `texCoord` accepts a float expression. Expressions participate in the graph content hash.
+- Compile: before generating an output shader, expressions are compiled with `ExpressionContext` to `float2`/`float`, checked against a stateless op allowlist, and symbol-mapped (`VFX_ATTR` -> `attributes.Load_*()`, `VFX_PROP` -> `u_vfxProp_*` with type suffix).
+- Uniforms: referenced properties are added to output vertex uniform declarations; runtime already uploads all properties for ScaleAndBias/Flipbook/ribbon custom paths.
+- Scope: affects color output `v_uv` and ribbon `texCoord`; shadow/MV remain output-level UV. No shader helper/uniform is added for time/random/noise/curve/gradient/texture expressions, which are rejected.
+- Verification: compiler 38/38 (910 shaderc / 786 direct), runtime 36/36 (1038), hbg_vfx_tests 100/100 (38,471), GPU flipbook 2/2, asset check 10/10, 50 assets, CTest 170/VFX 118; no full smoke/golden.
+- Limits: no expression UI; Inspector still uses property selectors; shadow/MV per-particle UV and full ShaderGraph operator coverage remain future work.
+## 63. V3.50 Inspector curve preview and output flipbook controls
+
+- Curve properties: existing key add/edit/remove/undo remains; panel adds a 64-point linear sample `PlotLines` preview using time-sorted keys.
+- Output controls: Output Inspector exposes `Flipbook blend` for flipbook outputs (`setOutputFlipbookBlend`) and, when blend is enabled, `Clamp blending (system)`.
+- Clamp is still the shared `flipbook_play.clampBlending` block setting; `setFlipbookClampBlending` finds the first enabled block and preserves the Cycles-only rule. The UI label says "system" to avoid implying independent output state.
+- No `.vfxb`, shader, runtime API, or asset changes; only editor JSON mutation/UI.
+- Verification: hbg_vfx_tests 102/102 (38,506), hbg_vfx_editor_compile 1/1, compiler 38/38 (910/786), runtime 36/36 (1038), GPU flipbook 2/2, 50 assets, CTest 174/VFX 118.
+- Limits: not true per-output clamp (shared texIndex), no Unity tangent handles or curve box selection, Output Inspector still lacks UV mode/scale/flipbookSize editing.
+## 64. V3.51 Output Inspector UV mode and values
+
+- Output Inspector now exposes `UV mode`, `UV scale`, `UV bias`, and `Flipbook size` alongside the V3.50 flipbook blend/clamp controls.
+- `Document::setOutputUVMode` writes the mode and erases stale `uvScale`, `uvBias`, `flipbookSize`, and `flipbookBlend` fields so the JSON parser's mode-dependent validation stays consistent.
+- `setOutputUVScale`/`setOutputUVBias` require ScaleAndBias and finite constants; `setOutputFlipbookSize` requires Flipbook, finite positive values. Property/expression-driven fields are displayed read-only and are not overwritten by the UI.
+- Reference: Unity `VFXAbstractParticleOutput` exposes `uvMode`, `uvScale`/`uvBias`, and `flipBookSize` slots according to the selected mode.
+- No `.vfxb`, shader, runtime, asset, or compiler changes.
+- Verification: hbg_vfx_tests 103/103 (38,533), hbg_vfx_editor_compile 1/1, compiler 38/38 (910/786), runtime 36/36 (1038), GPU flipbook 2/2, 50 assets, CTest 174/VFX 118.
+- Limits: constants only in UI; no property/expression picker; Texture2D atlas only; mode changes discard previous values; clamp is still system-shared.
+## 65. V3.52 Curve wrap modes
+
+- `Property` now carries `preWrapMode`/`postWrapMode`, defaulting to `Clamp`, using Unity-compatible values: Default 0, Once 1, Loop 2, PingPong 4, Clamp 8.
+- Curve JSON accepts optional `preWrapMode`/`postWrapMode` as strings or Unity integers; non-curve properties reject them.
+- `makeCurveFunction` emits `vfxWrapCurve_<name>` only when Loop/PingPong is requested. Pre and post branches use `fract(t)` or a ping-pong reflection; Default/Once/Clamp remain saturated.
+- Curve LUT baking is unchanged (256 samples over 0..1). Wrap changes the time fed into `vfxSampleCurve_*`, so `sample_curve`, curve frame-rate modes, and Cycles customCurve all share the behavior.
+- `hashGraph` only adds wrap values when non-default, preserving old asset hashes and `.vfxb` bytes; no section/version/asset rebake.
+- Reference: Unity `VFXSerializer` AnimationCurve pre/post wrap serialization and `VFXExpressionSampleCurve.Evaluate`.
+- Verification: hbg_vfx_tests 103/103 (38,535), compiler 39/39 (917 shaderc / 793 direct), runtime 36/36 (1038), GPU flipbook 2/2, 50 assets, CTest 174/VFX 118.
+- Limits: runtime `Effect::setCurve` still clamps; no Inspector wrap editing; no tangent/weighted key support; Once/Default are approximated by Clamp; CPU reference remains 0..1.

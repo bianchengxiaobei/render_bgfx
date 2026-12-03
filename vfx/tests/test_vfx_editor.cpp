@@ -494,6 +494,82 @@ TEST_CASE("vfx editor authors systems, blocks, outputs and properties") {
     CHECK(reloaded->graph().systems[1].outputs[0].texture == "EditorTexture");
 }
 
+TEST_CASE("vfx editor keeps flipbook settings type-safe and visible") {
+    const TempAsset asset("flipbook_settings");
+    std::string error;
+    const auto document = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    REQUIRE(document->addProperty("EditorCurve", vfx::PropertyType::Curve));
+    REQUIRE(document->addBlock(0, vfx::editor::ContextKind::Update, "flipbook_play"));
+    const std::uint32_t block =
+        static_cast<std::uint32_t>(document->graph().systems[0].updateBlocks.size() - 1);
+
+    const vfx::Block& initial = document->graph().systems[0].updateBlocks[block];
+    REQUIRE(initial.parameter("mode") != nullptr);
+    CHECK(initial.parameter("mode")->string == "frameRate");
+    CHECK(vfx::editor::flipbookParameterVisible(initial, "frameRate"));
+    CHECK_FALSE(vfx::editor::flipbookParameterVisible(initial, "cycles"));
+    CHECK_FALSE(vfx::editor::flipbookParameterVisible(initial, "seed"));
+
+    REQUIRE(document->setFlipbookSetting(0, vfx::editor::ContextKind::Update, block, "frameRateMode",
+                                         "random"));
+    const vfx::Block& random = document->graph().systems[0].updateBlocks[block];
+    REQUIRE(random.parameter("frameRate") != nullptr);
+    REQUIRE(random.parameter("frameRate")->kind == vfx::Value::Kind::Array);
+    CHECK(random.parameter("frameRate")->array.size() == 2u);
+    CHECK(vfx::editor::flipbookParameterVisible(random, "seed"));
+
+    REQUIRE(document->setFlipbookSetting(0, vfx::editor::ContextKind::Update, block, "frameRateMode",
+                                         "bySpeed"));
+    const vfx::Block& bySpeed = document->graph().systems[0].updateBlocks[block];
+    REQUIRE(bySpeed.parameter("frameRate") != nullptr);
+    REQUIRE(bySpeed.parameter("frameRate")->kind == vfx::Value::Kind::String);
+    CHECK(bySpeed.parameter("frameRate")->string == "EditorCurve");
+    CHECK(vfx::editor::flipbookParameterVisible(bySpeed, "speedRange"));
+    CHECK_FALSE(vfx::editor::flipbookParameterVisible(bySpeed, "sampleTime"));
+    CHECK_FALSE(vfx::editor::flipbookParameterVisible(bySpeed, "seed"));
+
+    REQUIRE(document->setFlipbookSetting(0, vfx::editor::ContextKind::Update, block, "frameRateMode",
+                                         "custom"));
+    const vfx::Block& custom = document->graph().systems[0].updateBlocks[block];
+    REQUIRE(custom.parameter("sampleTime") != nullptr);
+    CHECK(vfx::editor::flipbookParameterVisible(custom, "sampleTime"));
+    CHECK_FALSE(vfx::editor::flipbookParameterVisible(custom, "speedRange"));
+
+    REQUIRE(document->setFlipbookSetting(0, vfx::editor::ContextKind::Update, block, "mode", "cycles"));
+    const vfx::Block& cycleMode = document->graph().systems[0].updateBlocks[block];
+    REQUIRE(cycleMode.parameter("frameRateMode") != nullptr);
+    CHECK(cycleMode.parameter("frameRateMode")->string == "constant");
+    REQUIRE(cycleMode.parameter("frameRate") != nullptr);
+    CHECK(cycleMode.parameter("frameRate")->kind == vfx::Value::Kind::Number);
+    REQUIRE(document->setFlipbookSetting(0, vfx::editor::ContextKind::Update, block, "cyclesMode",
+                                         "random"));
+    const vfx::Block& cycles = document->graph().systems[0].updateBlocks[block];
+    REQUIRE(cycles.parameter("cycles") != nullptr);
+    REQUIRE(cycles.parameter("cycles")->kind == vfx::Value::Kind::Array);
+    CHECK(cycles.parameter("cycles")->array.size() == 2u);
+    CHECK(vfx::editor::flipbookParameterVisible(cycles, "cycles"));
+    CHECK_FALSE(vfx::editor::flipbookParameterVisible(cycles, "frameRate"));
+    CHECK(vfx::editor::flipbookParameterVisible(cycles, "seed"));
+    CHECK(vfx::editor::flipbookParameterVisible(cycles, "clampBlending", true));
+    CHECK_FALSE(vfx::editor::flipbookParameterVisible(cycles, "clampBlending", false));
+
+    const TempAsset noCurve("flipbook_no_curve");
+    const auto noCurveDocument = vfx::editor::Document::load(noCurve.path, error);
+    REQUIRE_MESSAGE(noCurveDocument != nullptr, error);
+    REQUIRE(noCurveDocument->addBlock(0, vfx::editor::ContextKind::Update, "flipbook_play"));
+    const std::uint32_t noCurveBlock =
+        static_cast<std::uint32_t>(noCurveDocument->graph().systems[0].updateBlocks.size() - 1);
+    CHECK_FALSE(noCurveDocument->setFlipbookSetting(0, vfx::editor::ContextKind::Update, noCurveBlock,
+                                                    "frameRateMode", "overLifetime"));
+    CHECK_FALSE(noCurveDocument->lastError().empty());
+    REQUIRE(noCurveDocument->graph().systems[0].updateBlocks[noCurveBlock].parameter("frameRateMode") !=
+            nullptr);
+    CHECK(noCurveDocument->graph().systems[0].updateBlocks[noCurveBlock]
+              .parameter("frameRateMode")
+              ->string == "constant");
+}
+
 TEST_CASE("vfx editor undo and redo restore graph edits") {
     const TempAsset asset("undo");
     std::string error;
@@ -756,8 +832,132 @@ TEST_CASE("vfx editor block catalog defaults are valid") {
         for (const std::string& parameter :
              document->optionalBlockParameters(0, vfx::editor::ContextKind::Update, block)) {
             INFO("update optional parameter: " << parameter);
-            REQUIRE(document->addOptionalBlockParameter(0, vfx::editor::ContextKind::Update, block, parameter));
+            const bool added =
+                document->addOptionalBlockParameter(0, vfx::editor::ContextKind::Update, block, parameter);
+            INFO(document->lastError());
+            REQUIRE(added);
         }
         REQUIRE(document->removeBlock(0, vfx::editor::ContextKind::Update, block));
     }
+}
+
+TEST_CASE("vfx editor exposes per-output flipbook blend and clamp controls") {
+    const fs::path source = fs::path(VFX_SOURCE_DIR) / "tests" / "assets" / "flipbook_visual.vfx.json";
+    const TempAsset asset("flipbook_controls", source);
+    std::string error;
+    const auto document = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    REQUIRE(document->graph().systems[0].outputs[0].uvMode == vfx::UVMode::Flipbook);
+    CHECK_FALSE(document->graph().systems[0].outputs[0].flipbookBlend);
+
+    REQUIRE(document->setOutputFlipbookBlend(0, 0, true));
+    CHECK(document->graph().systems[0].outputs[0].flipbookBlend);
+    REQUIRE(document->setFlipbookClampBlending(0, true));
+    const auto block = std::find_if(document->graph().systems[0].updateBlocks.begin(),
+                                    document->graph().systems[0].updateBlocks.end(),
+                                    [](const vfx::Block& candidate) {
+                                        return candidate.type == "flipbook_play";
+                                    });
+    REQUIRE(block != document->graph().systems[0].updateBlocks.end());
+    const vfx::Value* clamp = block->parameter("clampBlending");
+    REQUIRE(clamp != nullptr);
+    CHECK(clamp->kind == vfx::Value::Kind::Bool);
+    CHECK(clamp->boolean);
+
+    REQUIRE(document->save(error));
+    const auto reloaded = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(reloaded != nullptr, error);
+    CHECK(reloaded->graph().systems[0].outputs[0].flipbookBlend);
+    const auto reloadedBlock = std::find_if(reloaded->graph().systems[0].updateBlocks.begin(),
+                                            reloaded->graph().systems[0].updateBlocks.end(),
+                                            [](const vfx::Block& candidate) {
+                                                return candidate.type == "flipbook_play";
+                                            });
+    REQUIRE(reloadedBlock != reloaded->graph().systems[0].updateBlocks.end());
+    const vfx::Value* reloadedClamp = reloadedBlock->parameter("clampBlending");
+    REQUIRE(reloadedClamp != nullptr);
+    CHECK(reloadedClamp->boolean);
+
+    REQUIRE(document->setOutputFlipbookBlend(0, 0, false));
+    CHECK_FALSE(document->graph().systems[0].outputs[0].flipbookBlend);
+}
+
+TEST_CASE("vfx editor edits output UV mode and values") {
+    const fs::path source = fs::path(VFX_SOURCE_DIR) / "tests" / "assets" / "uv_scale_visual.vfx.json";
+    const TempAsset asset("output_uv_fields", source);
+    std::string error;
+    const auto document = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    REQUIRE(document->graph().systems[0].outputs[0].uvMode == vfx::UVMode::ScaleAndBias);
+    CHECK(document->graph().systems[0].outputs[0].uvScaleProperty == "UVScale");
+
+    REQUIRE(document->setOutputUVScale(0, 0, vfx::Vec2{2.0f, 3.0f}));
+    REQUIRE(document->setOutputUVBias(0, 0, vfx::Vec2{0.25f, 0.5f}));
+    CHECK(document->graph().systems[0].outputs[0].uvScale.x == doctest::Approx(2.0f));
+    CHECK(document->graph().systems[0].outputs[0].uvScale.y == doctest::Approx(3.0f));
+    CHECK(document->graph().systems[0].outputs[0].uvBias.x == doctest::Approx(0.25f));
+    CHECK(document->graph().systems[0].outputs[0].uvBias.y == doctest::Approx(0.5f));
+
+    REQUIRE(document->setOutputUVMode(0, 0, vfx::UVMode::Flipbook));
+    const auto flipbookOutput = [&]() -> const vfx::OutputDesc& {
+        return document->graph().systems[0].outputs[0];
+    };
+    CHECK(flipbookOutput().uvMode == vfx::UVMode::Flipbook);
+    CHECK(flipbookOutput().uvScaleProperty.empty());
+    CHECK(flipbookOutput().uvBiasProperty.empty());
+    REQUIRE(document->setOutputFlipbookSize(0, 0, vfx::Vec2{4.0f, 2.0f}));
+    CHECK(flipbookOutput().flipbookSize.x == doctest::Approx(4.0f));
+    CHECK(flipbookOutput().flipbookSize.y == doctest::Approx(2.0f));
+
+    REQUIRE(document->save(error));
+    const auto reloaded = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(reloaded != nullptr, error);
+    CHECK(reloaded->graph().systems[0].outputs[0].uvMode == vfx::UVMode::Flipbook);
+    CHECK(reloaded->graph().systems[0].outputs[0].flipbookSize.x == doctest::Approx(4.0f));
+    CHECK(reloaded->graph().systems[0].outputs[0].flipbookSize.y == doctest::Approx(2.0f));
+
+    REQUIRE(reloaded->setOutputUVMode(0, 0, vfx::UVMode::Default));
+    CHECK(reloaded->graph().systems[0].outputs[0].uvMode == vfx::UVMode::Default);
+    REQUIRE(reloaded->save(error));
+    const auto defaultReloaded = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(defaultReloaded != nullptr, error);
+    CHECK(defaultReloaded->graph().systems[0].outputs[0].uvMode == vfx::UVMode::Default);
+}
+
+TEST_CASE("vfx editor edits curve keys with removal and undo") {
+    const TempAsset asset("curve_keys");
+    std::string error;
+    const auto document = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    REQUIRE(document->addProperty("EditorCurve", vfx::PropertyType::Curve));
+    REQUIRE(document->addPropertyCurveKey("EditorCurve"));
+    const auto findCurve = [&]() {
+        return std::find_if(document->graph().properties.begin(), document->graph().properties.end(),
+                            [](const vfx::Property& property) {
+                                return property.name == "EditorCurve";
+                            });
+    };
+    auto curve = findCurve();
+    REQUIRE(curve != document->graph().properties.end());
+    const std::size_t initial = curve->curve.size();
+    REQUIRE(initial >= 2u);
+    REQUIRE(document->setPropertyCurveKey("EditorCurve", 1, 0.25f, 0.4f));
+    curve = findCurve();
+    REQUIRE(curve != document->graph().properties.end());
+    const auto editedKey = std::find_if(curve->curve.begin(), curve->curve.end(),
+                                        [](const vfx::CurveKey& key) {
+                                            return key.time == doctest::Approx(0.25f);
+                                        });
+    REQUIRE(editedKey != curve->curve.end());
+    CHECK(editedKey->value == doctest::Approx(0.4f));
+    const std::uint32_t editedIndex =
+        static_cast<std::uint32_t>(std::distance(curve->curve.begin(), editedKey));
+    REQUIRE(document->removePropertyCurveKey("EditorCurve", editedIndex));
+    curve = findCurve();
+    REQUIRE(curve != document->graph().properties.end());
+    CHECK(curve->curve.size() == initial - 1u);
+    REQUIRE(document->undo());
+    curve = findCurve();
+    REQUIRE(curve != document->graph().properties.end());
+    CHECK(curve->curve.size() == initial);
 }

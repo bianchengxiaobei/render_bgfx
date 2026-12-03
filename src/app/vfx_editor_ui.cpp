@@ -122,6 +122,32 @@ PropertyType propertyTypeAt(int index) {
     return kPropertyTypes[index];
 }
 
+float sampleCurveValue(const std::vector<vfx::CurveKey>& source, float time) {
+    if (source.empty()) {
+        return 0.0f;
+    }
+    std::vector<vfx::CurveKey> keys = source;
+    std::stable_sort(keys.begin(), keys.end(), [](const vfx::CurveKey& a, const vfx::CurveKey& b) {
+        return a.time < b.time;
+    });
+    time = std::clamp(time, keys.front().time, keys.back().time);
+    if (time <= keys.front().time) {
+        return keys.front().value;
+    }
+    if (time >= keys.back().time) {
+        return keys.back().value;
+    }
+    for (std::size_t i = 1; i < keys.size(); ++i) {
+        if (time > keys[i].time) {
+            continue;
+        }
+        const float span = keys[i].time - keys[i - 1].time;
+        const float t = span > 1.0e-6f ? (time - keys[i - 1].time) / span : 0.0f;
+        return keys[i - 1].value + (keys[i].value - keys[i - 1].value) * t;
+    }
+    return keys.back().value;
+}
+
 std::string formatValue(const vfx::Value& value, int depth = 0);
 
 std::string formatValueObject(const std::vector<std::pair<std::string, vfx::Value>>& object, int depth) {
@@ -1940,13 +1966,31 @@ struct VfxEditorUI::Impl {
             ImGui::TextWrapped("%s", formatValue(block.parameters).c_str());
             return;
         }
+        bool frameBlending = false;
+        if (block.type == "flipbook_play" && context.system < document->graph().systems.size()) {
+            for (const vfx::OutputDesc& output : document->graph().systems[context.system].outputs) {
+                if (output.uvMode == vfx::UVMode::Flipbook && output.flipbookBlend) {
+                    frameBlending = true;
+                    break;
+                }
+            }
+        }
         for (const auto& [name, value] : block.parameters.object) {
+            if (!vfx::editor::flipbookParameterVisible(block, name, frameBlending)) {
+                continue;
+            }
             ImGui::PushID(name.c_str());
-            drawBlockParameter(name, value, context);
+            drawBlockParameter(block, name, value, context);
             ImGui::PopID();
         }
-        const std::vector<std::string> optional =
+        std::vector<std::string> optional =
             document->optionalBlockParameters(context.system, context.kind, selection.block);
+        optional.erase(std::remove_if(optional.begin(), optional.end(),
+                                      [&](const std::string& name) {
+                                          return !vfx::editor::flipbookParameterVisible(block, name,
+                                                                                        frameBlending);
+                                      }),
+                       optional.end());
         if (!optional.empty()) {
             ImGui::Separator();
             ImGui::TextUnformatted("Optional parameters");
@@ -1968,10 +2012,87 @@ struct VfxEditorUI::Impl {
         }
     }
 
-    void drawBlockParameter(const std::string& name, const vfx::Value& value, const ContextRef& context) {
+    void drawBlockParameter(const vfx::Block& block, const std::string& name, const vfx::Value& value,
+                            const ContextRef& context) {
         const std::string key = "block.param:" + std::to_string(context.system) + ":" +
                                 std::to_string(static_cast<int>(context.kind)) + ":" + std::to_string(selection.block) +
                                 ":" + name;
+        const auto setString = [&](const std::string& next) {
+            if (!document->setBlockParameterString(context.system, context.kind, selection.block, name, next)) {
+                status = "block parameter failed: " + document->lastError();
+            }
+        };
+        const auto setFlipbookSetting = [&](const std::string& next) {
+            if (!document->setFlipbookSetting(context.system, context.kind, selection.block, name, next)) {
+                status = "block parameter failed: " + document->lastError();
+            }
+        };
+        if (block.type == "flipbook_play" && value.kind == vfx::Value::Kind::String) {
+            const std::vector<const char*>* options = nullptr;
+            static const std::vector<const char*> modeOptions = {"cycles", "frameRate"};
+            static const std::vector<const char*> cyclesOptions = {"constant", "random", "randomFullCycle"};
+            static const std::vector<const char*> frameRateOptions = {"constant", "random", "overLifetime",
+                                                                      "bySpeed", "custom"};
+            static const std::vector<const char*> rangeOptions = {"entireFlipbook", "flipbookRow",
+                                                                  "flipbookColumn", "startEndFrames"};
+            if (name == "mode") {
+                options = &modeOptions;
+            } else if (name == "cyclesMode") {
+                options = &cyclesOptions;
+            } else if (name == "frameRateMode") {
+                options = &frameRateOptions;
+            } else if (name == "animationRange") {
+                options = &rangeOptions;
+            }
+            if (options != nullptr) {
+                ImGui::TextUnformatted(name.c_str());
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(180.0f);
+                if (ImGui::BeginCombo(("##" + name).c_str(), value.string.c_str())) {
+                    for (const char* option : *options) {
+                        if (ImGui::Selectable(option, value.string == option)) {
+                            if (name == "mode" || name == "cyclesMode" || name == "frameRateMode") {
+                                setFlipbookSetting(option);
+                            } else {
+                                setString(option);
+                            }
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                return;
+            }
+        }
+        std::string frameRateMode;
+        if (const vfx::Value* modeValue = block.parameter("frameRateMode");
+            modeValue != nullptr && modeValue->kind == vfx::Value::Kind::String) {
+            frameRateMode = modeValue->string;
+        }
+        const bool curveFrameRate =
+            block.type == "flipbook_play" && name == "frameRate" && value.kind == vfx::Value::Kind::String &&
+            (frameRateMode == "overLifetime" || frameRateMode == "bySpeed" || frameRateMode == "custom");
+        if (block.type == "flipbook_play" && (name == "customCurve" || curveFrameRate)) {
+            ImGui::TextUnformatted(name.c_str());
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(180.0f);
+            const char* preview =
+                value.string.empty() ? "(none)" : value.string.c_str();
+            if (ImGui::BeginCombo(("##" + name).c_str(), preview)) {
+                if (name == "customCurve" && ImGui::Selectable("(none)", value.string.empty())) {
+                    setString("");
+                }
+                for (const vfx::Property& property : document->graph().properties) {
+                    if (property.type != vfx::PropertyType::Curve) {
+                        continue;
+                    }
+                    if (ImGui::Selectable(property.name.c_str(), value.string == property.name)) {
+                        setString(property.name);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            return;
+        }
         switch (value.kind) {
         case vfx::Value::Kind::Number: {
             float number = static_cast<float>(value.number);
@@ -2165,6 +2286,101 @@ struct VfxEditorUI::Impl {
                                        textureNames[static_cast<std::size_t>(textureIndex)]);
         }
 
+        int uvMode = output.uvMode == vfx::UVMode::Default ? 0
+                     : output.uvMode == vfx::UVMode::ScaleAndBias ? 1
+                                                                  : 2;
+        if (ImGui::Combo("UV mode", &uvMode, "Default\0Scale and bias\0Flipbook\0")) {
+            const vfx::UVMode mode = uvMode == 0   ? vfx::UVMode::Default
+                                     : uvMode == 1 ? vfx::UVMode::ScaleAndBias
+                                                   : vfx::UVMode::Flipbook;
+            if (!document->setOutputUVMode(selection.context.system, selection.context.output, mode)) {
+                status = "output UV mode failed: " + document->lastError();
+            }
+        }
+        if (uvMode == 1) {
+            if (!output.uvScaleProperty.empty()) {
+                ImGui::TextDisabled("UV scale property: %s", output.uvScaleProperty.c_str());
+            } else if (output.uvScaleExpression.kind != vfx::Value::Kind::Invalid) {
+                ImGui::TextDisabled("UV scale: expression");
+            } else {
+                vfx::Vec2 uvScale = output.uvScale;
+                if (ImGui::DragFloat2("UV scale", &uvScale.x, 0.01f, -1000.0f, 1000.0f, "%.3f")) {
+                    if (!document->setOutputUVScale(selection.context.system, selection.context.output,
+                                                    uvScale)) {
+                        status = "output UV scale failed: " + document->lastError();
+                    }
+                }
+            }
+            if (!output.uvBiasProperty.empty()) {
+                ImGui::TextDisabled("UV bias property: %s", output.uvBiasProperty.c_str());
+            } else if (output.uvBiasExpression.kind != vfx::Value::Kind::Invalid) {
+                ImGui::TextDisabled("UV bias: expression");
+            } else {
+                vfx::Vec2 uvBias = output.uvBias;
+                if (ImGui::DragFloat2("UV bias", &uvBias.x, 0.01f, -1000.0f, 1000.0f, "%.3f")) {
+                    if (!document->setOutputUVBias(selection.context.system, selection.context.output,
+                                                   uvBias)) {
+                        status = "output UV bias failed: " + document->lastError();
+                    }
+                }
+            }
+        }
+        if (uvMode == 2) {
+            ImGui::Separator();
+            if (!output.flipbookSizeProperty.empty()) {
+                ImGui::TextDisabled("Flipbook size property: %s", output.flipbookSizeProperty.c_str());
+            } else if (output.flipbookSizeExpression.kind != vfx::Value::Kind::Invalid) {
+                ImGui::TextDisabled("Flipbook size: expression");
+            } else {
+                vfx::Vec2 flipbookSize = output.flipbookSize;
+                if (ImGui::DragFloat2("Flipbook size", &flipbookSize.x, 0.1f, 1.0f, 64.0f, "%.0f",
+                                      ImGuiSliderFlags_AlwaysClamp)) {
+                    if (!document->setOutputFlipbookSize(selection.context.system,
+                                                         selection.context.output, flipbookSize)) {
+                        status = "output flipbook size failed: " + document->lastError();
+                    }
+                }
+            }
+            bool flipbookBlend = output.flipbookBlend;
+            if (ImGui::Checkbox("Flipbook blend", &flipbookBlend)) {
+                if (!document->setOutputFlipbookBlend(selection.context.system, selection.context.output,
+                                                      flipbookBlend)) {
+                    status = "output flipbook blend failed: " + document->lastError();
+                }
+            }
+            if (flipbookBlend) {
+                const vfx::Block* flipbookBlock = nullptr;
+                for (const vfx::Block& block : system.updateBlocks) {
+                    if (block.enabled && block.type == "flipbook_play") {
+                        flipbookBlock = &block;
+                        break;
+                    }
+                }
+                if (flipbookBlock == nullptr) {
+                    ImGui::TextDisabled("Clamp blending requires a flipbook_play update block");
+                } else {
+                    const vfx::Value* mode = flipbookBlock->parameter("mode");
+                    const bool cycles = mode == nullptr ||
+                                        (mode->kind == vfx::Value::Kind::String &&
+                                         mode->string == "cycles");
+                    const vfx::Value* clamp = flipbookBlock->parameter("clampBlending");
+                    bool clampBlending = clamp != nullptr && clamp->kind == vfx::Value::Kind::Bool &&
+                                         clamp->boolean;
+                    if (!cycles) {
+                        ImGui::TextDisabled("Clamp blending requires Cycles mode");
+                    } else if (ImGui::Checkbox("Clamp blending (system)", &clampBlending)) {
+                        if (!document->setFlipbookClampBlending(selection.context.system,
+                                                                clampBlending)) {
+                            status = "flipbook clamp failed: " + document->lastError();
+                        }
+                    }
+                    if (cycles) {
+                        ImGui::TextDisabled("Shared by the system's flipbook_play block");
+                    }
+                }
+            }
+        }
+
         ImGui::Separator();
         if (ImGui::Button("Add Output")) {
             const std::uint32_t newIndex = static_cast<std::uint32_t>(system.outputs.size());
@@ -2295,6 +2511,17 @@ struct VfxEditorUI::Impl {
         }
         case PropertyType::Curve:
             ImGui::Text("Keys: %zu", property.curve.size());
+            {
+                std::array<float, 64> preview{};
+                for (std::size_t i = 0; i < preview.size(); ++i) {
+                    preview[i] = sampleCurveValue(
+                        property.curve, static_cast<float>(i) /
+                                            static_cast<float>(preview.size() - 1));
+                }
+                ImGui::PlotLines("##curve_preview", preview.data(),
+                                 static_cast<int>(preview.size()), 0, nullptr, 0.0f, 1.0f,
+                                 ImVec2(220.0f, 72.0f));
+            }
             for (std::size_t i = 0; i < property.curve.size(); ++i) {
                 const vfx::CurveKey& key = property.curve[i];
                 ImGui::PushID(static_cast<int>(i));

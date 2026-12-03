@@ -38,6 +38,11 @@ constexpr DebugDisplayMode kModes[] = {
     DebugDisplayMode::ShadowCascade,
     DebugDisplayMode::ShadowFilter,
     DebugDisplayMode::Lightmap,
+    DebugDisplayMode::ReflectionProbe,
+    DebugDisplayMode::VolumetricFog,
+    DebugDisplayMode::VolumetricFogDensity,
+    DebugDisplayMode::VolumetricFogExtinction,
+    DebugDisplayMode::VolumetricFogLightCount,
 };
 
 constexpr const char* kModeNames[] = {
@@ -75,6 +80,11 @@ constexpr const char* kModeNames[] = {
     "Shadow Cascade",
     "Shadow Filter",
     "Baked Lightmap",
+    "Reflection Probe (Selection / Weights / Projection)",
+    "Volumetric Fog VBuffer Lighting",
+    "Volumetric Fog VBuffer Density",
+    "Volumetric Fog VBuffer Extinction",
+    "Volumetric Fog VBuffer Light Count",
 };
 
 static_assert(sizeof(kModes) / sizeof(kModes[0]) == sizeof(kModeNames) / sizeof(kModeNames[0]));

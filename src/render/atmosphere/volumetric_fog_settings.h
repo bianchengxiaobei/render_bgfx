@@ -8,6 +8,15 @@
 
 namespace hbg::render {
 
+enum class VBufferDepthDistribution : uint8_t {
+    Uniform,
+    Log,
+};
+
+const char* vBufferDepthDistributionName(VBufferDepthDistribution distribution);
+bool parseVBufferDepthDistribution(std::string_view value, VBufferDepthDistribution& distribution);
+bool parseVBufferResolution(std::string_view value, uint32_t& width, uint32_t& height, uint32_t& depth);
+
 struct VolumetricFogSettings {
     bool enabled = false;
     float meanFreePath = 400.0f;
@@ -28,10 +37,27 @@ struct VolumetricFogSettings {
     uint32_t maxPunctualLights = 8;
     bool localVolumes = true;
 
+    bool vBuffer = false;
+    uint32_t vBufferWidth = 160;
+    uint32_t vBufferHeight = 90;
+    uint32_t vBufferDepth = 64;
+    VBufferDepthDistribution vBufferDepthDistribution = VBufferDepthDistribution::Uniform;
+    float vBufferDepthExtent = 64.0f;
+    uint32_t vBufferMaxLights = 8;
+    bool vBufferFiltering = true;
+    bool vBufferTemporal = true;
+    float vBufferHistoryWeight = 0.85f;
+    bool vBufferMultipleScattering = true;
+    bool vBufferFallbackScreenSpace = true;
+    float vBufferBudgetMB = 64.0f;
+
     bool active() const;
+    bool vBufferActive() const;
     float scaleHeight() const;
     float extinction() const;
     Vec3 scattering() const;
+    uint64_t vBufferVoxelCount() const;
+    uint64_t vBufferBytes(bool withHistory = true) const;
 };
 
 void sanitizeVolumetricFogSettings(VolumetricFogSettings& settings);

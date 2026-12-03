@@ -102,6 +102,24 @@ constexpr FieldSpec kTriggerEvent[] = {
     {"count", false, "1.0"},
     {"condition", false, "true"},
 };
+constexpr FieldSpec kFlipbookPlay[] = {
+    {"mode", false, "\"frameRate\""},
+    {"cycles", false, "1.0"},
+    {"cyclesMode", false, "\"constant\""},
+    {"frameRate", false, "24.0"},
+    {"frameRateMode", false, "\"constant\""},
+    {"seed", false, "0"},
+    {"speedRange", false, "[0.0, 1.0]"},
+    {"sampleTime", false, "0.0"},
+    {"customCurve", false, "\"\""},
+    {"startOffset", false, "0.0"},
+    {"reverse", false, "false"},
+    {"animationRange", false, "\"entireFlipbook\""},
+    {"useCustomRange", false, "false"},
+    {"index", false, "0"},
+    {"frameRange", false, "[0.0, 16.0]"},
+    {"clampBlending", false, "false"},
+};
 constexpr FieldSpec kSubgraphInvocation[] = {
     {"name", true},
     {"args", false},
@@ -130,6 +148,8 @@ constexpr auto kTurbulenceDefaults =
     R"({"type":"turbulence","intensity":1.0,"frequency":1.0,"octaves":3,"roughness":0.5,"lacunarity":2.0,"scroll":[0.0,0.0,0.0],"mode":"relative","drag":1.0})";
 constexpr auto kIntegrateDefaults = R"({"type":"integrate"})";
 constexpr auto kAgeDefaults = R"({"type":"age"})";
+constexpr auto kFlipbookPlayDefaults =
+    R"({"type":"flipbook_play","mode":"frameRate","cycles":1.0,"cyclesMode":"constant","frameRate":24.0,"frameRateMode":"constant","startOffset":0.0,"reverse":false,"animationRange":"entireFlipbook","useCustomRange":false,"index":0,"frameRange":[0.0,16.0],"clampBlending":false})";
 constexpr auto kReapDefaults = R"({"type":"reap"})";
 constexpr auto kCollisionPlaneDefaults =
     R"({"type":"collision_plane","normal":[0.0,1.0,0.0],"distance":0.0,"mode":"bounce","restitution":0.5,"friction":0.2})";
@@ -167,6 +187,7 @@ constexpr BlockSpec kUpdateBlockSpecs[] = {
     {"color_over_life", std::span<const FieldSpec>(kOverLife), {}},
     {"alpha_over_life", std::span<const FieldSpec>(kOverLife), {}},
     {"size_over_life", std::span<const FieldSpec>(kOverLife), {}},
+    {"flipbook_play", std::span<const FieldSpec>(kFlipbookPlay), kFlipbookPlayDefaults},
     {"custom_hlsl", std::span<const FieldSpec>(kCustomHlsl), kCustomHlslDefaults},
     {"trigger_event", std::span<const FieldSpec>(kTriggerEvent), {}},
     {"subgraph", std::span<const FieldSpec>(kSubgraphInvocation), {}},

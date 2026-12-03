@@ -9,9 +9,16 @@ $input v_texcoord0, v_texcoord1, v_worldPos, v_normal, v_tangent, v_bitangent
 #include "lighting/contact_shadow.sc"
 #include "lighting/light_loop.sc"
 #include "lighting/refraction.sc"
+#include "lighting/distortion.sc"
 
 void main()
 {
+    if (u_pass_distortionParams.x > 0.5)
+    {
+        gl_FragColor = hbgEncodeDistortion(v_texcoord0);
+        return;
+    }
+
     vec3 viewWS = u_global_cameraPos.xyz - v_worldPos;
     vec3 normalWS = normalize(v_normal);
 

@@ -74,8 +74,10 @@ struct PipelineSettings {
     bool supportTransparentBackface = false;
     bool supportTransparentDepthPrepass = false;
     bool supportTransparentRefraction = false;
+    bool supportPerPixelRefractionSorting = false;
     bool supportRefractionDepthRejection = true;
     bool supportRefractionRoughness = false;
+    bool supportRefractionProxyRaycast = false;
     bool supportTransparentDepthPostpass = false;
     bool supportLowResTransparent = false;
     bool supportDecals = false;
@@ -92,6 +94,7 @@ struct PipelineSettings {
     bool supportVFX = false;
     bool supportVFXInstancing = false;
     bool supportVFXTransparentSort = false;
+    bool supportVFXTransparentParticleSort = false;
     uint32_t vfxInstanceBatchSize = 0;
     bool supportVariableRateShading = false;
     bool supportVirtualTexturing = false;

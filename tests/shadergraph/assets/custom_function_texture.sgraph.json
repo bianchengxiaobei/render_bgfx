@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "kind": "graph",
+  "name": "CustomFunctionTexture",
+  "generatorVersion": "sg-2.0.0",
+  "target": {
+    "id": "lit",
+    "subTarget": "lit",
+    "settings": {
+      "surfaceType": "opaque",
+      "alphaClip": false,
+      "doubleSided": false,
+      "renderQueue": -1,
+      "precision": "inherit",
+      "normalSpace": "tangent"
+    }
+  },
+  "properties": [
+    {
+      "name": "Main Tex",
+      "refName": "_MainTex",
+      "type": "texture2d",
+      "default": "textures/grid.png",
+      "defaultType": "white"
+    }
+  ],
+  "keywords": [],
+  "nodes": [
+    {
+      "id": 1,
+      "type": "Custom Function",
+      "typeVersion": 1,
+      "settings": {
+        "sourceType": "string",
+        "functionName": "HbgCustomTexture",
+        "functionBody": "Out = texture2D(Tex, vec2(0.5, 0.5)).rgb;",
+        "inputSlots": "Tex|texture2d",
+        "outputSlots": "Out|vector3"
+      },
+      "slots": {}
+    },
+    {
+      "id": 2,
+      "type": "Property",
+      "typeVersion": 1,
+      "settings": {
+        "property": "_MainTex"
+      },
+      "slots": {}
+    },
+    {
+      "id": 100,
+      "type": "BlockBaseColor",
+      "typeVersion": 1,
+      "settings": {},
+      "slots": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": {
+        "node": 2,
+        "slot": 0
+      },
+      "to": {
+        "node": 1,
+        "slot": 0
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "slot": 100
+      },
+      "to": {
+        "node": 100,
+        "slot": 0
+      }
+    }
+  ],
+  "groups": [],
+  "notes": []
+}

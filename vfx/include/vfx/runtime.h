@@ -60,6 +60,7 @@ class Effect {
     virtual Bounds instanceBounds(std::size_t index) const = 0;
     virtual std::size_t instanceCount() const = 0;
     virtual bool supportsEffectInstancing() const = 0;
+    virtual bool supportsParticleTransparentSort() const = 0;
     virtual bool isCulled() const = 0;
     virtual bool isInstanceCulled(std::size_t index) const = 0;
     virtual std::uint32_t outputBatchCount() const = 0;
@@ -105,6 +106,8 @@ class Runtime {
     void encodeOutputEffect(CommandSink& sink, const FrameContext& frame, Effect& effect);
     void encodeOutputEffectBatch(CommandSink& sink, const FrameContext& frame, Effect& effect,
                                  std::uint32_t batchIndex);
+    void encodeOutputEffectParticleBand(CommandSink& sink, const FrameContext& frame, Effect& effect,
+                                        float minDistance, float maxDistance);
     void encodeMotionVectors(CommandSink& sink, const FrameContext& frame);
     void encodeShadow(CommandSink& sink, const Mat4& shadowViewProjection);
 

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "FlipbookRandomVisual",
+  "properties": [
+    {"name": "Tint", "type": "color", "default": [0.9, 1.0, 0.8, 1.0]},
+    {"name": "Size", "type": "float", "default": 0.2},
+    {"name": "Grid", "type": "vector2", "default": [2.0, 2.0]}
+  ],
+  "systems": [
+    {
+      "name": "FlipbookRandomParticles",
+      "capacity": 16,
+      "space": "world",
+      "bounds": {"mode": "manual", "center": [0, 1, 0], "extents": [4, 4, 4]},
+      "spawner": {
+        "rate": 0,
+        "bursts": [{"time": 0.0, "count": 6}]
+      },
+      "init": {
+        "blocks": [
+          {"type": "set_position_box", "center": [0, 1, 0], "size": [1, 0.2, 1]},
+          {"type": "set_velocity_random", "minSpeed": 0.1, "maxSpeed": 0.5},
+          {"type": "set_color", "color": {"op": "property", "name": "Tint"}},
+          {"type": "set_size", "size": {"op": "property", "name": "Size"}},
+          {"type": "set_lifetime", "lifetime": 2.0}
+        ]
+      },
+      "update": {
+        "blocks": [
+          {"type": "integrate"},
+          {"type": "age"},
+          {"type": "flipbook_play", "mode": "cycles", "cycles": [1.0, 2.0], "cyclesMode": "randomFullCycle", "startOffset": 0.0, "reverse": false},
+          {"type": "reap"}
+        ]
+      },
+      "outputs": [
+        {"type": "quad", "uvMode": "flipbook", "flipbookSize": "Grid", "flipbookBlend": true, "lit": false, "blend": "alpha", "texture": ""}
+      ]
+    }
+  ]
+}

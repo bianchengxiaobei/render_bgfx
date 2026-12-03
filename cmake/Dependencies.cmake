@@ -47,7 +47,9 @@ set(GLFW_BUILD_TESTS OFF CACHE BOOL "Build GLFW tests" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "Build GLFW examples" FORCE)
 set(GLFW_INSTALL OFF CACHE BOOL "Install GLFW" FORCE)
 
-if(HBG_GLFW_DIR)
+if(TARGET glfw)
+    message(STATUS "hbg: reusing host GLFW target")
+elseif(HBG_GLFW_DIR)
     add_subdirectory(${HBG_GLFW_DIR} ${CMAKE_BINARY_DIR}/glfw)
 else()
     FetchContent_Declare(

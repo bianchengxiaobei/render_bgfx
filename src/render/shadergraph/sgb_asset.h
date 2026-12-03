@@ -13,8 +13,9 @@ namespace hbg::render::graph {
 constexpr uint32_t kGraphFeatureSceneColor = 1u << 0;
 constexpr uint32_t kGraphFeatureSceneDepth = 1u << 1;
 constexpr uint32_t kGraphFeatureFog = 1u << 2;
-constexpr uint32_t kSupportedGraphFeatures =
-    kGraphFeatureSceneColor | kGraphFeatureSceneDepth | kGraphFeatureFog;
+constexpr uint32_t kGraphFeatureVirtualTexture = 1u << 3;
+constexpr uint32_t kSupportedGraphFeatures = kGraphFeatureSceneColor | kGraphFeatureSceneDepth |
+                                             kGraphFeatureFog | kGraphFeatureVirtualTexture;
 
 enum class Backend : uint8_t {
     Dxbc = 0,
@@ -79,6 +80,7 @@ struct PropertyDesc {
     uint8_t samplerAnisotropy = 0;
     bool isHDR = false;
     bool useTilingAndOffset = false;
+    bool virtualTextureLayer = false;
     TextureDefaultType defaultType = TextureDefaultType::White;
     std::array<float, 2> tiling{1.0f, 1.0f};
     std::array<float, 2> offset{0.0f, 0.0f};
@@ -114,6 +116,10 @@ struct VariantDesc {
     std::vector<uint16_t> groups;
 };
 
+struct VirtualTextureStackDesc {
+    uint16_t layerMask = 0;
+};
+
 struct ShaderBlob {
     const uint8_t* data = nullptr;
     uint32_t size = 0;
@@ -136,6 +142,9 @@ class Asset {
     const std::vector<KeywordDesc>& keywords() const { return m_keywords; }
     const std::vector<PassDesc>& passes() const { return m_passes; }
     const std::vector<VariantDesc>& variants() const { return m_variants; }
+    const std::vector<VirtualTextureStackDesc>& virtualTextureStacks() const {
+        return m_virtualTextureStacks;
+    }
     std::filesystem::file_time_type lastWriteTime() const { return m_lastWriteTime; }
 
     const PropertyDesc* findProperty(std::string_view refName) const;
@@ -172,6 +181,7 @@ class Asset {
     std::vector<KeywordDesc> m_keywords;
     std::vector<PassDesc> m_passes;
     std::vector<VariantDesc> m_variants;
+    std::vector<VirtualTextureStackDesc> m_virtualTextureStacks;
     std::vector<Group> m_groups;
 };
 

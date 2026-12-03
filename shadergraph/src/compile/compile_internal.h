@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "sg/compile.h"
 
@@ -16,8 +16,10 @@ namespace sg::detail {
 constexpr std::uint32_t kGraphFeatureSceneColor = 1u << 0;
 constexpr std::uint32_t kGraphFeatureSceneDepth = 1u << 1;
 constexpr std::uint32_t kGraphFeatureFog = 1u << 2;
-constexpr std::uint32_t kGraphFeatureSupported =
-    kGraphFeatureSceneColor | kGraphFeatureSceneDepth | kGraphFeatureFog;
+constexpr std::uint32_t kGraphFeatureVirtualTexture = 1u << 3;
+constexpr std::uint32_t kGraphFeatureSupported = kGraphFeatureSceneColor |
+                                                 kGraphFeatureSceneDepth | kGraphFeatureFog |
+                                                 kGraphFeatureVirtualTexture;
 
 struct PassSpec {
     std::string id;
@@ -69,10 +71,12 @@ inline std::optional<ValueType> textureTypeForNode(std::string_view type) {
 }
 
 constexpr int kMaxVirtualTextureLayers = 4;
+constexpr int kMaxVirtualTextureCacheLayers = 16;
 
 struct VirtualTextureSourceInfo {
     NodeId node = kInvalidNode;
     std::string name;
+    bool propertyBacked = false;
     int layers = 2;
     std::array<std::string, 4> layerRefNames;
     std::array<std::string, 4> layerTextureTypes;
@@ -86,6 +90,10 @@ struct VirtualTextureSourceInfo {
 std::optional<VirtualTextureSourceInfo> virtualTextureSource(const Graph& graph,
                                                              const NodeInstance& sampleNode);
 std::string virtualTextureLayerRefName(std::string_view name, int layer);
+
+struct VirtualTextureStackInfo {
+    std::uint16_t layerMask = 1;
+};
 
 struct StageBinding {
     std::string semantic;
@@ -118,6 +126,7 @@ struct PropertyInfo {
     std::string samplerAnisotropic = "none";
     bool isHDR = false;
     bool useTilingAndOffset = false;
+    bool virtualTextureLayer = false;
     std::uint8_t defaultType = 0;
     Vec2 tiling{1.0f, 1.0f};
     Vec2 offset{0.0f, 0.0f};
@@ -134,6 +143,9 @@ struct PropertySet {
 };
 
 PropertySet collectProperties(const Graph& graph, const ActiveGraph& active, const TargetSpec& target);
+
+std::vector<VirtualTextureStackInfo> collectVirtualTextureStacks(
+    const Graph& graph, const ActiveGraph& active, const PropertySet& properties);
 
 struct VariantInfo {
     std::uint64_t key = 0;
@@ -180,6 +192,7 @@ struct PackInput {
     const Graph* graph = nullptr;
     const TargetSpec* target = nullptr;
     std::vector<PropertyInfo> properties;
+    std::vector<VirtualTextureStackInfo> virtualTextureStacks;
     std::vector<Keyword> keywords;
     std::vector<VariantInfo> variants;
     std::vector<PackedBlob> blobs;

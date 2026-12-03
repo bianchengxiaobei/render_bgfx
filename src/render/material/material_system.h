@@ -40,6 +40,7 @@ struct GpuMaterial {
     gfx::TextureHandle normalTexture;
     gfx::TextureHandle occlusionTexture;
     gfx::TextureHandle emissiveTexture;
+    gfx::TextureHandle distortionTexture;
     gfx::generated::MaterialUniforms uniforms;
     std::array<Vec2, 5> bindlessUvScale = {Vec2(1.0f, 1.0f), Vec2(1.0f, 1.0f), Vec2(1.0f, 1.0f),
                                            Vec2(1.0f, 1.0f), Vec2(1.0f, 1.0f)};
@@ -55,6 +56,13 @@ struct GpuDecalTextures {
     gfx::TextureHandle albedo;
     gfx::TextureHandle normal;
     gfx::TextureHandle mask;
+};
+
+struct MaterialSystemStats {
+    std::size_t meshUploads = 0;
+    std::size_t meshReleases = 0;
+    std::size_t textureUploads = 0;
+    std::size_t textureReleases = 0;
 };
 
 struct GpuMaterialTextureArrays {
@@ -76,6 +84,7 @@ struct MaterialSamplers {
     gfx::UniformHandle normalMap;
     gfx::UniformHandle occlusionMap;
     gfx::UniformHandle emissiveMap;
+    gfx::UniformHandle distortionMap;
 
     bool init(gfx::ResourceManager& resources);
     void shutdown(gfx::ResourceManager& resources);
@@ -90,6 +99,8 @@ class MaterialSystem {
     MaterialSystem& operator=(const MaterialSystem&) = delete;
 
     bool init(gfx::ResourceManager& resources, const RenderScene& scene);
+    bool sync(gfx::ResourceManager& resources, const RenderScene& scene);
+    bool syncImages(gfx::ResourceManager& resources, const RenderScene& scene);
     bool ensureWireframeBuffers(gfx::ResourceManager& resources, const RenderScene& scene);
     bool updateDeformedMeshes(RenderScene& scene);
     void setGpuSkinningEnabled(bool enabled) { m_gpuSkinningEnabled = enabled; }
@@ -102,6 +113,9 @@ class MaterialSystem {
     const std::vector<GpuDecalTextures>& decals() const { return m_decals; }
     const MaterialSamplers& samplers() const { return m_samplers; }
     const GpuMaterialTextureArrays& bindlessTextures() const { return m_bindlessTextures; }
+    const MaterialSystemStats& stats() const { return m_stats; }
+    gfx::TextureHandle imageTexture(const RenderScene& scene, int imageIndex, bool srgb = true,
+                                    bool normalMap = false);
     gfx::BufferHandle bindlessVertexBuffer() const { return m_bindlessVertexBuffer; }
     gfx::BufferHandle bindlessIndexBuffer() const { return m_bindlessIndexBuffer; }
     bool bindlessReady() const;
@@ -110,6 +124,11 @@ class MaterialSystem {
   private:
     bool updateGpuSkinMesh(uint32_t meshIndex, const asset::Mesh& mesh,
                            const std::vector<Mat4>& jointMatrices);
+    bool syncMeshes(gfx::ResourceManager& resources, const RenderScene& scene);
+    bool createMesh(gfx::ResourceManager& resources, const asset::Mesh& mesh, GpuMesh& gpuMesh);
+    void destroyMesh(gfx::ResourceManager& resources, GpuMesh& gpuMesh);
+    void releaseBindlessResources(gfx::ResourceManager& resources, bool includeTextures);
+    bool buildMaterials(gfx::ResourceManager& resources, const RenderScene& scene);
     bool buildBindlessResources(const RenderScene& scene);
     gfx::TextureHandle textureForImage(gfx::ResourceManager& resources, const RenderScene& scene,
                                        const asset::TextureRef& ref, bool srgb, bool normalMap);
@@ -118,9 +137,15 @@ class MaterialSystem {
 
     gfx::ResourceManager* m_resources = nullptr;
     std::vector<GpuMesh> m_meshes;
+    std::vector<std::uint64_t> m_meshIds;
     std::vector<uint32_t> m_gpuSkinMeshes;
     std::vector<GpuMaterial> m_materials;
+    std::vector<std::uint64_t> m_materialIds;
+    std::vector<std::uint64_t> m_imageIds;
+    std::vector<std::uint64_t> m_imageRevisions;
     std::vector<GpuDecalTextures> m_decals;
+    std::size_t m_decalCount = 0;
+    MaterialSystemStats m_stats;
     bool m_gpuSkinningEnabled = true;
     std::unordered_map<uint64_t, gfx::TextureHandle> m_textureCache;
     std::unordered_map<uint64_t, gfx::TextureHandle> m_packedMaskCache;

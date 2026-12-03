@@ -1,3 +1,5 @@
+#include "asset/texture_loader.h"
+#include "render/atmosphere/fog_voxelization.h"
 #include "render/atmosphere/volumetric_fog_settings.h"
 
 #include <doctest/doctest.h>
@@ -31,7 +33,23 @@ TEST_CASE("volumetric fog settings use HDRP fog defaults") {
     CHECK(settings.punctualShadows);
     CHECK(settings.maxPunctualLights == 8u);
     CHECK(settings.localVolumes);
+    CHECK_FALSE(settings.vBuffer);
+    CHECK(settings.vBufferWidth == 160u);
+    CHECK(settings.vBufferHeight == 90u);
+    CHECK(settings.vBufferDepth == 64u);
+    CHECK(settings.vBufferDepthDistribution == VBufferDepthDistribution::Uniform);
+    CHECK(settings.vBufferDepthExtent == doctest::Approx(64.0f));
+    CHECK(settings.vBufferMaxLights == 8u);
+    CHECK(settings.vBufferFiltering);
+    CHECK(settings.vBufferTemporal);
+    CHECK(settings.vBufferHistoryWeight == doctest::Approx(0.85f));
+    CHECK(settings.vBufferMultipleScattering);
+    CHECK(settings.vBufferFallbackScreenSpace);
+    CHECK(settings.vBufferBudgetMB == doctest::Approx(64.0f));
     CHECK_FALSE(settings.active());
+    CHECK_FALSE(settings.vBufferActive());
+    CHECK(settings.vBufferVoxelCount() == 160ull * 90ull * 64ull);
+    CHECK(settings.vBufferBytes() == 160ull * 90ull * 64ull * 8ull * 2ull);
 
     VolumetricFogSettings enabled = settings;
     enabled.enabled = true;
@@ -67,6 +85,13 @@ TEST_CASE("volumetric fog settings sanitize invalid values") {
     settings.resolutionScale = 0.1f;
     settings.temporalHistoryWeight = 2.0f;
     settings.maxPunctualLights = 20;
+    settings.vBufferWidth = 4;
+    settings.vBufferHeight = 999;
+    settings.vBufferDepth = 1;
+    settings.vBufferDepthExtent = -10.0f;
+    settings.vBufferMaxLights = 99;
+    settings.vBufferHistoryWeight = 2.0f;
+    settings.vBufferBudgetMB = 1.0f;
 
     sanitizeVolumetricFogSettings(settings);
     CHECK(settings.meanFreePath == doctest::Approx(400.0f));
@@ -82,6 +107,13 @@ TEST_CASE("volumetric fog settings sanitize invalid values") {
     CHECK(settings.resolutionScale == doctest::Approx(0.25f));
     CHECK(settings.temporalHistoryWeight == doctest::Approx(0.95f));
     CHECK(settings.maxPunctualLights == 16u);
+    CHECK(settings.vBufferWidth == 16u);
+    CHECK(settings.vBufferHeight == 512u);
+    CHECK(settings.vBufferDepth == 8u);
+    CHECK(settings.vBufferDepthExtent == doctest::Approx(0.1f));
+    CHECK(settings.vBufferMaxLights == 32u);
+    CHECK(settings.vBufferHistoryWeight == doctest::Approx(0.95f));
+    CHECK(settings.vBufferBudgetMB == doctest::Approx(8.0f));
 
     settings.stepCount = 100;
     sanitizeVolumetricFogSettings(settings);
@@ -109,7 +141,18 @@ TEST_CASE("volumetric fog settings parse JSON") {
         "punctualLights": false,
         "punctualShadows": false,
         "maxPunctualLights": 4,
-        "localVolumes": false
+        "localVolumes": false,
+        "vBuffer": true,
+        "vBufferResolution": "96x54x32",
+        "vBufferDepthDistribution": "log",
+        "vBufferDepthExtent": 40.0,
+        "vBufferMaxLights": 6,
+        "vBufferFiltering": false,
+        "vBufferTemporal": false,
+        "vBufferHistoryWeight": 0.6,
+        "vBufferMultipleScattering": false,
+        "vBufferFallbackScreenSpace": false,
+        "vBufferBudgetMB": 32.0
     })",
                                     settings, error));
     CHECK(settings.enabled);
@@ -132,8 +175,179 @@ TEST_CASE("volumetric fog settings parse JSON") {
     CHECK_FALSE(settings.punctualShadows);
     CHECK(settings.maxPunctualLights == 4u);
     CHECK_FALSE(settings.localVolumes);
+    CHECK(settings.vBuffer);
+    CHECK(settings.vBufferWidth == 96u);
+    CHECK(settings.vBufferHeight == 54u);
+    CHECK(settings.vBufferDepth == 32u);
+    CHECK(settings.vBufferDepthDistribution == VBufferDepthDistribution::Log);
+    CHECK(settings.vBufferDepthExtent == doctest::Approx(40.0f));
+    CHECK(settings.vBufferMaxLights == 6u);
+    CHECK_FALSE(settings.vBufferFiltering);
+    CHECK_FALSE(settings.vBufferTemporal);
+    CHECK(settings.vBufferHistoryWeight == doctest::Approx(0.6f));
+    CHECK_FALSE(settings.vBufferMultipleScattering);
+    CHECK_FALSE(settings.vBufferFallbackScreenSpace);
+    CHECK(settings.vBufferBudgetMB == doctest::Approx(32.0f));
 
     CHECK_FALSE(parseVolumetricFogSettings(R"({"enabled":"yes"})", settings, error));
     CHECK_FALSE(parseVolumetricFogSettings(R"({"albedo":[1,1]})", settings, error));
+    CHECK_FALSE(parseVolumetricFogSettings(R"({"vBufferResolution":"96x54"})", settings, error));
+    CHECK_FALSE(parseVolumetricFogSettings(R"({"vBufferResolution":"0x54x32"})", settings, error));
+    CHECK_FALSE(parseVolumetricFogSettings(R"({"vBufferDepthDistribution":"linear"})", settings, error));
     CHECK_FALSE(parseVolumetricFogSettings("[1,2,3]", settings, error));
+}
+
+TEST_CASE("volumetric fog vbuffer parsing helpers") {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t depth = 0;
+    CHECK(parseVBufferResolution("160x90x64", width, height, depth));
+    CHECK(width == 160u);
+    CHECK(height == 90u);
+    CHECK(depth == 64u);
+    CHECK(parseVBufferResolution("96X54X32", width, height, depth));
+    CHECK(width == 96u);
+    CHECK_FALSE(parseVBufferResolution("160x90", width, height, depth));
+    CHECK_FALSE(parseVBufferResolution("160x0x64", width, height, depth));
+    CHECK_FALSE(parseVBufferResolution("", width, height, depth));
+
+    VBufferDepthDistribution distribution = VBufferDepthDistribution::Uniform;
+    CHECK(parseVBufferDepthDistribution("log", distribution));
+    CHECK(distribution == VBufferDepthDistribution::Log);
+    CHECK(parseVBufferDepthDistribution("uniform", distribution));
+    CHECK(distribution == VBufferDepthDistribution::Uniform);
+    CHECK_FALSE(parseVBufferDepthDistribution("linear", distribution));
+    CHECK(std::string(vBufferDepthDistributionName(VBufferDepthDistribution::Log)) == "log");
+    CHECK(std::string(vBufferDepthDistributionName(VBufferDepthDistribution::Uniform)) == "uniform");
+}
+
+TEST_CASE("vBuffer slice distances follow uniform and log distributions") {
+    CHECK(vBufferSliceDistance(0, 64, 64.0f, VBufferDepthDistribution::Uniform) == doctest::Approx(0.5f));
+    CHECK(vBufferSliceDistance(63, 64, 64.0f, VBufferDepthDistribution::Uniform) == doctest::Approx(63.5f));
+    CHECK(vBufferSliceDistance(0, 1, 64.0f, VBufferDepthDistribution::Log) == doctest::Approx(32.0f));
+    CHECK(vBufferSliceDistance(0, 64, 64.0f, VBufferDepthDistribution::Log) <
+          vBufferSliceDistance(0, 64, 64.0f, VBufferDepthDistribution::Uniform));
+    CHECK(vBufferSliceDistance(63, 64, 64.0f, VBufferDepthDistribution::Log) < 64.0f);
+
+    float previous = -1.0f;
+    for (uint32_t slice = 0; slice < 64; ++slice) {
+        const float distance = vBufferSliceDistance(slice, 64, 64.0f, VBufferDepthDistribution::Log);
+        CHECK(distance > previous);
+        previous = distance;
+    }
+    CHECK(vBufferSliceDistance(0, 0, 64.0f, VBufferDepthDistribution::Uniform) == 0.0f);
+    CHECK(vBufferSliceDistance(0, 64, 0.0f, VBufferDepthDistribution::Uniform) == 0.0f);
+}
+
+TEST_CASE("vBuffer reconstruction handles perspective divide") {
+    const Mat4 identity = Mat4::identity();
+    const Vec3 center = reconstructWorldPosition(identity, Vec2(0.5f, 0.5f), 2.0f);
+    CHECK(center.x == doctest::Approx(0.0f));
+    CHECK(center.y == doctest::Approx(0.0f));
+    CHECK(center.z == doctest::Approx(2.0f));
+
+    const Vec3 direction = vBufferRayDirection(identity, Vec3(0.0f, 0.0f, 0.0f), Vec2(0.0f, 0.0f));
+    CHECK(direction.z == doctest::Approx(1.0f));
+}
+
+TEST_CASE("vBuffer density evaluates height fog and local volumes") {
+    VolumetricFogSettings settings;
+    settings.enabled = true;
+    settings.meanFreePath = 10.0f;
+    settings.albedo = Vec3(0.5f, 0.25f, 0.125f);
+    settings.baseHeight = 0.0f;
+    settings.maximumHeight = 50.0f;
+    settings.localVolumes = false;
+
+    const FogVBufferSample base = evaluateFogVBufferDensity(settings, nullptr, 0, Vec3(0.0f, 0.0f, 0.0f), 0.0f);
+    CHECK(base.extinction == doctest::Approx(0.1f));
+    CHECK(base.scattering.x == doctest::Approx(0.05f));
+    const FogVBufferSample elevated =
+        evaluateFogVBufferDensity(settings, nullptr, 0, Vec3(0.0f, settings.scaleHeight(), 0.0f), 0.0f);
+    CHECK(elevated.extinction == doctest::Approx(0.1f * std::exp(-1.0f)));
+
+    LocalFogVolume volume;
+    volume.center = Vec3(0.0f, 0.0f, 0.0f);
+    volume.size = Vec3(8.0f, 8.0f, 8.0f);
+    volume.albedo = Vec3(1.0f, 0.0f, 0.0f);
+    volume.meanFreePath = 5.0f;
+    volume.positiveFade = Vec3(0.1f, 0.1f, 0.1f);
+    volume.negativeFade = Vec3(0.1f, 0.1f, 0.1f);
+    volume.distanceFadeStart = 0.0f;
+    volume.distanceFadeEnd = 1000.0f;
+    settings.localVolumes = true;
+
+    const FogVBufferSample inside =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(0.0f, 0.0f, 0.0f), 1.0f);
+    CHECK(inside.extinction > base.extinction);
+    CHECK(inside.scattering.x > base.scattering.x);
+    const FogVBufferSample outside =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(6.0f, 0.0f, 0.0f), 1.0f);
+    CHECK(outside.extinction == doctest::Approx(base.extinction));
+
+    volume.enabled = false;
+    const FogVBufferSample disabled =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(0.0f, 0.0f, 0.0f), 1.0f);
+    CHECK(disabled.extinction == doctest::Approx(base.extinction));
+}
+
+TEST_CASE("vBuffer CPU density samples local fog mask") {
+    VolumetricFogSettings settings;
+    settings.enabled = true;
+    settings.meanFreePath = 10.0f;
+    settings.baseHeight = 0.0f;
+    settings.localVolumes = true;
+
+    LocalFogVolume volume;
+    volume.center = Vec3(0.0f, 0.0f, 0.0f);
+    volume.size = Vec3(8.0f, 8.0f, 8.0f);
+    volume.meanFreePath = 5.0f;
+    volume.positiveFade = Vec3(0.1f, 0.1f, 0.1f);
+    volume.negativeFade = Vec3(0.1f, 0.1f, 0.1f);
+    volume.distanceFadeStart = 0.0f;
+    volume.distanceFadeEnd = 1000.0f;
+    volume.maskImage = 0;
+    volume.maskPlane = LocalFogMaskPlane::XZ;
+    volume.maskIntensity = 1.0f;
+
+    asset::ImageAsset mask;
+    mask.width = 2;
+    mask.height = 2;
+    mask.format = gfx::TextureFormat::RGBA8;
+    mask.pixels = {
+        0,   0, 0, 255,
+        64,  0, 0, 255,
+        128, 0, 0, 255,
+        255, 0, 0, 255,
+    };
+
+    const float base = settings.extinction();
+    const float local = volume.extinction();
+    const FogVBufferSample dark =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(-2.0f, 0.0f, -2.0f), 0.0f, &mask, 1);
+    CHECK(dark.extinction == doctest::Approx(base));
+    const FogVBufferSample bright =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(2.0f, 0.0f, 2.0f), 0.0f, &mask, 1);
+    CHECK(bright.extinction == doctest::Approx(base + local));
+
+    const FogVBufferSample center =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(0.0f, 0.0f, 0.0f), 0.0f, &mask, 1);
+    const float bilinear = 447.0f / 1020.0f;
+    CHECK(center.extinction == doctest::Approx(base + local * bilinear));
+
+    volume.maskIntensity = 0.5f;
+    const FogVBufferSample half =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(0.0f, 0.0f, 0.0f), 0.0f, &mask, 1);
+    CHECK(half.extinction == doctest::Approx(base + local * (1.0f + (bilinear - 1.0f) * 0.5f)));
+
+    volume.maskIntensity = 1.0f;
+    volume.maskInvert = true;
+    const FogVBufferSample inverted =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(0.0f, 0.0f, 0.0f), 0.0f, &mask, 1);
+    CHECK(inverted.extinction == doctest::Approx(base + local * (1.0f - bilinear)));
+
+    volume.maskImage = -1;
+    const FogVBufferSample noMask =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(0.0f, 0.0f, 0.0f), 0.0f, &mask, 1);
+    CHECK(noMask.extinction == doctest::Approx(base + local));
 }

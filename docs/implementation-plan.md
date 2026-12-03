@@ -18,7 +18,20 @@
 - `docs/m6-checklist.md`：M6.0 GPU light-list 基础设施/screen AABB、M6.1 GPU big-tile/FPTL、M6.2 GPU cluster、M6.3 集成/回退/debug、M6.4 验收；v1 为 texture-backed，不做 GPU shadow indirect。
 - `docs/m7-checklist.md`：M7.0–M7.8 完成：buffer path 默认开启；indirect/GPU shadow/async 保持 opt-in。alpha/cache/cascade 组合双后端 0 diff；1080p 300 帧 full post 双后端 >60 fps。
 - `docs/m8-checklist.md`：M8.0–M8.7 已完成：32/64/128 设置、CPU reference、动态 stride、GPU producers/consumers、cluster 32/cell 与 overflow 诊断、texture/CPU capacity clamp 与 consumer 审计、CLI/UI 诊断与 GPU cluster overflow 数值 readback、1080p 性能与默认 64 决策、最终双后端验收；M9 规划与实现记录见 `docs/m9-checklist.md`（M9.0–M9.6 核心完成；M9.7 部分完成）。
+- `docs/m13-checklist.md`：M13.0–M13.7 Core Volume 框架移植（VolumeParameter/VolumeComponent/VolumeProfile/RenderVolume/VolumeCollection/VolumeManager/VolumeStack、局部体积混合、sidecar JSON、ForwardRenderer 接线、测试矩阵；M13.7 含 ColorGrading 拆 6 组件、global/quality/custom default profiles、per-camera stack 与 `--camera`）；对应 M12 台账 A08 的 Volume 栈部分。
+- `docs/m14-checklist.md`：M14.0–M14.5 Reflection Probe v2（probe 契约/importance/weight/fade、活动槽位、realtime 捕获、GPU 卷积、atlas/streaming、debug）；对应 M12 台账 A04。
+- `docs/m15-checklist.md`：M15.0–M15.6 Volumetric Fog v2（3D VBuffer/froxel、voxelization、volumetric lighting、filtering/temporal、atmospheric sampling、debug/验收）；对应 M12 台账 A05。
+- `docs/roadmap-m15-m19.md`：M15–M19 跨里程碑路线（A05/A08/A10/A06/A07/B07）与依赖/验收顺序。
+- `docs/phase0-checklist.md`：Phase 0/A10 基线（3D gfx 可行性、964 O3 cache/manifest 校验、fixtures/perf 脚本）。
 - 后续每个大模块新建独立清单：`docs/m9-checklist.md`……，不把新模块写回旧清单。
+
+## 下一阶段（2026-12-02）
+
+- M14/A04 已关闭；下一主线里程碑为 **M15 = A05 Volumetric Fog v2 核心**（3D VBuffer、voxelization、volumetric lighting、filtering/temporal、atmospheric sampling）。
+- **M15.0–M15.5 核心完成，M15.5 done**：VBuffer settings/JSON/CLI/sanitize、3D gfx、3D texture 分配/预算回退、CPU VBuffer 参考 + compute voxelization、compute lighting/双 VBuffer/方向光+点光+方向光 shadow、3D bilateral filtering + 双缓冲 history/reprojection/density reject、raymarch 采样 filtered/unfiltered lighting VBuffer + M4 远景 fallback 已接。M15.5 debug 扩为 lighting/density/extinction/light-count 四通道（light-count 独立 RGBA16F buffer，HDRP `DebugLightVolumes` 渐变语义），VBuffer 最终采样改为屏幕 UV+距离直采样；forward/deferred/transparent/local box/sphere/mask/shadow/0.5 scale/1080p 双后端矩阵通过，A05 核心回填。M15.1 mask CPU 与 M15.2 点/聚光 CPU、1080p 性能已通过；面光按 HDRP `LIGHTFEATUREFLAGS_PUNCTUAL` 范围排除，area/box volumetrics 留 M16。剩余 M15.3/M15.4 的 depth/normal 与逐层透明质量 gap，以及 M15.6/M16 clouds/PBR atmosphere/local VFX。
+- **Phase 0（A10）**进行中：已用 `--gfx-test` 验证 D3D11/Vulkan 3D image/sampler；964 个 shader 输出通过 O3/manifest/zero-byte/stale/cache-key 校验（759 O3 + 205 dxbc skip-optimization）；fixtures/perf 脚本已加；`--force` clean 重编仍待跑。
+- M16 关闭 A05 剩余（体积云、PBR atmosphere、局部 VFX fog）；M17 做 A08 per-camera FrameSettings/History；M18/M19 收尾 A06/A07 + B07。
+- 详细任务/验收/风险见 `docs/m15-checklist.md` 与 `docs/roadmap-m15-m19.md`。
 - `docs/vfx/README.md`：VFX 运行时/编辑器规划索引（独立 V 编号，不与 M13 冲突）。
 - `docs/vfx/architecture.md`：独立库/适配层边界、编译与运行时流水线、渲染集成、binding/stage 表、测试与风险。
 - `docs/vfx/asset-format.md`：`.vfx.json` schema 与 `.vfxb` 二进制格式（dxbc+spirv、确定性规则）。

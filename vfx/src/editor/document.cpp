@@ -404,6 +404,60 @@ std::vector<std::string> blockTypes(ContextKind kind) {
     return types;
 }
 
+bool flipbookParameterVisible(const Block& block, std::string_view parameter, bool frameBlending) {
+    if (block.type != "flipbook_play") {
+        return true;
+    }
+    const auto stringParameter = [&](const char* name, const char* fallback) {
+        const Value* value = block.parameter(name);
+        return value != nullptr && value->kind == Value::Kind::String ? value->string : std::string(fallback);
+    };
+    const auto boolParameter = [&](const char* name, bool fallback) {
+        const Value* value = block.parameter(name);
+        return value != nullptr && value->kind == Value::Kind::Bool ? value->boolean : fallback;
+    };
+    const std::string mode = stringParameter("mode", "cycles");
+    const std::string cyclesMode = stringParameter("cyclesMode", "constant");
+    const std::string frameRateMode = stringParameter("frameRateMode", "constant");
+    const std::string animationRange = stringParameter("animationRange", "entireFlipbook");
+    const bool cycles = mode == "cycles";
+    const bool frameRate = mode == "frameRate";
+    const bool needsRange = cycles || boolParameter("useCustomRange", false);
+    const bool randomCycles = cycles && (cyclesMode == "random" || cyclesMode == "randomFullCycle");
+    const bool randomFrameRate = frameRate && frameRateMode == "random";
+    const std::string name(parameter);
+    if (name == "clampBlending") {
+        return cycles && frameBlending;
+    }
+    if (!cycles && (name == "cycles" || name == "cyclesMode" || name == "customCurve" ||
+                    name == "startOffset")) {
+        return false;
+    }
+    if (!frameRate && (name == "frameRate" || name == "frameRateMode" || name == "useCustomRange" ||
+                       name == "speedRange" || name == "sampleTime")) {
+        return false;
+    }
+    if (name == "seed") {
+        return randomCycles || randomFrameRate;
+    }
+    if (name == "animationRange") {
+        return needsRange;
+    }
+    if (name == "index") {
+        return needsRange && (animationRange == "flipbookRow" || animationRange == "flipbookColumn");
+    }
+    if (name == "frameRange") {
+        return needsRange && animationRange == "startEndFrames";
+    }
+    if (name == "speedRange") {
+        return frameRate && frameRateMode == "bySpeed";
+    }
+    if (name == "sampleTime") {
+        return frameRate && frameRateMode == "custom";
+    }
+    return true;
+}
+
 std::string contextPath(const ContextRef& context) {
     if (context.kind == ContextKind::Output) {
         return "systems/" + std::to_string(context.system) + "/outputs/" + std::to_string(context.output);
@@ -1858,6 +1912,226 @@ bool Document::setOutputRoughness(std::uint32_t system, std::uint32_t output, fl
         outputKey("output.roughness", system, output));
 }
 
+bool Document::setOutputUVMode(std::uint32_t system, std::uint32_t output, UVMode mode) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].uvMode == mode) {
+        return true;
+    }
+    const char* modeName = "default";
+    if (mode == UVMode::ScaleAndBias) {
+        modeName = "scaleAndBias";
+    } else if (mode == UVMode::Flipbook) {
+        modeName = "flipbook";
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["uvMode"] = modeName;
+            outputValue->erase("uvScale");
+            outputValue->erase("uvBias");
+            outputValue->erase("flipbookSize");
+            outputValue->erase("flipbookBlend");
+            return true;
+        },
+        outputKey("output.uvMode", system, output));
+}
+
+bool Document::setOutputUVScale(std::uint32_t system, std::uint32_t output, Vec2 scale) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (!std::isfinite(scale.x) || !std::isfinite(scale.y)) {
+        m_impl->setEditError(outputKey("output.uvScale", system, output),
+                             "must contain finite numbers");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].uvMode != UVMode::ScaleAndBias) {
+        m_impl->setEditError(outputKey("output.uvScale", system, output),
+                             "requires uvMode 'scaleAndBias'");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["uvScale"] = Json::array({scale.x, scale.y});
+            return true;
+        },
+        outputKey("output.uvScale", system, output));
+}
+
+bool Document::setOutputUVBias(std::uint32_t system, std::uint32_t output, Vec2 bias) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (!std::isfinite(bias.x) || !std::isfinite(bias.y)) {
+        m_impl->setEditError(outputKey("output.uvBias", system, output),
+                             "must contain finite numbers");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].uvMode != UVMode::ScaleAndBias) {
+        m_impl->setEditError(outputKey("output.uvBias", system, output),
+                             "requires uvMode 'scaleAndBias'");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["uvBias"] = Json::array({bias.x, bias.y});
+            return true;
+        },
+        outputKey("output.uvBias", system, output));
+}
+
+bool Document::setOutputFlipbookSize(std::uint32_t system, std::uint32_t output, Vec2 size) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (!std::isfinite(size.x) || !std::isfinite(size.y) || !(size.x > 0.0f) ||
+        !(size.y > 0.0f)) {
+        m_impl->setEditError(outputKey("output.flipbookSize", system, output),
+                             "must contain two positive numbers");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].uvMode != UVMode::Flipbook) {
+        m_impl->setEditError(outputKey("output.flipbookSize", system, output),
+                             "requires uvMode 'flipbook'");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["flipbookSize"] = Json::array({size.x, size.y});
+            return true;
+        },
+        outputKey("output.flipbookSize", system, output));
+}
+
+bool Document::setOutputFlipbookBlend(std::uint32_t system, std::uint32_t output, bool enabled) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].uvMode != UVMode::Flipbook) {
+        m_impl->setEditError(contextPath(ContextRef{system, ContextKind::Output, output}) +
+                                 ".flipbookBlend",
+                             "requires uvMode 'flipbook'");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (enabled) {
+                (*outputValue)["flipbookBlend"] = true;
+            } else {
+                outputValue->erase("flipbookBlend");
+            }
+            return true;
+        },
+        outputKey("output.flipbookBlend", system, output));
+}
+
+bool Document::setFlipbookClampBlending(std::uint32_t system, bool enabled) {
+    if (system >= m_impl->graph->systems.size()) {
+        m_impl->setEditError("systems", "system index is out of range");
+        return false;
+    }
+    const SystemDesc& graphSystem = m_impl->graph->systems[system];
+    const auto flipbook = std::find_if(graphSystem.updateBlocks.begin(), graphSystem.updateBlocks.end(),
+                                       [](const Block& block) {
+                                           return block.type == "flipbook_play";
+                                       });
+    if (flipbook == graphSystem.updateBlocks.end()) {
+        m_impl->setEditError(contextPath(ContextRef{system, ContextKind::Update, 0}),
+                             "flipbook_play block is missing");
+        return false;
+    }
+    const Value* mode = flipbook->parameter("mode");
+    if (enabled && mode != nullptr && mode->kind == Value::Kind::String &&
+        mode->string != "cycles") {
+        m_impl->setEditError(contextPath(ContextRef{system, ContextKind::Update, 0}) +
+                                 ".clampBlending",
+                             "requires cycles playback mode");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            if (systemValue == nullptr) {
+                m_impl->setEditError("systems", "system index is out of range");
+                return false;
+            }
+            auto update = systemValue->find("update");
+            if (update == systemValue->end() || !update->is_object()) {
+                m_impl->setEditError(contextPath(ContextRef{system, ContextKind::Update, 0}),
+                                     "update stage is missing");
+                return false;
+            }
+            auto blocks = update->find("blocks");
+            if (blocks == update->end() || !blocks->is_array()) {
+                m_impl->setEditError(contextPath(ContextRef{system, ContextKind::Update, 0}) +
+                                         "/blocks",
+                                     "update blocks are missing");
+                return false;
+            }
+            auto block = std::find_if(blocks->begin(), blocks->end(), [](const Json& value) {
+                if (!value.is_object()) {
+                    return false;
+                }
+                const auto type = value.find("type");
+                return type != value.end() && type->is_string() &&
+                       type->get_ref<const std::string&>() == "flipbook_play";
+            });
+            if (block == blocks->end()) {
+                m_impl->setEditError(contextPath(ContextRef{system, ContextKind::Update, 0}),
+                                     "flipbook_play block is missing");
+                return false;
+            }
+            if (enabled) {
+                (*block)["clampBlending"] = true;
+            } else {
+                block->erase("clampBlending");
+            }
+            return true;
+        },
+        contextPath(ContextRef{system, ContextKind::Update, 0}) + "/flipbook_play.clampBlending");
+}
+
 bool Document::setPropertyNumber(std::string_view property, std::uint32_t component, double value) {
     const Property* description = findGraphProperty(*m_impl->graph, property);
     if (description == nullptr) {
@@ -2006,6 +2280,137 @@ bool Document::setBlockParameterString(std::uint32_t system, ContextKind context
             return true;
         },
         blockParameterKey(system, context, block, parameter, -1));
+}
+
+bool Document::setFlipbookSetting(std::uint32_t system, ContextKind context, std::uint32_t block,
+                                  std::string_view parameter, std::string_view value) {
+    const std::string parameterName(parameter);
+    if (parameterName != "mode" && parameterName != "cyclesMode" && parameterName != "frameRateMode") {
+        m_impl->setEditError(contextPath(ContextRef{system, context, block}) + "." + parameterName,
+                             "unsupported flipbook setting");
+        return false;
+    }
+    const bool validMode = value == "cycles" || value == "frameRate";
+    const bool validCyclesMode =
+        value == "constant" || value == "random" || value == "randomFullCycle";
+    const bool validFrameRateMode = value == "constant" || value == "random" || value == "overLifetime" ||
+                                    value == "bySpeed" || value == "custom";
+    if ((parameterName == "mode" && !validMode) ||
+        (parameterName == "cyclesMode" && !validCyclesMode) ||
+        (parameterName == "frameRateMode" && !validFrameRateMode)) {
+        m_impl->setEditError(contextPath(ContextRef{system, context, block}) + "." + parameterName,
+                             "invalid flipbook setting value");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* blockValue = systemValue != nullptr ? findBlock(*systemValue, context, block) : nullptr;
+            if (blockValue == nullptr) {
+                m_impl->setEditError(contextPath(ContextRef{system, context, 0}) + "/blocks",
+                                     "block index is out of range");
+                return false;
+            }
+            const auto type = blockValue->find("type");
+            if (type == blockValue->end() || !type->is_string() ||
+                type->get_ref<const std::string&>() != "flipbook_play") {
+                m_impl->setEditError(contextPath(ContextRef{system, context, block}),
+                                     "block is not flipbook_play");
+                return false;
+            }
+            if (parameterName == "mode") {
+                (*blockValue)["mode"] = value;
+                if (value == "cycles") {
+                    const auto frameRateMode = blockValue->find("frameRateMode");
+                    if (frameRateMode != blockValue->end() && frameRateMode->is_string() &&
+                        frameRateMode->get_ref<const std::string&>() != "constant") {
+                        (*blockValue)["frameRateMode"] = "constant";
+                        const auto frameRate = blockValue->find("frameRate");
+                        if (frameRate == blockValue->end() || !frameRate->is_number()) {
+                            (*blockValue)["frameRate"] = 24.0;
+                        }
+                    }
+                    const auto cyclesMode = blockValue->find("cyclesMode");
+                    const bool randomCycles =
+                        cyclesMode != blockValue->end() && cyclesMode->is_string() &&
+                        (cyclesMode->get_ref<const std::string&>() == "random" ||
+                         cyclesMode->get_ref<const std::string&>() == "randomFullCycle");
+                    const auto cycles = blockValue->find("cycles");
+                    if (randomCycles) {
+                        if (cycles == blockValue->end() || !cycles->is_array()) {
+                            (*blockValue)["cycles"] = Json::array({1.0, 3.0});
+                        }
+                    } else if (cycles == blockValue->end() || !cycles->is_number()) {
+                        (*blockValue)["cycles"] = 1.0;
+                    }
+                }
+                return true;
+            }
+            if (parameterName == "cyclesMode") {
+                const auto cycles = blockValue->find("cycles");
+                if (value == "constant") {
+                    if (cycles == blockValue->end() || !cycles->is_number()) {
+                        (*blockValue)["cycles"] = 1.0;
+                    }
+                } else if (cycles == blockValue->end() || !cycles->is_array()) {
+                    (*blockValue)["cycles"] = Json::array({1.0, 3.0});
+                }
+                (*blockValue)["cyclesMode"] = value;
+                return true;
+            }
+            auto frameRate = blockValue->find("frameRate");
+            if (value == "constant") {
+                if (frameRate == blockValue->end() || !frameRate->is_number()) {
+                    (*blockValue)["frameRate"] = 24.0;
+                }
+            } else if (value == "random") {
+                if (frameRate == blockValue->end() || !frameRate->is_array()) {
+                    (*blockValue)["frameRate"] = Json::array({24.0, 30.0});
+                }
+            } else if (value == "bySpeed") {
+                const auto speedRange = blockValue->find("speedRange");
+                if (speedRange == blockValue->end() || !speedRange->is_array()) {
+                    (*blockValue)["speedRange"] = Json::array({0.0, 1.0});
+                }
+            } else if (value == "custom") {
+                const auto sampleTime = blockValue->find("sampleTime");
+                if (sampleTime == blockValue->end() || !sampleTime->is_number()) {
+                    (*blockValue)["sampleTime"] = 0.0;
+                }
+            }
+            frameRate = blockValue->find("frameRate");
+            if (value == "overLifetime" || value == "bySpeed" || value == "custom") {
+                if (frameRate == blockValue->end() || !frameRate->is_string() ||
+                    frameRate->get_ref<const std::string&>().empty()) {
+                    std::string curve;
+                    const auto properties = root.find("properties");
+                    if (properties != root.end() && properties->is_array()) {
+                        for (const Json& property : *properties) {
+                            if (!property.is_object()) {
+                                continue;
+                            }
+                            const auto propertyType = property.find("type");
+                            const auto propertyName = property.find("name");
+                            if (propertyType != property.end() && propertyType->is_string() &&
+                                propertyType->get_ref<const std::string&>() == "curve" &&
+                                propertyName != property.end() && propertyName->is_string()) {
+                                curve = propertyName->get_ref<const std::string&>();
+                                break;
+                            }
+                        }
+                    }
+                    if (curve.empty()) {
+                        m_impl->setEditError(contextPath(ContextRef{system, context, block}) + ".frameRate",
+                                             "curve frameRate mode requires a Curve property");
+                        return false;
+                    }
+                    (*blockValue)["frameRate"] = curve;
+                }
+            }
+            (*blockValue)["frameRateMode"] = value;
+            return true;
+        },
+        blockParameterKey(system, context, block, parameterName, -1));
 }
 
 bool Document::blockParameterJson(std::uint32_t system, ContextKind context, std::uint32_t block,

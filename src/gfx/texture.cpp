@@ -242,6 +242,30 @@ bool Texture::update(const void* data, uint32_t size, uint16_t width, uint16_t h
     return true;
 }
 
+bool Texture::update3D(const void* data, uint32_t size, uint16_t width, uint16_t height, uint16_t depth,
+                       uint16_t pitch, uint8_t mip, uint16_t x, uint16_t y, uint16_t z) {
+    if (!valid() || !m_desc.is3D || data == nullptr || width == 0 || height == 0 || depth == 0 || pitch == 0) {
+        HBG_LOGE("Texture::update3D requires a valid 3D texture and non-zero data");
+        return false;
+    }
+    if (mip >= m_desc.mipCount) {
+        HBG_LOGE("Texture::update3D received an invalid mip");
+        return false;
+    }
+    if (x + width > m_desc.width || y + height > m_desc.height || z + depth > m_desc.depth) {
+        HBG_LOGE("Texture::update3D region is outside texture '{}'", m_desc.name);
+        return false;
+    }
+    if (static_cast<uint64_t>(pitch) * height * depth > size) {
+        HBG_LOGE("Texture::update3D data is too small for {}x{}x{} (pitch={})", width, height, depth, pitch);
+        return false;
+    }
+
+    const bgfx::Memory* memory = bgfx::copy(data, size);
+    bgfx::updateTexture3D(m_native, mip, x, y, z, width, height, depth, memory);
+    return true;
+}
+
 void Texture::destroy() {
     if (valid()) {
         bgfx::destroy(m_native);

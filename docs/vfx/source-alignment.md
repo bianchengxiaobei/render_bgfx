@@ -540,4 +540,296 @@
 | Visibility | Shadow keeps all instances; camera culling affects visible color/MV. | Batch insertion must not change shadow or MV semantics. | Only color output passes are per-batch; MV runs once after transparent segments and shadow still draws total instances. |
 | Defaults | HDRP transparent sorting is pipeline behavior. | Existing effect-level behavior must remain stable. | Requires `--vfx-transparent-sort` plus non-zero `--vfx-instance-batch`; `0` keeps V3.16 effect-level key. No new setting/asset/shader. |
 | Verification | HDRP transparent RendererList + Unity batch semantics. | Prove order changes and mapping survives cull. | Runtime 34/34 (843): limit-1 batch 1 uses `active.indirect.1` and `{3,1,97,1}`; cull middle → 2 batches over `[0,2]`. New D3D11/Vulkan `vfx_transparent_batch_order`: 3 grouped instances + panel, `batches=1/3`, `vfx_draws=2/6`, order diff 4,680 px/max81, cross-backend max1. |
-| Limits | Unity has per-renderer transparent ordering and particle-internal sorting. | Batch granularity is still coarser than per-particle. | No per-particle insertion, pre-refraction/backface merge, or GPU-driven transparent merge; batch size >1 cannot interleave transparent objects inside the batch. |
+| Limits | Unity has per-renderer transparent ordering and particle-internal sorting. | Batch granularity is still coarser than per-particle. | V3.24 itself has no per-particle insertion; V3.25 adds a depth-band approximation. Pre-refraction/backface merge and GPU-driven transparent merge are still missing; batch size >1 cannot interleave transparent objects inside the batch. |
+
+## 45. V3.25 Mesh/Ribbon outputs + per-particle transparent bands
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Mesh output | Unity `Editor/Models/Contexts/Implementations/VFXMeshOutput.cs:10` defines mesh output; `VFXPlanarPrimitiveOutput.cs:26-55` covers planar output variants. | A mesh output uses per-particle mesh geometry, not a billboard quad. | V1 of this feature supports built-in `cube` (36 vertices) and `triangle` (3 vertices); external mesh asset/submesh/material slots remain future work. |
+| Ribbon output | Unity `Editor/Models/Contexts/Implementations/VFXComposedParticleStripOutput.cs:17` and `VFXQuadStripOutput.cs:8` define ribbon/strip output families. | A ribbon is a strip along particle history. | V1 emits one camera-facing segment from `oldPosition`→`position` with `size/scale` width; multi-segment history is not implemented. |
+| Asset encoding | Unity outputs carry vertex/index buffers and output-specific geometry. | The output needs a vertex count distinct from the quad's 6. | OUTPUTS reserved byte 23 stores per-particle vertex count (0=legacy 6, cube=36, triangle=3, ribbon=6); record size/version unchanged. |
+| Per-particle transparent merge | HDRP `HDRenderPipeline.cs:3475,3498` sorts transparent renderers by CommonTransparent/RendererPriority. | The desired granularity is particle depth, not whole effect/batch. | `--vfx-particle-sort` compares particle camera distance against distance-monotonic scene transparent items and emits depth-band passes; band-outside particles are degenerate in VS. |
+| Runtime encoding | Unity particle sorting uses per-particle sort data and GPU draws. | Avoid CPU readback of every particle while still allowing objects between particles. | `Effect::supportsParticleTransparentSort` gates on all-transparent outputs; `encodeOutputEffectParticleBand` writes `u_vfxParticleBand` and keeps active-list/instancing/cull paths. |
+| Limits | Unity has full mesh asset support, strip history, and renderer sorting. | v1 should remain bounded. | No external mesh asset, multi-segment ribbon, true strip history/MV, pre-refraction/backface merge, true per-surface pixel interleave, or GPU particle compaction. V3.26 adds built-in mesh/ribbon shadow and mesh MV. |
+
+## 46. V3.26 Mesh/Ribbon shadow + motion vectors
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Shadow/MV applicability | Unity `Editor/Models/Contexts/Implementations/VFXMeshOutput.cs:16` and `VFXQuadStripOutput.cs:29` return true for `implementsMotionVector`; mesh `PassShadowCaster.template:17-18` and `PassVelocity.template:12` reuse the same mesh vertex generator. | Mesh/ribbon outputs need shadow and motion-vector programs, not only a color VS. | `castShadows` and `generateMotionVector` are accepted for built-in mesh/ribbon; the shared `vfx.shadow`/`vfx.motionVectors` programs expand the selected geometry. |
+| Geometry selection | Unity mesh `Pass.template:73-103` builds `elementToVFX` and uses the mesh's own vertex stream; its `VFXVertexComputeCurrentAndPreviousClipPos` handles MV. | Every pass must agree on local vertex count and geometry mode. | `u_vfxGeometryParams={vertexCount, mode}` where 0=quad, 1=cube, 2=triangle, 3=ribbon; runtime sets it per output for shadow and MV. |
+| Shadow args | Unity indirect draw state is per output/task. | Mesh shadow needs `count * 36` vertices rather than `count * 6`. | `prepareShadowIndirect()` caches per vertex count: `.shadow.indirect.36`/`.3` for mesh, `.shadow.indirect` for six-vertex quad/ribbon; V3.23 total-instance batching is preserved. |
+| Mesh position | Unity `GetElementToVFXMatrix` includes particle `position`; V3.25 omitted it in the generated mesh VS. | Mesh vertex must be offset by the particle position before the effect/instance transform. | V3.26 emits `rotated + position`; `mesh_visual.vfxb` is rebaked. |
+| Ribbon MV | Unity strip output uses strip history for previous positions (`VFXQuadStripOutput.cs:29` + strip data). | Historical strip vertices are unavailable in the one-segment V3.25 model. | V3.26 approximates previous ribbon clip by translating the current segment by `previousEndpoint - currentEndpoint`; this is explicitly not full strip history. |
+| Asset encoding | Unity serializes output-specific geometry. | A six-vertex ribbon must be distinguishable from a six-vertex quad in a fixed OUTPUTS record. | OUTPUTS `flags:u32` bit1 marks ribbon; bit0 remains texture-presence. `.vfxb` v6 record size/version unchanged; only `ribbon_visual.vfxb` changes for the flag. |
+| Verification | Unity compiles shadow/MV variants per geometry. | Prove shader compilation, runtime args, and output flags. | runtime 36/36 (886), compiler 32/32 (680), VFX 99/99, adapter 8/8 (328), 35 asset checks, 4+4 shadow/MV shader variants; CTest 158; the V3.25 mesh/ribbon and particle-sort GPU CTests pass 4/4 on D3D11/Vulkan. |
+
+## 47. V3.27 Mesh/Ribbon automatic bounds
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| 3D element extents | `Shaders/VFXBoundsUtils.hlsl:41-65` (`ComputeBoundingRadius3DFromMatrix`, `GetBoundingRadius3D_Local`); `:73-85` (`GetTightBoundingExtents_VFX`) | An automatic bound must include the element's actual 3D extent, not only its flat billboard radius. | `makeBoundsSource()` expands cube/triangle extents from `halfSize=0.5*abs(size)*abs(scale)` with Z-axis `angle`; triangle uses `z=0`. |
+| Ribbon segment | `Shaders/VFXBoundsUtils.hlsl:150-168` writes per-instance bounds; Unity strip outputs render finite-width segments. | A one-segment ribbon must include both endpoints and its width. | Bounds use `min/max(position, oldPosition)` expanded by `0.5*ribbonWidth`; `ribbonWidth` matches the ribbon VS (`max(abs(size)*max(abs(scale.x),1e-4),1e-4)`). |
+| Mixed outputs | Unity computes bounds from compiled output/geometry data. | A system with several outputs needs the union of their extents. | Per-particle `boundsMin/boundsMax` start at infinities and are unioned across quad/mesh/ribbon output types before FloatFlip atomics. |
+| Quad compatibility | `Shaders/VFXBoundsUtils.hlsl:52-59` keeps the 2D billboard radius; V3.20 adds camera-aware extents. | The new mesh/ribbon paths must not alter existing quad bounds. | Quad-only systems emit the V3.20 source verbatim; `auto_bounds` remains byte-identical and its D3D11/Vulkan reference test passes. |
+| OBB boundary | Unity `GetElementToVFX` uses `axisX/Y/Z`, `angleX/Y/Z`, and `pivotX/Y/Z`. | Unity can build a tight oriented element matrix. | hdrp-bgfx only has `angle` (Z) and `scale`; V3.27 is a tightly-fitted AABB, not full OBB. |
+| Verification | Unity editor-level bounds. | Prove generated source and real GPU readback. | Compiler 32/32 (680); mesh reference `min=(-1,-2,-3)/max=(1,2,3)` and ribbon `min=(-1,-1,-1)/max=(1,1,1)` on D3D11/Vulkan; VFX 99/99 (38,300), runtime 36/36 (886), adapter 8/8 (328), asset check 35/35, editor roundtrip 35 assets, CTest 158. |
+| Limits | Unity supports axis/angle/pivot OBB and external mesh geometry. | V3.27 must remain a bounded AABB extension. | No external mesh/submesh, tangent/UV/material slots, pivot/axis attributes, OBB padding, multi-segment ribbon, or per-segment OBB. Bounds remain async GPU readback. |
+## 48. V3.28 External mesh v1（OBJ）
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Mesh output source | `Editor/Models/Contexts/Implementations/VFXMeshOutput.cs:10-22`; `VFXStaticMeshOutput.cs:13-50` | Mesh outputs render a mesh per particle or a static mesh with a dedicated shader. | `type:"mesh", "mesh":"file.obj"` loads one external OBJ; built-in cube/triangle remain. |
+| Element transform | `Shaders/VFXCommon.hlsl:693-715` (`GetElementToVFXMatrix`) | Local mesh vertices are scaled/rotated and offset by particle position. | Color/shadow/MV apply `size*scale`, Z `angle`, then particle `position`; external vertices come from stage 11. |
+| Asset transport | Unity imports a Mesh asset/submesh/material. | The baked asset must carry enough geometry for runtime draws. | Optional `MESH` section stores expanded position/normal/UV floats; `.vfxb` version 6 and OUTPUTS 32B unchanged; flags bit2 marks external. |
+| Bounds | `Shaders/VFXBoundsUtils.hlsl:41-85` | Automatic bounds include the element's 3D extent. | `meshCenter`/`meshHalf` from the OBJ AABB are scaled by `size*scale`, Z-rotated, and unioned with other outputs. |
+| Shadow/MV | Unity provides mesh shadow and motion-vector variants. | External mesh must use the same geometry for shadow/MV. | Static shadow/MV VS read stage 11 in geometry mode 4; MV reuses the current vertex with `position`/`oldPosition`. |
+| Verification | Unity mesh importer and renderer tests. | Prove baked data, runtime binding, GPU bounds, and visible color. | Compiler 33/33 (704), runtime 36/36 (911), external bounds 2/2, mesh/ribbon 2/2 with green-pixel check, asset check 37/37, CTest 160/VFX 116. |
+| Limits | Unity supports multi-mesh, submeshes, materials, tangents, skinning, and morph targets. | v1 must remain bounded. | Single OBJ primitive, one external mesh per asset, ≤255 expanded vertices, no index buffer, submesh/material/tangent/skinning/morph targets; AABB bounds only. |
+
+## 49. V3.29 Ribbon history v1（2 段 trail）
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Strip output source | Editor/Models/Contexts/Implementations/VFXQuadStripOutput.cs:17; VFXComposedParticleStripOutput.cs:17 | Unity has dedicated particle-strip outputs with strip topology and history. | Only ribbon output is extended; no new JSON/output type and no true particle-strip system. |
+| History | Unity strip particles keep a strip history. | Geometry needs more than the previous frame endpoint. | Internal Float3 __vfxRibbonHistory at layout offset 27; init sets position, update copies oldPosition before oldPosition is overwritten. |
+| Geometry | Unity's strip template builds a multi-vertex strip. | A trail needs at least two segments for the first history step. | Ribbon vertexCount 6→12; color/shadow build two camera-facing quads with a shared middle edge; UV.x spans 0..1. |
+| Motion vectors | Unity has strip-specific previous geometry. | Previous strip should use the prior strip points. | Current [p0,p1,p2], previous [p1,p2,p2+(p2-p1)]; third previous point is extrapolated. |
+| Bounds/runtime | Unity bounds cover strip geometry. | Include all history endpoints and use 12 vertices in indirect/shadow args. | Bounds include history; output args and u_vfxIndirectVertices are 12; u_vfxGeometryParams={12,3}. |
+| Verification | Unity strip tests. | Prove layout lifecycle, geometry source, bounds, and visible ribbon. | Compiler 33/33 (712), runtime 36/36 (921), ribbon bounds 2/2, mesh/ribbon 2/2 with orange-pixel check, static shadow/MV 4+4 variants, CTest 160/VFX 116. |
+| Limits | Unity supports arbitrary strip history/topology and per-segment UV. | Keep the increment bounded. | Two segments, fixed frame history, linear previous extrapolation, no per-segment tiling/fade/vertical texture/full strip MV; full asset check excluded due parallel lit/shadow/soft drift. |
+
+## 50. V3.30 Ribbon UV modes v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Strip UV settings | `VFXQuadStripOutput.cs:13-17`; `VFXComposedTopology.cs:86-90` | `tilingMode` defaults to Stretch; `swapUV` defaults false. | JSON `tilingMode:"stretch"` / `"repeatPerSegment"` and `swapUV:bool` only for ribbon. |
+| Stretch UV | `PassVS.template:53-54`; `VFXConfigPlanarPrimitive.template.hlsl:65-67` | UV.x is the strip index ratio across the whole strip. | Two-segment ribbon writes `(segment + corner.x) * 0.5`; this is the default and preserves V3.29 source/bytes. |
+| Per-segment UV | `PassVS.template:55-56`; `VFXConfigPlanarPrimitive.template.hlsl:67-68` | Each segment repeats UV.x 0..1. | `tilingMode:"repeatPerSegment"` writes `corner.x`. |
+| Swap UV | `PassVS.template:65-66`; `VFXConfigPlanarPrimitive.template.hlsl:80-81` | UVs are swapped with `float2(1.0 - uv.y, uv.x)`. | `swapUV:true` applies the same formula after stretch/per-segment. |
+| Transport/runtime | Unity uses material/shader defines. | UV mode must survive baking and shadow alpha clipping. | OUTPUTS flags bit3=swap, bit4-5=tiling; shadow/MV receive `{12,3,tiling,swap}` in `u_vfxGeometryParams`; default flags/uniform are 0. |
+| Verification | Unity strip shader variants. | Prove parser, baked source, binary roundtrip, and runtime uniforms. | Parser tests; compiler 34/34 (724); runtime 36/36 (923); temporary non-default ribbon bake; default mesh/ribbon 2/2; static shadow/MV 4+4 variants; CTest 160/VFX 116. |
+| Limits | Unity also supports Custom texCoord, flipbooks, and per-segment controls. | Keep this increment to two tiling modes and swap. | V3.32 later added output-level Custom texCoord; still no flipbook/UV animation, independent segment UV, arbitrary segment count, or checked-in non-default UV asset in this step. |
+
+## 51. V3.31 Ribbon segments v2
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Strip history | `VFXQuadStripOutput.cs:13-17`; `VFXComposedTopology.cs` strip particles | Unity keeps a per-particle strip topology/history. | Fixed frame history with 2–7 segments; no arbitrary topology or lifetime. |
+| Segment count | `PassVS.template` strip index and UV ratio | Output needs one point per strip endpoint. | JSON `"segments":2..7`; vertex count is `segments * 6` (7 segments = 42). |
+| History storage | Unity strip attributes are per-particle strip data. | Each extra segment needs an older endpoint. | Internal Float3 histories at word 27 + 3*i; `__vfxRibbonHistory` through `...5` for seven segments. |
+| Geometry | `PassVS.template` strip quads | Shared-edge camera-facing quads over the point list. | `segments+1` points and `segments` quads; shadow derives count from `u_vfxGeometryParams.x / 6`. |
+| Motion vectors | Unity strip previous geometry | Previous strip should use prior points. | Current point set and previous shifted set; final previous point is linear extrapolation. |
+| Bounds | Unity bounds cover strip history. | Include every history endpoint. | Automatic bounds merge position/oldPosition/all histories plus width. |
+| Verification | Unity strip tests. | Prove parser, layout, shader source, args, and visible geometry. | Compiler 36/36 (751); runtime 36/36 (934); hbg_vfx_tests 99/99 (38,317); focused asset check 3/3; D3D11/Vulkan magenta 183 px; static shadow/MV 4 variants; CTest 160/VFX 116. |
+| Limits | Unity supports arbitrary strip counts and topology. | Keep this increment bounded. | Max seven segments; eight hits a D3DCompile internal error; V3.32 adds output-level Custom texCoord but still no flipbook/per-segment controls; seven-segment shadow/MV are compile/runtime-mock only. |
+
+## 52. V3.32 Ribbon UV custom v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Custom UV setting | `VFXQuadStripOutput.cs:41-69`; `VFXComposedTopology.cs:91-109` | `StripTilingMode.Custom` exposes a `texCoord` slot and adds it to GPU expressions. | `tilingMode:"custom"` plus finite `texCoord` number or graph float property name; ribbon-only and custom-only. |
+| UV generation | `PassVS.template:53-67` | Custom sets UV.x to `texCoord`; UV.y is `(id & 2) * 0.5`; swap uses `float2(1 - uv.y, uv.x)`. | Color VS emits `vec2(texCoord, corner.y)` or swapped `vec2(1 - corner.y, texCoord)`; property form uses `u_vfxProp_<name>.x`. |
+| Transport | Unity shader/material property. | UV mode must survive baking without changing geometry or shadow/MV. | OUTPUTS flags bit4-5 tiling=2; no new section/record. Shadow/MV ignore UV and keep the same ribbon geometry. |
+| Runtime binding | Unity binds the output slot. | Unlit custom output needs its property uniform. | Color pass binds property uniforms when `program.lit`, `ribbonTiling == Custom`, or (V3.33) `uvMode == ScaleAndBias`; no public API change. |
+| Fixture/verification | Unity material variants. | Prove parser, generated source, binary flags, and runtime property uniform. | `ribbon_custom_uv` (3 segments, `UOffset=0.25`); compiler 36/36 (760), runtime 36/36 (948), hbg_vfx_tests 99/99 (38,327), focused asset check 4/4, CTest 160/VFX 116, 39 assets. |
+| Limits | Unity supports editable slots/expressions. | Keep the increment to output-level values. | No per-particle `texCoord` or ShaderGraph slot expression; no editor field; no custom UV GPU pixel test; Custom assets require V3.32 runtime. |
+
+## 53. V3.33 UV scale/bias v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| UV mode | `VFXAbstractParticleOutput.cs:346-385`; `VFXParticleCommon.template:26-29` | `UVMode.ScaleAndBias` collects `uvScale`/`uvBias` slots and applies `uv * scale + bias`. | `uvMode:"scaleAndBias"` with constants or graph vector2 property names. |
+| Output scope | Unity supports all UV-capable outputs. | Apply to quad/mesh/ribbon color UVs. | Quad, mesh and ribbon color VS append the transform after their base UV; shadow/MV ignore UV. |
+| Transport | Unity shader parameters. | Keep binary/record unchanged. | OUTPUTS flags bit6-7 store mode; constants are baked, property uniforms are declared and bound at runtime; no new section/API. |
+| Fixture/verification | Unity material variants. | Prove parser, generated source, flags and runtime uniform values. | `uv_scale_visual` (`UVScale=[2,3]`, `UVBias=[0.1,0.2]`); compiler 36/36 (766), runtime 36/36 (959), hbg_vfx_tests 99/99 (38,339), focused check 5/5, CTest 160/VFX 116, 40 assets. |
+| Limits | Unity supports flipbook and per-particle UV data. | Keep this to output-level scale/bias. | No flipbook/UV animation, per-particle UV, editor field, or GPU pixel test; old runtime ignores flags bit6-7. |
+
+## 54. V3.34 UV flipbook v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Flipbook mode | `VFXAbstractParticleOutput.cs:346-385,478-490` | `UVMode.Flipbook` uses `flipBookSize` and `texIndex`/`texIndexBlend` attributes. | `uvMode:"flipbook"` with `flipbookSize` grid; no `texIndex` attribute. |
+| Frame selection | `FlipbookPlay.cs` uses framerate/cycles/range/blend via texIndex. | Frame can be animated per particle. | V3.34 derives one frame from `age / lifetime` over the atlas; no player block, cycles, blend, or ranges. |
+| SubUV mapping | `VFXCommon.hlsl:786-834` `GetSubUV` | `tile=(fmod(index,cols), rows-1-floor(index/cols))`, then `(tile+uv)/grid`. | Same row-flipped tile mapping in generated color VS. |
+| Transport/runtime | Unity renderer parameters. | Keep binary geometry and shadow/MV unchanged. | OUTPUTS flags bit6-7=2; grid baked or `u_vfxProp_<name>.xy`; property uniforms bound for flipbook outputs; no new section/API. |
+| Fixture/verification | Unity flipbook material variants. | Prove parser, generated source, binary mode, and runtime property uniform. | `flipbook_visual` (`Grid=[2,2]`); compiler 36/36 (773), runtime 36/36 (966), hbg_vfx_tests 99/99 (38,349), focused check 6/6, CTest 160/VFX 116, 41 assets. |
+| Limits | Unity supports texIndex animation, blending, cycles, rows/columns. | Keep this increment to age-driven atlas selection. | No texIndex/texIndexBlend, Flipbook Player, frame blending, cycles/range, editor field, or GPU pixel test; old runtime ignores flags bit6-7. |
+
+## 55. V3.35 texIndex + Flipbook Player v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| texIndex attribute | `VFXAttributesManager.cs:39` | Standard Float default 0; animation frame for Flipbook UV. | Optional internal `texIndex` Float inserted after ribbon history for graphs with a flipbook output; name reserved; old graphs unchanged. |
+| SubUV mapping | `VFXCommon.hlsl:786-834` `GetUVData`/`GetSubUV` | `frameIndex=texIndex-frac(texIndex)`, `tile=(fmod(index,cols), rows-1-floor(index/cols))`. | Color VS reads `Load_texIndex()`, wraps by `cols*rows`, floors, then same row-flipped tile; V3.34 age/lifetime read removed. |
+| Flipbook Player | `FlipbookPlay.cs:18-24,339-414` | FrameRate/Cycles with ranges, random/curve modes, blending and reverse. | `flipbook_play`: Cycles (default) and constant FrameRate; `cycles`, `frameRate`, `startOffset`, `reverse`; frameCount from first flipbook output. |
+| Transport/runtime | Unity renderer parameters. | Keep binary geometry and shadow/MV unchanged. | OUTPUTS flags bit6-7=2, no section/record; runtime binds flipbook property uniforms; `set_random`/`custom_hlsl` can write texIndex. |
+| Fixture/verification | Unity flipbook material variants. | Prove parser, generated source, layout, player source and runtime property binding. | `flipbook_visual` cycles=1 plus `flipbook_texindex_visual` random texIndex (4x4); compiler 36/36 (791), runtime 36/36 (973), hbg_vfx_tests 99/99 (38,358), focused check 7/7, CTest 162/VFX 116, 42 assets. |
+| Limits | Unity supports texIndexBlend, ranges, random/curve rates and blends. | Keep this to a player v1. | No texIndexBlend/frame blending, row/column/start-end ranges, random/curve rates, editor field, or GPU pixel test; FrameRate ignores startOffset. |
+
+## 56. V3.36 Flipbook frame blending v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Blend mode | `VFXAbstractParticleOutput.cs` flipbook interpolation setup | Flipbook output can enable frame interpolation. | `flipbookBlend:true` only with `uvMode:"flipbook"`; flags bit8 and `AssetProgram.flipbookBlend`. |
+| Frame pair | `VFXCommon.hlsl:793-806` `GetUVData` | `frameBlend=frac(texIndex)`, current UV from `frameIndex`, second from `frameIndex+texIndexBlend`, `data.blend=frameBlend`. | VS computes current/next tiles with `mod(floor(raw)+texIndexBlend, frameCount)` and `v_frameBlend=frac(raw)`; extra TEXCOORD2/3. |
+| FS sampling | `VFXParticleCommon.template:106-126` | Interpolates two texture samples when `USE_FLIPBOOK_INTERPOLATION`. | Unlit/lit/soft color FS use `mix(sample(v_uv), sample(v_uv2), saturate(v_frameBlend))`; non-blend source stays V3.35. |
+| Attribute/player | `VFXAttributesManager.cs:39-40`; `FlipbookPlay.cs` | `texIndexBlend` default 1; player adjusts blend at range boundaries. | Blend graphs add reserved `texIndexBlend` after `texIndex`; `flipbook_play` writes ±1 for reverse. No range/clamp logic. |
+| Fixture/verification | Unity flipbook interpolation materials. | Prove parser, binary flag, dual-UV source, runtime flag, and asset baking. | `flipbook_blend_visual` (Grid=[2,2], cycles=2), 43 assets; compiler 36/36 (805), runtime 36/36 (981), hbg_vfx_tests 99/99 (38,364), focused 8/8, CTest 162/VFX 116. |
+| Limits | Unity supports ranges, blend clamp and per-range strides. | Keep this as basic frame blending. | No range/row-column/start-end, random/curve rates, blend clamp, editor field, or GPU pixel test; modulo wrap. |
+## 57. V3.37 Flipbook range and blend clamp v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Range settings | `FlipbookPlay.cs:18-59` | Range mode, row/column/start-end, clamp, reverse. | `animationRange`/`clampBlending` literals plus `index`/`frameRange` expressions on `flipbook_play`; constants validated. |
+| Range setup | `FlipbookPlay.cs:329-401` | `firstFrame`, `lastFrame`, `rangeLength`, `stride`; row/column/start-end inclusive. | Shader derives first/length/stride from first flipbook output; `flipbookRow`, `flipbookColumn`, `startEndFrames`; atlas bounds clamped. |
+| Player math | `FlipbookPlay.cs:339-403` | Cycles range wrap and `texIndexBlend` at range boundaries; clamp pins first/last half-frame. | Cycles uses `first + mod(startOffset ± cyclePhase*length, length)*stride`; blend writes signed next-frame delta; clamp uses `0.5/(cycles*length/lifetime)`. |
+| Fixture/verification | Unity Flipbook Player materials. | Prove parser, range source, blend delta, runtime bake. | `flipbook_range_visual` (Grid=[2,2], startEnd=[1,3], clamp), 44 assets; compiler 36/36 (832/708), runtime 36/36 (989), hbg_vfx_tests 99/99 (38,378), focused 9/9, CTest 162/VFX 116. |
+| Limits | Unity also has FrameRate custom range, random/curve rates, curve remap. | Keep range to Cycles v1. | No FrameRate range/`useCustomRange`, random/curve rate, curve remap, editor field, or GPU pixel test; shadow/MV ignore UV. |
+## 58. V3.38 Flipbook FrameRate custom range v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Custom range switch | `FlipbookPlay.cs:42,67` | `useCustomRange` enables range for FrameRate; Cycles always uses range. | Literal `useCustomRange` (default false); FrameRate ranges require it, Cycles ignores it. |
+| Range playback | `FlipbookPlay.cs:327-401` | FrameRate advances by `framerateValue*deltaTime` and wraps inside the selected range. | Normalizes out-of-range `texIndex` to range first, advances `frameRate*VFX_DT` in range units, wraps within first/length/stride; column retains its sub-frame fraction in `texIndex`. |
+| Blend/clamp | `FlipbookPlay.cs:69,391-414` | Range writes `texIndexBlend`; clamp is a Cycles interpolation setting. | Range paths write signed next-frame delta; `clampBlending` remains Cycles-only; FrameRate custom range reuses the V3.36 mix. |
+| Fixture/verification | Unity Flipbook Player materials. | Prove parser, range source, runtime bake. | `flipbook_framerange_visual` (Grid=[2,2], frameRate=24, row=1, blend), 45 assets; compiler 36/36 (843/719), runtime 36/36 (997), hbg_vfx_tests 99/99 (38,383), focused 10/10, CTest 162/VFX 116. |
+| Limits | Unity also has Random/OverLifetime/BySpeed/Custom rates and curve remap. | Keep FrameRate range v1. | No random/curve rates or cycles, `RandomFullCycle`, curve remap, FrameRate clamp, editor field, or GPU pixel test; shadow/MV ignore UV. |
+## 59. V3.39 Flipbook random rate modes v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| FrameRate modes | `FlipbookPlay.cs:21-30,352-360` | Constant or random frame rate; curve/by-speed/custom modes. | `frameRateMode:"constant"` or `"random"`; random uses a `[min,max]` pair and stable per-particle random. |
+| Cycles modes | `FlipbookPlay.cs:32-39,60-65,361-364` | Constant, Random, RandomFullCycle. | `cyclesMode:"constant"`, `"random"`, or `"randomFullCycle"`; random pair is scalar in constant mode and `[min,max]` otherwise. |
+| Random source | `FIXED_RAND(seed)` / `FIXED_RAND_INT(seed)` in `FlipbookPlay.cs:355,363` | Per-particle random from block/system seed. | `vfxRand(a_seed ^ blockSeed(path,"flipbook_play"))`; no user seed field yet. RandomFullCycle floors endpoints before inclusive integer selection. |
+| Fixture/verification | Unity Flipbook Player materials. | Prove parser, random source, runtime bake. | `flipbook_random_visual` (Grid=[2,2], randomFullCycle [1,2], blend), 46 assets; compiler 36/36 (862/738), runtime 36/36 (1005), hbg_vfx_tests 99/99 (38,391), focused 11/11, CTest 162/VFX 116. |
+| Limits | Unity also has curve/BySpeed/Custom rates, custom curves and seed inputs. | Keep random modes v1. | No user seed, curve/BySpeed/Custom rates, randomFullCycle exact Unity modulo, curve remap, editor field, or GPU pixel test; shadow/MV ignore UV. |
+## 60. V3.40 Flipbook curve FrameRate modes v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| FrameRate curve modes | `FlipbookPlay.cs:21-30,352-360` | OverLifetime/BySpeed/Custom sample the frameRate curve. | `frameRateMode:"overLifetime"`, `"bySpeed"`, or `"custom"`; `frameRate` names a graph Curve property. |
+| OverLifetime | `FlipbookPlay.cs:356` | `SampleCurve(frameRate, age/lifetime)`. | `vfxSampleCurve_<name>(VFX_LIFETIME_RATIO)`; lifetime ratio is clamped by the LUT sampler. |
+| BySpeed | `FlipbookPlay.cs:357` and `:96-114` | Normalize speed by `(length(velocity)-min)/(max-min)`, then sample the curve. | New `speedRange` pair (default `[0,1]`); generated code uses `saturate((length(a_velocity)-min)/max(max-min,1e-5))` and marks `velocity` as read. |
+| Custom | `FlipbookPlay.cs:358` | `SampleCurve(frameRate, saturate(sampleTime))`. | New `sampleTime` expression (default 0); generated code uses `saturate(sampleTime)`. |
+| Reuse | `FlipbookPlay.cs:367-414` | Curve rate feeds the same range/blend/clamp paths. | Existing Cycles range, FrameRate custom range, signed `texIndexBlend`, and clamp paths consume the curve expression unchanged. No new output flag/section/record or runtime API. |
+| Fixture/verification | Unity Flipbook Player materials. | Prove parser, curve LUT source, runtime bake. | `flipbook_curve_visual` (Grid=[2,2], OverLifetime RateCurve, blend), 47 assets; compiler 36/36 (881/757), runtime 36/36 (1013), hbg_vfx_tests 99/99 (38,406), focused 12/12, CTest 164/VFX 116. |
+| Limits | Unity supports curve expressions and curve remap/custom curve. | Keep named Curve properties v1. | No inline curve expression, curve wrap metadata/remap, user seed, editor field, or GPU pixel test; shadow/MV ignore UV. |
+## 61. V3.41 Flipbook random seed input
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Seed inputs | `FlipbookPlay.cs:60-65,100-114` | Random Cycles and Random FrameRate expose a `uint seed` slot. | Optional `seed` integer/expression on `flipbook_play`; absent keeps the old source and assets. |
+| Hash mix | `VFXCommon.hlsl:18-22` | `FIXED_RAND(h)` mixes particleId, systemSeed, and the user hash. | Random source becomes `a_seed ^ blockSeed(path,"flipbook_play") ^ (seed)`; `a_seed` already carries per-particle/system entropy. |
+| Scope | `FlipbookPlay.cs:60-65` | Seed appears only for Random modes. | Seed is consumed only by random Cycles/FrameRate; constant and curve modes ignore it. |
+| Fixture/verification | Unity Flipbook Player materials. | Prove parser, seed source, runtime bake. | `flipbook_seed_visual` (Grid=[2,2], randomFullCycle [1,2], seed=7, blend), 48 assets; compiler 36/36 (886/762), runtime 36/36 (1021), hbg_vfx_tests 99/99 (38,412), focused 13/13, CTest 164/VFX 116. |
+| Limits | Unity seed participates in its fixed random stream. | Keep XOR seed v1. | No curve remap, seed editor field, custom hash/random stream, or GPU pixel test; shadow/MV ignore UV. |
+## 62. V3.42 Flipbook Cycles custom curve remap v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Custom curve slot | `FlipbookPlay.cs:39,64,158-162` | Cycles `customCurve` is a bool + AnimationCurve input. | Optional `customCurve` names a graph Curve property; presence enables remap and forces the range path. |
+| Remap math | `FlipbookPlay.cs:369-377`; `VFXCommon.hlsl:575-581` | `RemapCurve` accumulates curve differences and integer cycle deltas. | Absolute phase version: `flipbookCurve = SampleCurve(frac(phase))`, `playhead = mod(startOffset ± flipbookCurve*rangeLength, rangeLength)`. |
+| Blend and clamp | `FlipbookPlay.cs:391-408` | Signed `texIndexBlend`; custom curve clamps near the final cycle. | Existing signed-next-frame blend is reused; `clampBlending` uses `phase > cycles - 0.9` to pin the last/first frame on the custom path. |
+| Range interaction | `FlipbookPlay.cs:327-401` | Custom curve works with row/column/start-end ranges. | `customCurve` forces range setup even for `entireFlipbook`; row/column/start-end and `startOffset`/`reverse` share the same playhead code. |
+| Fixture/verification | Unity Flipbook Player materials. | Prove parser, remap source, runtime bake. | `flipbook_customcurve_visual` (Grid=[2,2], cycles=2, `Remap`, clamp, blend), 49 assets; compiler 36/36 (896/772), runtime 36/36 (1029), hbg_vfx_tests 99/99 (38,416), focused 14/14, CTest 164/VFX 116. |
+| Limits | Unity supports curve wrap metadata and per-node curve slots. | Keep named Curve properties v1. | No inline curve expression, curve wrap metadata, editor field, or GPU pixel test; absolute phase is not Unity's per-frame `RemapCurve` accumulation. Shadow/MV ignore UV. |
+## 63. V3.43 Flipbook Inspector fields v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Enum fields | `FlipbookPlay.cs:14-59` | Mode/rate/cycles/range are enum settings in the Inspector. | `mode`, `cyclesMode`, `frameRateMode`, `animationRange` render as dropdowns for `flipbook_play`. |
+| Curve fields | `FlipbookPlay.cs:158-162` | `frameRate`/`customCurve` are curve slots. | Curve property picker is used for curve FrameRate fields and `customCurve`; `(none)` disables custom remap. |
+| Optional fields | V2 optional parameter mechanism | Hidden settings can be added later. | `customCurve` has an empty-string optional default; parser accepts empty and codegen treats it as disabled. |
+| Verification | V2 Inspector and V3.42 graph tests. | Prove defaults/editing still parse. | hbg_vfx_tests 99/99 (38,417); `hbg_vfx_editor_compile` passes; compiler 36/36 (896/772), runtime 36/36 (1029), focused 14/14, 49 assets, CTest 164/VFX 116. |
+| Limits | Unity can hide irrelevant mode fields dynamically. | Keep flat Inspector list v1. | No mode-based field hiding, no curve-key editor UI, and no GPU pixel test; shadow/MV ignore UV. |
+## 64. V3.44 Flipbook Inspector field visibility/value coercion
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Conditional settings | `FlipbookPlay.cs:97-125` | `filteredOutSettings` hides frameRate/cycles/range fields that do not apply. | `flipbookParameterVisible` filters flipbook parameters and optional parameters by mode/rate/range. |
+| Random value shape | `FlipbookPlay.cs:140-205` | Random modes expose Vector2 ranges; constant modes expose scalars. | `setFlipbookSetting` atomically converts `cycles`/`frameRate` between scalar and `[min,max]`; random/custom fields are added when needed. |
+| Curve slot | `FlipbookPlay.cs:158-162` | Curve frameRate/customCurve use curve slots. | Curve modes select the first graph Curve property; failure without a Curve property reverts the whole edit. |
+| Defaults | `FlipbookPlay.cs:18-24` | New Flipbook Player defaults to FrameRate. | Catalog `flipbook_play` default mode is `frameRate`; parser keeps `cycles` default for old assets. |
+| Verification | V2 Inspector and V3.42 graph tests. | Prove visible fields and type-safe enum edits. | hbg_vfx_tests 100/100 (38,462); `hbg_vfx_editor_compile` passes; compiler 36/36 (896/772), runtime 36/36 (1029), focused 14/14, 49 assets, CTest 164/VFX 116. |
+| Limits | Unity also filters by output blending and offers curve-key editing. | V3.44 keeps Cycles-based clamp visibility; V3.45 adds `flipbookBlend` detection. | No curve-key editor or GPU pixel test; shadow/MV ignore UV. |
+## 65. V3.45 Flipbook mode validation/blend-aware clamp
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Mode consistency | `FlipbookPlay.cs:97-125`; V3.35–V3.44 compiler checks | Fields only apply to their playback mode. | Parser rejects Cycles+nonconstant frameRateMode, FrameRate+nonempty customCurve, FrameRate+clampBlending, and FrameRate range without useCustomRange. |
+| Literal booleans | Compiler literal bool checks | `clampBlending`/`useCustomRange` are compile-time switches. | Parser rejects expression values for both, matching compiler diagnostics. |
+| Blend-aware clamp | `FlipbookPlay.cs:58-67` | Clamp only applies when the output blends frames. | Inspector hides `clampBlending` unless the system has a Flipbook output with `flipbookBlend:true`. |
+| Verification | V2 Inspector and V3.42 graph tests. | Prove invalid combinations and visibility fail early. | hbg_vfx_tests 100/100 (38,471); `hbg_vfx_editor_compile` passes; compiler 36/36 (896/772), runtime 36/36 (1029), flipbook asset check 9/9, 49 assets, CTest 164/VFX 116. |
+| Limits | Unity maps the setting to a specific output context. | Keep system-level output detection v1. | Does not distinguish which output a block feeds; no GPU pixel test. |
+## 66. V3.46 Flipbook shadow/MV UV v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Shadow alpha clip | Unity flipbook outputs sample the current atlas frame for shadow clip. | Shadow/MV already sampled texture alpha but used base UV. | `vfx_shadow`/`vfx_motion_vectors` map `v_uv` through `texIndex` before the existing alpha discard. |
+| Metadata | Flipbook frame index is an attribute; atlas dimensions are output settings. | Runtime needs per-output offset/dims without changing OUTPUTS. | Optional `FLIPBOOK` section stores program, `texIndex` offset, cols/rows, vector2 property index; runtime uploads `u_vfxFlipbookParams`. |
+| Property size | Atlas dimensions may be a vector2 property. | Use the current property value at draw time. | Runtime resolves `flipbookSizeProperty` from `m_propertyValues`; constant fallback is in the section. |
+| Compatibility | Existing assets should keep working. | Old runtime ignores the optional section and shader disables atlas when `w=0`. | 9 flipbook `.vfxb` files rebaked; non-flipbook assets unchanged. |
+| Verification | Unity flipbook shadow/MV materials. | Prove metadata, runtime uniform, and shader compile. | runtime 36/36 (1038), compiler 36/36 (896/772), hbg_vfx_tests 100/100 (38,471), flipbook asset check 9/9, 49 assets, CTest 164/VFX 116. |
+| Limits | Unity can alpha-test the blended next frame. | Keep current-frame alpha v1. | No `texIndexBlend` shadow/MV sampling; no GPU pixel test. |
+## 67. V3.47 Flipbook GPU pixel verification
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Flipbook playback | Unity Flipbook Player advances the atlas index over time. | GPU should visibly change when the player advances. | `flipbook_gpu_visual` maps `texIndex` to four colors in update custom HLSL; frame 1 vs 30 must differ. |
+| Golden | HDRP flipbook visual regression. | Lock the rendered result per backend. | `vfx_flipbook_gpu.gltf` at 640×360/30 frames compared to D3D11 and Vulkan goldens (4 px / 1 channel). |
+| Atlas tile | Unity maps index to atlas cells. | Index visibility does not replace UV math. | Current GPU test is color-coded index only; tile mapping remains covered by compiler shader source/runtime metadata tests. |
+| Verification | D3D11/Vulkan actual render. | Both backends must pass. | GPU flipbook 2/2; flipbook asset check 10/10; 50 assets; CTest 170/VFX 118; hbg_vfx_tests 100/100 (38,471); compiler 36/36 (896/772); runtime 36/36 (1038). |
+| Limits | Unity renders a real atlas texture. | Sidecar texture properties are not available yet. | No real 2×2 atlas texture golden; white texture + custom color; no full smoke. |
+## 68. V3.48 customCurve Unity RemapCurve alignment
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Per-frame remap | `FlipbookPlay.cs:373-375` | Cycles custom curve advances `texIndex` by `RemapCurve(curve, age * frameRate / rangeLength, frameRate * deltaTime)`. | Update shader computes `flipbookCurveStep` and accumulates `a_texIndex`, initialized from `startOffset`. |
+| Helper | `VFXCommon.hlsl:575-581` | Difference of curve samples at start/end frac plus integer cycle delta. | Generated `vfxRemapCurve_<property>(u, t)` uses floor/frac; only emitted for customCurve properties. |
+| Range/blend | `FlipbookPlay.cs:383-421` | Apply range wrap, next-frame offset, optional last-cycle clamp. | Existing range/stride wrap, `texIndexBlend`, and `phase > cycles - 0.9` clamp retained. |
+| Compatibility | Old curve assets should not change. | Helper is opt-in per property. | Only `flipbook_customcurve_visual.vfxb` rebaked; old curve shader bytes unchanged. |
+| Verification | Unity playback. | Generated source should show remap accumulation, not absolute curve mapping. | compiler 36/36 (898 shaderc / 774 direct), runtime 36/36 (1038), hbg_vfx_tests 100/100 (38,471), asset check 10/10, 50 assets, CTest 170/VFX 118. |
+| Limits | Unity curve wrap metadata. | Remap does not replace LUT edge modes. | LUT still saturates; column customCurve stride edge and negative u not separately audited. |
+## 69. V3.49 Per-particle output UV expressions
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Output UV slots | Unity output `UV Scale`/`UV Bias` and ribbon custom `Tex Coord` can consume attributes/operators. | Slots should be evaluated per particle, not only as output uniforms. | JSON expression objects compile to output-shader HLSL using `attributes.Load_*()` and `u_vfxProp_*`. |
+| Attribute mapping | VFX attribute slots. | Per-particle values come from the attribute buffer. | `VFX_ATTR(name)` becomes `attributes.Load_name()`; attribute must exist in the compiled layout. |
+| Property mapping | VFX property slots. | Graph properties remain uniforms. | `VFX_PROP(name)` becomes `u_vfxProp_name` with type-appropriate `.x/.xy/.xyz`; uniforms auto-declared. |
+| Supported ops | VFX expression nodes. | Keep output expressions stateless and shader-safe. | Literal/attr/property + arithmetic/min/max/clamp/lerp/remap/sin/cos/abs/saturate/select/swizzle/cast/splat; time/random/noise/curve/gradient/texture sampling rejected. |
+| Verification | Unity output slots. | Generated shaders must compile for both backends. | compiler 38/38 (910 shaderc / 786 direct), runtime 36/36 (1038), hbg_vfx_tests 100/100 (38,471), GPU flipbook 2/2, asset check 10/10, 50 assets, CTest 170/VFX 118. |
+| Limits | Unity shadow/MV materials can share output slots. | Per-particle UV should eventually apply everywhere. | Current expressions affect color/output UV and ribbon texCoord only; shadow/MV still use output-level UV. |
+## 70. V3.50 Inspector curve preview and output flipbook controls
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Curve editing | Unity AnimationCurve inspector. | Curve key times/values can be edited, added, removed, undone. | Curve property panel has key Drag/Remove/+ and undo via Document; V3.50 adds a 64-point linear `PlotLines` preview. |
+| Output flipbook blend | Unity output `flipbookHasInterpolation`. | Blend is an output feature while clamp is a block setting. | Output Inspector exposes `Flipbook blend`; `setOutputFlipbookBlend` writes/erases the output JSON field. |
+| Clamp switch | `FlipbookPlay.cs:58-67,391-414`. | Clamp only matters for Cycles with frame blending. | Output Inspector shows `Clamp blending (system)` only for a flipbook output with blend; it reads/writes the first enabled `flipbook_play` block. |
+| Shared state | Unity has one block per update context. | Clamp is system-shared, not an independent output flag. | V3.50 is an output-level UI control over the shared block; no per-output texIndex variant. |
+| Verification | Unity editor/inspector. | Prove curve edits and output flipbook round-trip. | hbg_vfx_tests 102/102 (38,506); hbg_vfx_editor_compile 1/1; compiler 38/38 (910/786); runtime 36/36 (1038); GPU flipbook 2/2; 50 assets; CTest 174/VFX 118. |
+| Limits | Unity can present independent output interpolation settings. | True per-output clamp needs independent state. | No per-output runtime flag/texIndex; no Unity tangent handles/box selection; UV mode/scale not yet editable in Output Inspector. |
+## 71. V3.51 Output Inspector UV mode and values
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| UV mode | `VFXAbstractParticleOutput.cs` exposes `uvMode` with Default, ScaleAndBias, Flipbook. | The visible output slots depend on the selected mode. | Output Inspector adds a `UV mode` combo and `Document::setOutputUVMode`; mode changes remove incompatible JSON fields. |
+| Scale and bias | Original output exposes `uvScale` and `uvBias` slots, both Vector2 and potentially expressions. | Values can be constants, properties, or expressions. | UI edits finite constants via `setOutputUVScale`/`setOutputUVBias`; property/expression fields are shown read-only and are not overwritten. |
+| Flipbook size | Original `flipBookSize` slot describes the atlas grid. | Size is a positive 2D value. | UI edits a positive constant via `setOutputFlipbookSize`; property/expression fields are read-only; existing blend/clamp controls remain. |
+| Mode transition | Original changes the available property set with the mode. | Stale fields for the previous mode must not remain. | Switching mode erases `uvScale`, `uvBias`, `flipbookSize`, and `flipbookBlend`, then lets the parser apply defaults. |
+| Verification | Unity output inspector. | Prove mode/value round-trip. | hbg_vfx_tests 103/103 (38,533); hbg_vfx_editor_compile 1/1; compiler 38/38 (910/786); runtime 36/36 (1038); GPU flipbook 2/2; 50 assets; CTest 174/VFX 118. |
+| Limits | Unity supports expression slots and multiple flipbook layouts. | Keep editor v1 constants-only. | No property/expression picker; only Texture2D atlas; mode switch discards old values; UV settings remain visible without a texture; clamp remains system-shared. |
+## 72. V3.52 Curve wrap modes
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Curve metadata | `VFXSerializer.cs` serializes `AnimationCurve.preWrapMode`/`postWrapMode`; `VFXExpressionSampleCurve.Evaluate` calls `curve.Evaluate(time)`. | A curve can define behavior before 0 and after 1. | `Property` gains `preWrapMode`/`postWrapMode`; JSON accepts Unity numeric values or string names. Default is Clamp so existing assets are unchanged. |
+| Loop | Unity `WrapMode.Loop`. | Time outside [0,1] repeats the curve. | Codegen emits `fract(t)` behind a `t < 0`/`t > 1` branch. |
+| PingPong | Unity `WrapMode.PingPong`. | Time reflects at the endpoints. | Codegen emits `1 - abs(fract(t * 0.5) * 2 - 1)`. |
+| Once/Default/Clamp | Unity clamp-like modes. | Outside times saturate. | All three remain `saturate(t)`; no wrapper is emitted. |
+| LUT | Curve LUT rows sample normalized 0..1. | Wrap affects the time passed to the LUT, not the LUT itself. | LUT remains 256 samples; `vfxSampleCurve_*` wraps `t` only when Loop/PingPong is requested. |
+| Verification | Unity curve evaluation. | Prove parsing and generated shader. | hbg_vfx_tests 103/103 (38,535); compiler 39/39 (917/793); runtime 36/36 (1038); GPU flipbook 2/2; 50 assets; CTest 174/VFX 118. |
+| Limits | Unity also stores tangents/weights and can use runtime curves. | Keep v1 linear metadata. | `Effect::setCurve` still clamps; no Inspector wrap editing; Once/Default approximate Clamp; no CPU-reference wrap beyond 0..1. |

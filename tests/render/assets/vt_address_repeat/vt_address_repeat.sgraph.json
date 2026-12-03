@@ -1,0 +1,140 @@
+{
+  "kind": "graph",
+  "target": {
+    "subTarget": "lit",
+    "id": "lit",
+    "settings": {
+      "surfaceType": "opaque",
+      "precision": "inherit",
+      "normalSpace": "tangent",
+      "alphaClip": false,
+      "doubleSided": false,
+      "renderQueue": -1
+    }
+  },
+  "notes": [],
+  "generatorVersion": "sg-2.0.0",
+  "properties": [
+    {
+      "vtLayers": 1,
+      "name": "VT A",
+      "exposed": true,
+      "default": "",
+      "precision": "inherit",
+      "vtLayerTextureTypes": [
+        "default"
+      ],
+      "refName": "_VT",
+      "type": "virtualtexture",
+      "vtLayerRefNames": [
+        "_VT_Base"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "to": {
+        "node": 4,
+        "slot": 0
+      },
+      "from": {
+        "node": 3,
+        "slot": 0
+      }
+    },
+    {
+      "to": {
+        "node": 2,
+        "slot": 0
+      },
+      "from": {
+        "node": 4,
+        "slot": 3
+      }
+    },
+    {
+      "to": {
+        "node": 2,
+        "slot": 1
+      },
+      "from": {
+        "node": 1,
+        "slot": 0
+      }
+    },
+    {
+      "to": {
+        "node": 100,
+        "slot": 0
+      },
+      "from": {
+        "node": 2,
+        "slot": 11
+      }
+    }
+  ],
+  "groups": [],
+  "keywords": [],
+  "nodes": [
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "Property",
+      "id": 1,
+      "settings": {
+        "property": "_VT"
+      }
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "Sample Virtual Texture",
+      "id": 2,
+      "settings": {
+        "sampleQuality": "high",
+        "enableGlobalMipBias": true,
+        "addressMode": "repeat",
+        "lodCalculation": "automatic",
+        "noFeedback": false
+      }
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "UV",
+      "id": 3,
+      "settings": {}
+    },
+    {
+      "slots": {
+        "1": {
+          "mode": "literal",
+          "value": [
+            2.0,
+            2.0
+          ]
+        },
+        "2": {
+          "mode": "literal",
+          "value": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "typeVersion": 1,
+      "type": "Tiling And Offset",
+      "id": 4,
+      "settings": {}
+    },
+    {
+      "slots": {},
+      "typeVersion": 1,
+      "type": "BlockBaseColor",
+      "id": 100,
+      "settings": {}
+    }
+  ],
+  "schemaVersion": 1,
+  "name": "VirtualTextureAddressRepeat"
+}

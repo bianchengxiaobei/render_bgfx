@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hbg {
 
@@ -35,6 +36,19 @@ struct VolumetricFogOverrides {
     std::optional<bool> punctualShadows;
     std::optional<uint32_t> maxPunctualLights;
     std::optional<bool> localVolumes;
+    std::optional<bool> vBuffer;
+    std::optional<uint32_t> vBufferWidth;
+    std::optional<uint32_t> vBufferHeight;
+    std::optional<uint32_t> vBufferDepth;
+    std::optional<render::VBufferDepthDistribution> vBufferDepthDistribution;
+    std::optional<float> vBufferDepthExtent;
+    std::optional<uint32_t> vBufferMaxLights;
+    std::optional<bool> vBufferFiltering;
+    std::optional<bool> vBufferTemporal;
+    std::optional<float> vBufferHistoryWeight;
+    std::optional<bool> vBufferMultipleScattering;
+    std::optional<bool> vBufferFallbackScreenSpace;
+    std::optional<float> vBufferBudgetMB;
 };
 
 struct ShadowOverrides {
@@ -137,6 +151,8 @@ struct AppOptions {
     std::string sgWebRoot;
     int sgPort = 8777;
     bool clusterStatsReadback = false;
+    bool fogVBufferDebugReadback = false;
+    int fogVBufferDebugSlice = -1;
     bool debugLightData = false;
     bool debugLightmapMask = false;
     bool debugWireframe = false;
@@ -158,10 +174,15 @@ struct AppOptions {
     std::optional<bool> depthPyramidCompute;
     std::optional<bool> gpuDrivenGeometry;
     std::optional<bool> transparentBackface;
+    std::optional<bool> distortion;
+    std::optional<bool> roughDistortion;
     std::optional<bool> transparentPrepass;
     std::optional<bool> transparentRefraction;
+    std::optional<bool> perPixelRefractionSorting;
     std::optional<bool> refractionDepthRejection;
     std::optional<bool> refractionRoughness;
+    std::optional<bool> refractionProxyRaycast;
+    std::optional<bool> water;
     std::optional<bool> lightListFeatureFlags;
     std::optional<bool> cookieAtlas;
     std::optional<uint32_t> cookieAtlasSize;
@@ -178,9 +199,12 @@ struct AppOptions {
     std::optional<bool> ssgiTemporal;
     std::optional<bool> decals;
     std::optional<bool> reflectionProbes;
+    std::optional<bool> probeCapture;
+    std::optional<bool> probeGpuConvolve;
     std::optional<bool> vfx;
     bool vfxInstancing = false;
     bool vfxTransparentSort = false;
+    bool vfxParticleSort = false;
     std::optional<uint32_t> vfxInstanceBatchSize;
     bool vfxTest = false;
     bool vfxReference = false;
@@ -215,6 +239,17 @@ struct AppOptions {
     std::string shadowSettingsPath;
     std::string postProcessProfilePath;
     std::string volumetricFogProfilePath;
+    bool volumesEnabled = true;
+    uint32_t volumeLayerMask = 0xffffffffu;
+    bool hasVolumeTrigger = false;
+    Vec3 volumeTrigger{0.0f, 0.0f, 0.0f};
+    bool dumpVolumeStack = false;
+    bool dumpProbes = false;
+    bool dumpFog = false;
+    uint32_t cameraIndex = 0;
+    std::string volumeDefaultProfilePath;
+    std::string volumeQualityProfilePath;
+    std::vector<std::string> volumeCustomProfilePaths;
     int frames = 3;
 };
 

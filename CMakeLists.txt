@@ -122,8 +122,11 @@ target_link_libraries(hbg_shader
 )
 hbg_target_options(hbg_shader)
 
-if(HBG_BGFX_SOURCE_DIR AND EXISTS "${HBG_BGFX_SOURCE_DIR}/3rdparty/dear-imgui/imgui.cpp")
+if(NOT HBG_IMGUI_DIR AND HBG_BGFX_SOURCE_DIR AND
+   EXISTS "${HBG_BGFX_SOURCE_DIR}/3rdparty/dear-imgui/imgui.cpp")
     set(HBG_IMGUI_DIR "${HBG_BGFX_SOURCE_DIR}/3rdparty/dear-imgui")
+endif()
+if(HBG_IMGUI_DIR AND EXISTS "${HBG_IMGUI_DIR}/imgui.cpp")
     add_library(hbg_imgui STATIC
         src/app/imgui_stb.cpp
         ${HBG_IMGUI_DIR}/imgui.cpp
@@ -131,10 +134,10 @@ if(HBG_BGFX_SOURCE_DIR AND EXISTS "${HBG_BGFX_SOURCE_DIR}/3rdparty/dear-imgui/im
         ${HBG_IMGUI_DIR}/imgui_tables.cpp
         ${HBG_IMGUI_DIR}/imgui_widgets.cpp
     )
-    target_include_directories(hbg_imgui PUBLIC
-        ${HBG_IMGUI_DIR}
-        ${HBG_BGFX_SOURCE_DIR}/3rdparty
-    )
+    target_include_directories(hbg_imgui PUBLIC ${HBG_IMGUI_DIR})
+    if(HBG_BGFX_SOURCE_DIR AND EXISTS "${HBG_BGFX_SOURCE_DIR}/3rdparty")
+        target_include_directories(hbg_imgui PUBLIC ${HBG_BGFX_SOURCE_DIR}/3rdparty)
+    endif()
     target_link_libraries(hbg_imgui PUBLIC bx)
     target_compile_definitions(hbg_imgui PRIVATE IMGUI_DISABLE_DEMO_WINDOWS)
     if(MSVC)
@@ -152,6 +155,7 @@ add_library(hbg_asset STATIC
     src/asset/scene_loader.cpp
     src/asset/texture_loader.cpp
     src/render/atmosphere/local_fog_volume.cpp
+    src/render/water/water_settings.cpp
     src/render/scene/decal.cpp
     src/render/scene/reflection_probe.cpp
     src/render/scene/render_scene.cpp
@@ -191,6 +195,7 @@ add_library(hbg_app STATIC
     src/app/sg_jpeg.cpp
     src/app/sg_spike.cpp
     shadergraph/spike/sgb.cpp
+    src/render/atmosphere/fog_voxelization.cpp
     src/render/atmosphere/volumetric_fog_settings.cpp
     src/render/camera/dynamic_resolution.cpp
     src/render/camera/resolution_group.cpp
@@ -211,6 +216,11 @@ add_library(hbg_app STATIC
     src/render/material/shader_pass.cpp
     src/render/passes/forward_renderer.cpp
     src/render/passes/prepass_utils.cpp
+    src/render/scene/planar_light_mesh.cpp
+    src/render/scene/planar_light_run.cpp
+    src/render/scene/planar_light_style.cpp
+    src/render/scene/planar_shadow.cpp
+    src/render/scene/sprite_sort.cpp
     src/render/shadergraph/graph_binding.cpp
     src/render/shadergraph/graph_material_system.cpp
     src/render/shadergraph/graph_program_cache.cpp
@@ -226,6 +236,14 @@ add_library(hbg_app STATIC
     src/render/postprocess/ssao_settings.cpp
     src/render/postprocess/ssr_settings.cpp
     src/render/postprocess/ssgi_settings.cpp
+    src/render/volume/volume.cpp
+    src/render/volume/volume_collection.cpp
+    src/render/volume/volume_component.cpp
+    src/render/volume/volume_components.cpp
+    src/render/volume/volume_manager.cpp
+    src/render/volume/volume_profile.cpp
+    src/render/volume/volume_profile_io.cpp
+    src/render/volume/volume_stack.cpp
     src/render/shadows/contact_shadow.cpp
     src/render/shadows/shadow_settings.cpp
     src/render/shadows/shadow_manager.cpp
@@ -254,10 +272,12 @@ target_compile_definitions(hbg_app PRIVATE
 hbg_target_options(hbg_app)
 
 set(HBG_SHADER_COMPILER "")
-if(HBG_BUILD_SHADER_TOOLS AND TARGET shaderc)
-    set(HBG_SHADER_COMPILER "$<TARGET_FILE:shaderc>")
-elseif(HBG_SHADERC AND EXISTS "${HBG_SHADERC}")
+set(HBG_SHADER_USES_TARGET OFF)
+if(HBG_SHADERC AND EXISTS "${HBG_SHADERC}")
     set(HBG_SHADER_COMPILER "${HBG_SHADERC}")
+elseif(HBG_BUILD_SHADER_TOOLS AND TARGET shaderc)
+    set(HBG_SHADER_COMPILER "$<TARGET_FILE:shaderc>")
+    set(HBG_SHADER_USES_TARGET ON)
 else()
     find_program(HBG_SHADERC_EXECUTABLE NAMES shaderc)
     if(HBG_SHADERC_EXECUTABLE)
@@ -270,7 +290,37 @@ if(HBG_SHADER_COMPILER)
         HBG_SG_SHADERC_DEFAULT="${HBG_SHADER_COMPILER}")
 endif()
 
+# Variant optimization/backends live in shaders/variants.json (regenerate with
+# --dump-plan). These options control execution of the checked-in plan.
+set(HBG_SHADER_JOBS "" CACHE STRING "Parallel shader compile jobs (empty = shader_build.py default)")
+set(HBG_SHADER_TIMEOUT "1800" CACHE STRING "Per-variant shader compile timeout in seconds (0 disables)")
+set(HBG_SHADER_RETRIES "1" CACHE STRING "Retries for failed shader variants")
+option(HBG_SHADER_FORCE "Force shader recompilation (use after changing the plan or to repair a stale cache)" OFF)
+option(HBG_SHADER_DEV "Iterate shaders with dxbc-only O1 builds; skips shaders/manifest.json" OFF)
+if(HBG_SHADER_JOBS AND NOT HBG_SHADER_JOBS MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "HBG_SHADER_JOBS must be a positive integer or empty")
+endif()
+if(NOT HBG_SHADER_TIMEOUT MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "HBG_SHADER_TIMEOUT must be a non-negative integer")
+endif()
+if(NOT HBG_SHADER_RETRIES MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "HBG_SHADER_RETRIES must be a non-negative integer")
+endif()
+
 if(HBG_SHADER_COMPILER AND HBG_PYTHON_EXECUTABLE AND HBG_BGFX_SOURCE_DIR AND NOT HBG_SKIP_MAIN_SHADER_BUILD)
+    set(HBG_SHADER_EXECUTE_ARGS
+        --timeout ${HBG_SHADER_TIMEOUT}
+        --retries ${HBG_SHADER_RETRIES}
+    )
+    if(HBG_SHADER_JOBS)
+        list(APPEND HBG_SHADER_EXECUTE_ARGS --jobs ${HBG_SHADER_JOBS})
+    endif()
+    if(HBG_SHADER_FORCE)
+        list(APPEND HBG_SHADER_EXECUTE_ARGS --force)
+    endif()
+    if(HBG_SHADER_DEV)
+        list(APPEND HBG_SHADER_EXECUTE_ARGS --dev)
+    endif()
     add_custom_target(hbg_shaders ALL
         COMMAND ${HBG_PYTHON_EXECUTABLE} ${HBG_PYTHON_ARGS}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tools/shader_build.py
@@ -282,11 +332,12 @@ if(HBG_SHADER_COMPILER AND HBG_PYTHON_EXECUTABLE AND HBG_BGFX_SOURCE_DIR AND NOT
                 --execute-plan ${CMAKE_CURRENT_SOURCE_DIR}/shaders/variants.json
                 --shaderc "${HBG_SHADER_COMPILER}"
                 --bgfx-src "${HBG_BGFX_SOURCE_DIR}"
+                ${HBG_SHADER_EXECUTE_ARGS}
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         COMMENT "Compiling HBG shader variants"
         VERBATIM
     )
-    if(TARGET shaderc)
+    if(TARGET shaderc AND HBG_SHADER_USES_TARGET)
         add_dependencies(hbg_shaders shaderc)
     endif()
     if(TARGET hbg_idl)
@@ -398,7 +449,7 @@ if(HBG_BUILD_VFX)
     target_compile_definitions(hbg_app PRIVATE
         HBG_VFX_SHADERC_DEFAULT="${HBG_SHADER_COMPILER}"
         HBG_VFX_BGFX_SOURCE_DEFAULT="${HBG_BGFX_SOURCE_DIR}"
-        HBG_VFX_SHADER_PACK_DEFAULT="${CMAKE_SOURCE_DIR}/shaders"
+        HBG_VFX_SHADER_PACK_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
     )
     if(TARGET hbg_vfx_adapter)
         target_link_libraries(hbg_app PUBLIC hbg_vfx_adapter)

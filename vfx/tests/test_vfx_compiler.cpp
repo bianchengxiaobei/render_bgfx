@@ -536,6 +536,39 @@ TEST_CASE("vfx binary asset roundtrips through the reader") {
     CHECK(second->programs.size() == asset->programs.size());
 }
 
+TEST_CASE("vfx binary preserves ribbon UV mode flags") {
+    vfx::ParseResult parsed =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_visual.vfx.json");
+    REQUIRE(parsed.ok());
+    parsed.graph->systems[0].outputs[0].ribbonTiling =
+        vfx::RibbonTilingMode::RepeatPerSegment;
+    parsed.graph->systems[0].outputs[0].ribbonSwapUV = true;
+    vfx::detail::CompiledAsset compiled = vfx::detail::generatePrograms(std::move(parsed.graph));
+    REQUIRE(compiled.error.empty());
+    const auto blobs = makeBlobs(compiled);
+    vfx::CompileOptions options;
+    std::string error;
+    const std::vector<std::byte> binary =
+        vfx::detail::writeAssetBinary(compiled, blobs, options, error);
+    REQUIRE(error.empty());
+    std::string parseError;
+    const std::shared_ptr<const vfx::Asset> asset = vfx::parseAssetBinary(binary, parseError);
+    INFO(parseError);
+    REQUIRE(asset != nullptr);
+    bool foundOutput = false;
+    for (const vfx::AssetProgram& program : asset->programs) {
+        if (!program.output) {
+            continue;
+        }
+        foundOutput = true;
+        CHECK(program.ribbon);
+        CHECK(static_cast<int>(program.ribbonTiling) ==
+              static_cast<int>(vfx::RibbonTilingMode::RepeatPerSegment));
+        CHECK(program.ribbonSwapUV);
+    }
+    CHECK(foundOutput);
+}
+
 TEST_CASE("vfx compiler preserves asset culling flags") {
     vfx::ParseResult parsed =
         vfx::loadGraphFile(sourcePath() / "tests/assets/minimal_unlit.vfx.json");
@@ -755,8 +788,11 @@ TEST_CASE("vfx compiler chunks output draws by 2048 particles") {
         }
         foundFillIndirect = true;
         CHECK(kernel.shader.source.find("particlesPerInstance = 2048u") != std::string::npos);
-        CHECK(kernel.shader.source.find("min(count, particlesPerInstance) * 6u") !=
+        CHECK(kernel.shader.source.find("min(count, particlesPerInstance) *") !=
               std::string::npos);
+        CHECK(kernel.shader.source.find("verticesPerParticle == 0u ? 6u : verticesPerParticle") !=
+              std::string::npos);
+        CHECK(kernel.shader.source.find("u_vfxIndirectVertices") != std::string::npos);
         CHECK(kernel.shader.source.find("/ particlesPerInstance") != std::string::npos);
     }
     CHECK(foundFillIndirect);
@@ -964,6 +1000,36 @@ TEST_CASE("vfx compiler bakes LUTs and binds curve texture stages") {
     CHECK(halfToFloat(readU16(gradient, 255u * 8u + 6u)) == doctest::Approx(0.0f));
 }
 
+TEST_CASE("vfx compiler applies curve wrap modes when sampling curves") {
+    vfx::ParseResult parsed =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/curve_unlit.vfx.json");
+    REQUIRE(parsed.ok());
+    const auto curve = std::find_if(parsed.graph->properties.begin(), parsed.graph->properties.end(),
+                                    [](const vfx::Property& property) {
+                                        return property.name == "SizeCurve";
+                                    });
+    REQUIRE(curve != parsed.graph->properties.end());
+    curve->preWrapMode = vfx::CurveWrapMode::Loop;
+    curve->postWrapMode = vfx::CurveWrapMode::PingPong;
+
+    vfx::detail::CompiledAsset compiled = vfx::detail::generatePrograms(std::move(parsed.graph));
+    INFO(compiled.error);
+    REQUIRE(compiled.error.empty());
+    for (const vfx::detail::KernelProgram& kernel : compiled.systems[0].kernels) {
+        if (kernel.task != vfx::detail::KernelTask::Init) {
+            continue;
+        }
+        CHECK(kernel.shader.source.find("float vfxWrapCurve_SizeCurve(float t)") !=
+              std::string::npos);
+        CHECK(kernel.shader.source.find("if (t < 0.0) t = fract(t);") != std::string::npos);
+        CHECK(kernel.shader.source.find(
+                  "else if (t > 1.0) t = 1.0 - abs(fract(t * 0.5) * 2.0 - 1.0);") !=
+              std::string::npos);
+        CHECK(kernel.shader.source.find("vfxWrapCurve_SizeCurve(t)") != std::string::npos);
+        return;
+    }
+    FAIL_CHECK("init kernel was not generated");
+}
 TEST_CASE("vfx compiler samples curve and gradient LUTs from expressions") {
     vfx::ParseResult parsed =
         vfx::loadGraphFile(sourcePath() / "tests/data/expressions.vfx.json");
@@ -1475,4 +1541,890 @@ TEST_CASE("vfx compileGraph bakes custom HLSL for both backends when tooling is 
     REQUIRE(result.ok());
     REQUIRE(result.binary.size() > kHeaderSize);
     CHECK(readU32(result.binary, 12) == 9u);
+}
+TEST_CASE("vfx compiler emits mesh and ribbon geometry") {
+    vfx::ParseResult mesh =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/mesh_visual.vfx.json");
+    REQUIRE(mesh.ok());
+    vfx::detail::CompiledAsset compiledMesh =
+        vfx::detail::generatePrograms(std::move(mesh.graph));
+    INFO(compiledMesh.error);
+    REQUIRE(compiledMesh.error.empty());
+    REQUIRE(compiledMesh.systems.size() == 1u);
+    REQUIRE(compiledMesh.systems[0].outputs.size() == 1u);
+    const vfx::detail::OutputProgram& meshOutput = compiledMesh.systems[0].outputs[0];
+    CHECK(meshOutput.vertexCount == 36u);
+    CHECK_FALSE(meshOutput.ribbon);
+    CHECK(meshOutput.vertex.source.find("localVertex = vertexID % 36u") != std::string::npos);
+    CHECK(meshOutput.vertex.source.find("rotated + position") != std::string::npos);
+    CHECK(meshOutput.vertex.source.find("vfxOutputTransformPosition") != std::string::npos);
+    CHECK(meshOutput.vertex.source.find("faceNormal") != std::string::npos);
+    CHECK(meshOutput.vertex.source.find("u_vfxParticleBand") != std::string::npos);
+
+    vfx::ParseResult ribbon =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_visual.vfx.json");
+    REQUIRE(ribbon.ok());
+    vfx::detail::CompiledAsset compiledRibbon =
+        vfx::detail::generatePrograms(std::move(ribbon.graph));
+    INFO(compiledRibbon.error);
+    REQUIRE(compiledRibbon.error.empty());
+    REQUIRE(compiledRibbon.systems.size() == 1u);
+    REQUIRE(compiledRibbon.systems[0].outputs.size() == 1u);
+    const vfx::detail::OutputProgram& ribbonOutput = compiledRibbon.systems[0].outputs[0];
+    CHECK(ribbonOutput.vertexCount == 12u);
+    CHECK(ribbonOutput.ribbon);
+    CHECK(compiledRibbon.systems[0].layout.strideWords == 30u);
+    CHECK(compiledRibbon.systems[0].layout.find(vfx::kRibbonHistoryAttribute) != nullptr);
+    CHECK(ribbonOutput.vertex.source.find("attributes.Load_oldPosition()") != std::string::npos);
+    CHECK(ribbonOutput.vertex.source.find("attributes.Load___vfxRibbonHistory()") != std::string::npos);
+    CHECK(ribbonOutput.vertex.source.find("ribbonSegment") != std::string::npos);
+    CHECK(ribbonOutput.vertex.source.find("vfxRibbonSide") != std::string::npos);
+    CHECK(ribbonOutput.vertex.source.find("u_vfxParticleBand") != std::string::npos);
+    const auto findKernelTask = [](const vfx::detail::CompiledSystem& system,
+                                   vfx::detail::KernelTask task) {
+        return std::find_if(system.kernels.begin(), system.kernels.end(),
+                            [task](const vfx::detail::KernelProgram& kernel) {
+                                return kernel.task == task;
+                            });
+    };
+    const auto ribbonInit = findKernelTask(compiledRibbon.systems[0],
+                                           vfx::detail::KernelTask::Init);
+    const auto ribbonUpdate = findKernelTask(compiledRibbon.systems[0],
+                                             vfx::detail::KernelTask::Update);
+    REQUIRE(ribbonInit != compiledRibbon.systems[0].kernels.end());
+    REQUIRE(ribbonUpdate != compiledRibbon.systems[0].kernels.end());
+    CHECK(ribbonInit->shader.source.find("a___vfxRibbonHistory = a_position") !=
+          std::string::npos);
+    CHECK(ribbonUpdate->shader.source.find("a___vfxRibbonHistory = a_oldPosition") !=
+          std::string::npos);
+
+    vfx::ParseResult ribbonUV =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_visual.vfx.json");
+    REQUIRE(ribbonUV.ok());
+    ribbonUV.graph->systems[0].outputs[0].ribbonTiling =
+        vfx::RibbonTilingMode::RepeatPerSegment;
+    ribbonUV.graph->systems[0].outputs[0].ribbonSwapUV = true;
+    vfx::detail::CompiledAsset compiledRibbonUV =
+        vfx::detail::generatePrograms(std::move(ribbonUV.graph));
+    INFO(compiledRibbonUV.error);
+    REQUIRE(compiledRibbonUV.error.empty());
+    const std::string& uvSource = compiledRibbonUV.systems[0].outputs[0].vertex.source;
+    CHECK(uvSource.find("ribbonBaseUV = vec2(corner.x, corner.y)") != std::string::npos);
+    CHECK(uvSource.find("1.0 - ribbonBaseUV.y") != std::string::npos);
+
+    vfx::ParseResult shadowMesh =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/mesh_visual.vfx.json");
+    REQUIRE(shadowMesh.ok());
+    shadowMesh.graph->systems[0].outputs[0].castShadows = true;
+    shadowMesh.graph->systems[0].outputs[0].generateMotionVector = true;
+    vfx::detail::CompiledAsset shadowCompiled =
+        vfx::detail::generatePrograms(std::move(shadowMesh.graph));
+    INFO(shadowCompiled.error);
+    REQUIRE(shadowCompiled.error.empty());
+    CHECK(shadowCompiled.systems[0].outputs[0].castShadows);
+    CHECK(shadowCompiled.systems[0].outputs[0].generateMotionVector);
+
+    vfx::ParseResult shadowRibbon =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_visual.vfx.json");
+    REQUIRE(shadowRibbon.ok());
+    shadowRibbon.graph->systems[0].outputs[0].castShadows = true;
+    vfx::detail::CompiledAsset shadowRibbonCompiled =
+        vfx::detail::generatePrograms(std::move(shadowRibbon.graph));
+    INFO(shadowRibbonCompiled.error);
+    REQUIRE(shadowRibbonCompiled.error.empty());
+    CHECK(shadowRibbonCompiled.systems[0].outputs[0].castShadows);
+}
+
+TEST_CASE("vfx compiler emits multi-segment ribbon history") {
+    vfx::ParseResult parsed =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_segments_visual.vfx.json");
+    REQUIRE(parsed.ok());
+    vfx::detail::CompiledAsset compiled =
+        vfx::detail::generatePrograms(std::move(parsed.graph));
+    INFO(compiled.error);
+    REQUIRE(compiled.error.empty());
+    REQUIRE(compiled.systems.size() == 1u);
+    REQUIRE(compiled.systems[0].outputs.size() == 1u);
+    const vfx::detail::OutputProgram& output = compiled.systems[0].outputs[0];
+    CHECK(output.vertexCount == 42u);
+    CHECK(output.ribbon);
+    CHECK(compiled.systems[0].layout.strideWords == 45u);
+    CHECK(compiled.systems[0].layout.find(vfx::ribbonHistoryAttributeName(0)) != nullptr);
+    CHECK(compiled.systems[0].layout.find(vfx::ribbonHistoryAttributeName(5)) != nullptr);
+    CHECK(compiled.systems[0].layout.find(vfx::ribbonHistoryAttributeName(6)) == nullptr);
+    CHECK(output.vertex.source.find("attributes.Load___vfxRibbonHistory5()") !=
+          std::string::npos);
+    CHECK(output.vertex.source.find("ribbonP7") != std::string::npos);
+    CHECK(output.vertex.source.find("ribbonSide7") != std::string::npos);
+    CHECK(output.vertex.source.find("/ 7.0, corner.y") != std::string::npos);
+
+    const auto findKernelTask = [](const vfx::detail::CompiledSystem& system,
+                                   vfx::detail::KernelTask task) {
+        return std::find_if(system.kernels.begin(), system.kernels.end(),
+                            [task](const vfx::detail::KernelProgram& kernel) {
+                                return kernel.task == task;
+                            });
+    };
+    const auto init = findKernelTask(compiled.systems[0], vfx::detail::KernelTask::Init);
+    const auto update = findKernelTask(compiled.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(init != compiled.systems[0].kernels.end());
+    REQUIRE(update != compiled.systems[0].kernels.end());
+    CHECK(init->shader.source.find("a___vfxRibbonHistory5 = a_position") !=
+          std::string::npos);
+    CHECK(update->shader.source.find("a___vfxRibbonHistory5 = a___vfxRibbonHistory4") !=
+          std::string::npos);
+    CHECK(update->shader.source.find("a___vfxRibbonHistory = a_oldPosition") !=
+          std::string::npos);
+
+    vfx::ParseResult customUV =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_custom_uv.vfx.json");
+    REQUIRE(customUV.ok());
+    vfx::detail::CompiledAsset compiledCustomUV =
+        vfx::detail::generatePrograms(std::move(customUV.graph));
+    INFO(compiledCustomUV.error);
+    REQUIRE(compiledCustomUV.error.empty());
+    const vfx::detail::OutputProgram& customOutput = compiledCustomUV.systems[0].outputs[0];
+    CHECK(customOutput.vertexCount == 18u);
+    CHECK(static_cast<int>(customOutput.ribbonTiling) ==
+          static_cast<int>(vfx::RibbonTilingMode::Custom));
+    CHECK(customOutput.vertex.source.find("uniform vec4 u_vfxProp_UOffset;") !=
+          std::string::npos);
+    CHECK(customOutput.vertex.source.find("vec2((u_vfxProp_UOffset.x), corner.y)") !=
+          std::string::npos);
+
+    vfx::ParseResult customConstant =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_custom_uv.vfx.json");
+    REQUIRE(customConstant.ok());
+    customConstant.graph->systems[0].outputs[0].ribbonTexCoordProperty.clear();
+    customConstant.graph->systems[0].outputs[0].ribbonTexCoord = 0.75f;
+    vfx::detail::CompiledAsset compiledCustomConstant =
+        vfx::detail::generatePrograms(std::move(customConstant.graph));
+    INFO(compiledCustomConstant.error);
+    REQUIRE(compiledCustomConstant.error.empty());
+    CHECK(compiledCustomConstant.systems[0]
+              .outputs[0]
+              .vertex.source.find("vec2(0.75, corner.y)") != std::string::npos);
+
+    vfx::ParseResult uvScale =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/uv_scale_visual.vfx.json");
+    REQUIRE(uvScale.ok());
+    vfx::detail::CompiledAsset compiledUVScale =
+        vfx::detail::generatePrograms(std::move(uvScale.graph));
+    INFO(compiledUVScale.error);
+    REQUIRE(compiledUVScale.error.empty());
+    const vfx::detail::OutputProgram& uvOutput = compiledUVScale.systems[0].outputs[0];
+    CHECK(static_cast<int>(uvOutput.uvMode) ==
+          static_cast<int>(vfx::UVMode::ScaleAndBias));
+    CHECK(uvOutput.vertex.source.find("uniform vec4 u_vfxProp_UVScale;") !=
+          std::string::npos);
+    CHECK(uvOutput.vertex.source.find("uniform vec4 u_vfxProp_UVBias;") !=
+          std::string::npos);
+    CHECK(uvOutput.vertex.source.find(
+              "v_uv = v_uv * (u_vfxProp_UVScale.xy) + (u_vfxProp_UVBias.xy);") !=
+          std::string::npos);
+
+    vfx::ParseResult flipbook =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/flipbook_visual.vfx.json");
+    REQUIRE(flipbook.ok());
+    vfx::detail::CompiledAsset compiledFlipbook =
+        vfx::detail::generatePrograms(std::move(flipbook.graph));
+    INFO(compiledFlipbook.error);
+    REQUIRE(compiledFlipbook.error.empty());
+    const vfx::detail::OutputProgram& flipbookOutput = compiledFlipbook.systems[0].outputs[0];
+    CHECK(static_cast<int>(flipbookOutput.uvMode) ==
+          static_cast<int>(vfx::UVMode::Flipbook));
+    CHECK(flipbookOutput.vertex.source.find("uniform vec4 u_vfxProp_Grid;") !=
+          std::string::npos);
+    CHECK(flipbookOutput.vertex.source.find("attributes.Load_texIndex()") !=
+          std::string::npos);
+    CHECK(flipbookOutput.vertex.source.find(
+              "v_uv = (flipbookTile + v_uv) / flipbookDims;") != std::string::npos);
+    CHECK(compiledFlipbook.systems[0].layout.find("texIndex") != nullptr);
+    CHECK(compiledFlipbook.systems[0].layout.find("texIndex")->offsetWords == 27u);
+    CHECK(compiledFlipbook.systems[0].layout.find("texIndexBlend") == nullptr);
+    CHECK(compiledFlipbook.systems[0].layout.strideWords == 28u);
+    const auto flipbookUpdate =
+        findKernelTask(compiledFlipbook.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(flipbookUpdate != compiledFlipbook.systems[0].kernels.end());
+    CHECK(flipbookUpdate->shader.source.find(
+              "a_texIndex = mod(flipbookStart + flipbookPhase * flipbookFrames, "
+              "flipbookFrames);") != std::string::npos);
+
+    vfx::ParseResult frameRate = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_visual.vfx.json");
+    REQUIRE(frameRate.ok());
+    auto& frameRateBlocks = frameRate.graph->systems[0].updateBlocks;
+    const auto frameRatePlay =
+        std::find_if(frameRateBlocks.begin(), frameRateBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(frameRatePlay != frameRateBlocks.end());
+    frameRatePlay->parameters.object.clear();
+    vfx::Value mode;
+    mode.kind = vfx::Value::Kind::String;
+    mode.string = "frameRate";
+    frameRatePlay->parameters.object.emplace_back("mode", mode);
+    vfx::Value reverse;
+    reverse.kind = vfx::Value::Kind::Bool;
+    reverse.boolean = true;
+    frameRatePlay->parameters.object.emplace_back("reverse", reverse);
+    vfx::detail::CompiledAsset compiledFrameRate =
+        vfx::detail::generatePrograms(std::move(frameRate.graph));
+    INFO(compiledFrameRate.error);
+    REQUIRE(compiledFrameRate.error.empty());
+    const auto frameRateUpdate =
+        findKernelTask(compiledFrameRate.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(frameRateUpdate != compiledFrameRate.systems[0].kernels.end());
+    CHECK(frameRateUpdate->shader.source.find(
+              "a_texIndex = mod(a_texIndex - (24.0) * VFX_DT, flipbookFrames);") !=
+          std::string::npos);
+
+    vfx::ParseResult texIndex = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_texindex_visual.vfx.json");
+    REQUIRE(texIndex.ok());
+    vfx::detail::CompiledAsset compiledTexIndex =
+        vfx::detail::generatePrograms(std::move(texIndex.graph));
+    INFO(compiledTexIndex.error);
+    REQUIRE(compiledTexIndex.error.empty());
+    CHECK(compiledTexIndex.systems[0].outputs[0].vertex.source.find(
+              "attributes.Load_texIndex()") != std::string::npos);
+    CHECK(compiledTexIndex.systems[0].layout.find("texIndex") != nullptr);
+    const auto texIndexInit =
+        findKernelTask(compiledTexIndex.systems[0], vfx::detail::KernelTask::Init);
+    REQUIRE(texIndexInit != compiledTexIndex.systems[0].kernels.end());
+    CHECK(texIndexInit->shader.source.find("a_texIndex = lerp(") != std::string::npos);
+
+    vfx::ParseResult blend = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_blend_visual.vfx.json");
+    REQUIRE(blend.ok());
+    vfx::detail::CompiledAsset compiledBlend =
+        vfx::detail::generatePrograms(std::move(blend.graph));
+    INFO(compiledBlend.error);
+    REQUIRE(compiledBlend.error.empty());
+    const vfx::detail::OutputProgram& blendOutput = compiledBlend.systems[0].outputs[0];
+    CHECK(blendOutput.flipbookBlend);
+    CHECK(compiledBlend.systems[0].layout.find("texIndexBlend") != nullptr);
+    CHECK(compiledBlend.systems[0].layout.find("texIndexBlend")->offsetWords == 28u);
+    CHECK(compiledBlend.systems[0].layout.strideWords == 29u);
+    CHECK(blendOutput.vertex.varyings.find("v_uv2") != std::string::npos);
+    CHECK(blendOutput.vertex.varyings.find("v_frameBlend") != std::string::npos);
+    CHECK(blendOutput.vertex.source.find("attributes.Load_texIndexBlend()") !=
+          std::string::npos);
+    CHECK(blendOutput.vertex.source.find("v_frameBlend = frac(flipbookRaw);") !=
+          std::string::npos);
+    CHECK(blendOutput.fragment.source.find(
+              "mix(texture2D(s_vfxMain, v_uv), texture2D(s_vfxMain, v_uv2), "
+              "saturate(v_frameBlend))") != std::string::npos);
+    const auto blendUpdate =
+        findKernelTask(compiledBlend.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(blendUpdate != compiledBlend.systems[0].kernels.end());
+    CHECK(blendUpdate->shader.source.find("a_texIndexBlend = 1.0;") != std::string::npos);
+
+    vfx::ParseResult rangeRow = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_blend_visual.vfx.json");
+    REQUIRE(rangeRow.ok());
+    auto& rangeRowBlocks = rangeRow.graph->systems[0].updateBlocks;
+    const auto rangeRowPlay =
+        std::find_if(rangeRowBlocks.begin(), rangeRowBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(rangeRowPlay != rangeRowBlocks.end());
+    vfx::Value rowRange;
+    rowRange.kind = vfx::Value::Kind::String;
+    rowRange.string = "flipbookRow";
+    rangeRowPlay->parameters.object.emplace_back("animationRange", rowRange);
+    vfx::Value rowIndex;
+    rowIndex.kind = vfx::Value::Kind::Number;
+    rowIndex.number = 1.0;
+    rangeRowPlay->parameters.object.emplace_back("index", rowIndex);
+    vfx::Value rowClamp;
+    rowClamp.kind = vfx::Value::Kind::Bool;
+    rowClamp.boolean = true;
+    rangeRowPlay->parameters.object.emplace_back("clampBlending", rowClamp);
+    vfx::detail::CompiledAsset compiledRangeRow =
+        vfx::detail::generatePrograms(std::move(rangeRow.graph));
+    INFO(compiledRangeRow.error);
+    REQUIRE(compiledRangeRow.error.empty());
+    const auto rangeRowUpdate =
+        findKernelTask(compiledRangeRow.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(rangeRowUpdate != compiledRangeRow.systems[0].kernels.end());
+    CHECK(rangeRowUpdate->shader.source.find("const float flipbookRow = clamp(floor(") !=
+          std::string::npos);
+    CHECK(rangeRowUpdate->shader.source.find("const float flipbookLength = flipbookCols;") !=
+          std::string::npos);
+    CHECK(rangeRowUpdate->shader.source.find("const float flipbookStride = 1.0;") !=
+          std::string::npos);
+    CHECK(rangeRowUpdate->shader.source.find("const float flipbookHalfFrame = 0.5 /") !=
+          std::string::npos);
+    CHECK(rangeRowUpdate->shader.source.find(
+              "a_texIndexBlend = flipbookFirst + flipbookNextOffset * flipbookStride - "
+              "flipbookFrame;") != std::string::npos);
+
+    vfx::ParseResult rangeColumn = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_blend_visual.vfx.json");
+    REQUIRE(rangeColumn.ok());
+    auto& rangeColumnBlocks = rangeColumn.graph->systems[0].updateBlocks;
+    const auto rangeColumnPlay =
+        std::find_if(rangeColumnBlocks.begin(), rangeColumnBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(rangeColumnPlay != rangeColumnBlocks.end());
+    vfx::Value columnRange;
+    columnRange.kind = vfx::Value::Kind::String;
+    columnRange.string = "flipbookColumn";
+    rangeColumnPlay->parameters.object.emplace_back("animationRange", columnRange);
+    vfx::Value columnIndex;
+    columnIndex.kind = vfx::Value::Kind::Number;
+    columnIndex.number = 1.0;
+    rangeColumnPlay->parameters.object.emplace_back("index", columnIndex);
+    vfx::detail::CompiledAsset compiledRangeColumn =
+        vfx::detail::generatePrograms(std::move(rangeColumn.graph));
+    INFO(compiledRangeColumn.error);
+    REQUIRE(compiledRangeColumn.error.empty());
+    const auto rangeColumnUpdate =
+        findKernelTask(compiledRangeColumn.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(rangeColumnUpdate != compiledRangeColumn.systems[0].kernels.end());
+    CHECK(rangeColumnUpdate->shader.source.find("const float flipbookColumn = clamp(floor(") !=
+          std::string::npos);
+    CHECK(rangeColumnUpdate->shader.source.find("const float flipbookLength = flipbookRows;") !=
+          std::string::npos);
+    CHECK(rangeColumnUpdate->shader.source.find("const float flipbookStride = flipbookCols;") !=
+          std::string::npos);
+
+    vfx::ParseResult rangeFrames = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_range_visual.vfx.json");
+    REQUIRE(rangeFrames.ok());
+    vfx::detail::CompiledAsset compiledRangeFrames =
+        vfx::detail::generatePrograms(std::move(rangeFrames.graph));
+    INFO(compiledRangeFrames.error);
+    REQUIRE(compiledRangeFrames.error.empty());
+    const auto rangeFramesUpdate =
+        findKernelTask(compiledRangeFrames.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(rangeFramesUpdate != compiledRangeFrames.systems[0].kernels.end());
+    CHECK(rangeFramesUpdate->shader.source.find("const vec2 flipbookFrameRange = float2(1.0, 3.0);") !=
+          std::string::npos);
+    CHECK(rangeFramesUpdate->shader.source.find("const float flipbookRangeLast = clamp(") !=
+          std::string::npos);
+    CHECK(rangeFramesUpdate->shader.source.find(
+              "const float flipbookLength = max(flipbookRangeLast - flipbookRangeFirst + 1.0, "
+              "1.0);") != std::string::npos);
+    CHECK(rangeFramesUpdate->shader.source.find("const float flipbookHalfFrame = 0.5 /") !=
+          std::string::npos);
+
+    vfx::ParseResult frameRange = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_framerange_visual.vfx.json");
+    REQUIRE(frameRange.ok());
+    vfx::detail::CompiledAsset compiledFrameRange =
+        vfx::detail::generatePrograms(std::move(frameRange.graph));
+    INFO(compiledFrameRange.error);
+    REQUIRE(compiledFrameRange.error.empty());
+    const auto frameRangeUpdate =
+        findKernelTask(compiledFrameRange.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(frameRangeUpdate != compiledFrameRange.systems[0].kernels.end());
+    CHECK(frameRangeUpdate->shader.source.find(
+              "if (a_texIndex < flipbookFirst || a_texIndex >= flipbookFirst") !=
+          std::string::npos);
+    CHECK(frameRangeUpdate->shader.source.find(
+              "flipbookNextOffset = mod(flipbookOffset + (24.0) * VFX_DT, flipbookLength);") !=
+          std::string::npos);
+    CHECK(frameRangeUpdate->shader.source.find("const float flipbookNextFrame = floor(") !=
+          std::string::npos);
+    CHECK(frameRangeUpdate->shader.source.find("const float flipbookRenderFrame = floor(") !=
+          std::string::npos);
+    vfx::ParseResult randomCycles = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_random_visual.vfx.json");
+    REQUIRE(randomCycles.ok());
+    vfx::detail::CompiledAsset compiledRandomCycles =
+        vfx::detail::generatePrograms(std::move(randomCycles.graph));
+    INFO(compiledRandomCycles.error);
+    REQUIRE(compiledRandomCycles.error.empty());
+    const auto randomCyclesUpdate =
+        findKernelTask(compiledRandomCycles.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(randomCyclesUpdate != compiledRandomCycles.systems[0].kernels.end());
+    CHECK(randomCyclesUpdate->shader.source.find("flipbookCycles = max((floor(") !=
+          std::string::npos);
+    CHECK(randomCyclesUpdate->shader.source.find("vfxRand(a_seed ^") != std::string::npos);
+
+    vfx::ParseResult randomFrameRate = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_blend_visual.vfx.json");
+    REQUIRE(randomFrameRate.ok());
+    auto& randomFrameRateBlocks = randomFrameRate.graph->systems[0].updateBlocks;
+    const auto randomFrameRatePlay =
+        std::find_if(randomFrameRateBlocks.begin(), randomFrameRateBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(randomFrameRatePlay != randomFrameRateBlocks.end());
+    randomFrameRatePlay->parameters.object.clear();
+    vfx::Value randomRateMode;
+    randomRateMode.kind = vfx::Value::Kind::String;
+    randomRateMode.string = "frameRate";
+    randomFrameRatePlay->parameters.object.emplace_back("mode", randomRateMode);
+    vfx::Value randomRateKind;
+    randomRateKind.kind = vfx::Value::Kind::String;
+    randomRateKind.string = "random";
+    randomFrameRatePlay->parameters.object.emplace_back("frameRateMode", randomRateKind);
+    vfx::Value randomRateRange;
+    randomRateRange.kind = vfx::Value::Kind::Array;
+    vfx::Value randomRateMin;
+    randomRateMin.kind = vfx::Value::Kind::Number;
+    randomRateMin.number = 24.0;
+    vfx::Value randomRateMax;
+    randomRateMax.kind = vfx::Value::Kind::Number;
+    randomRateMax.number = 30.0;
+    randomRateRange.array.push_back(randomRateMin);
+    randomRateRange.array.push_back(randomRateMax);
+    randomFrameRatePlay->parameters.object.emplace_back("frameRate", randomRateRange);
+    vfx::detail::CompiledAsset compiledRandomFrameRate =
+        vfx::detail::generatePrograms(std::move(randomFrameRate.graph));
+    INFO(compiledRandomFrameRate.error);
+    REQUIRE(compiledRandomFrameRate.error.empty());
+    const auto randomFrameRateUpdate =
+        findKernelTask(compiledRandomFrameRate.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(randomFrameRateUpdate != compiledRandomFrameRate.systems[0].kernels.end());
+    CHECK(randomFrameRateUpdate->shader.source.find("lerp((float2(24.0, 30.0)).x") !=
+          std::string::npos);
+    CHECK(randomFrameRateUpdate->shader.source.find("vfxRand(a_seed ^") != std::string::npos);
+
+    vfx::ParseResult seedRate = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_seed_visual.vfx.json");
+    REQUIRE(seedRate.ok());
+    vfx::detail::CompiledAsset compiledSeedRate =
+        vfx::detail::generatePrograms(std::move(seedRate.graph));
+    INFO(compiledSeedRate.error);
+    REQUIRE(compiledSeedRate.error.empty());
+    const auto seedRateUpdate =
+        findKernelTask(compiledSeedRate.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(seedRateUpdate != compiledSeedRate.systems[0].kernels.end());
+    CHECK(seedRateUpdate->shader.source.find("vfxRand(a_seed ^") != std::string::npos);
+    CHECK(seedRateUpdate->shader.source.find(" ^ (7u)") != std::string::npos);
+
+    vfx::ParseResult curveFrameRate = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_curve_visual.vfx.json");
+    REQUIRE(curveFrameRate.ok());
+    vfx::detail::CompiledAsset compiledCurveFrameRate =
+        vfx::detail::generatePrograms(std::move(curveFrameRate.graph));
+    INFO(compiledCurveFrameRate.error);
+    REQUIRE(compiledCurveFrameRate.error.empty());
+    const auto curveFrameRateUpdate =
+        findKernelTask(compiledCurveFrameRate.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(curveFrameRateUpdate != compiledCurveFrameRate.systems[0].kernels.end());
+    CHECK(curveFrameRateUpdate->shader.source.find(
+              "vfxSampleCurve_RateCurve(VFX_LIFETIME_RATIO)") != std::string::npos);
+
+    vfx::ParseResult curveBySpeed = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_curve_visual.vfx.json");
+    REQUIRE(curveBySpeed.ok());
+    auto& curveBySpeedBlocks = curveBySpeed.graph->systems[0].updateBlocks;
+    const auto curveBySpeedPlay =
+        std::find_if(curveBySpeedBlocks.begin(), curveBySpeedBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(curveBySpeedPlay != curveBySpeedBlocks.end());
+    curveBySpeedPlay->parameters.object.clear();
+    vfx::Value bySpeedMode;
+    bySpeedMode.kind = vfx::Value::Kind::String;
+    bySpeedMode.string = "frameRate";
+    curveBySpeedPlay->parameters.object.emplace_back("mode", bySpeedMode);
+    vfx::Value bySpeedRateMode;
+    bySpeedRateMode.kind = vfx::Value::Kind::String;
+    bySpeedRateMode.string = "bySpeed";
+    curveBySpeedPlay->parameters.object.emplace_back("frameRateMode", bySpeedRateMode);
+    vfx::Value bySpeedCurve;
+    bySpeedCurve.kind = vfx::Value::Kind::String;
+    bySpeedCurve.string = "RateCurve";
+    curveBySpeedPlay->parameters.object.emplace_back("frameRate", bySpeedCurve);
+    vfx::Value bySpeedRange;
+    bySpeedRange.kind = vfx::Value::Kind::Array;
+    vfx::Value bySpeedMin;
+    bySpeedMin.kind = vfx::Value::Kind::Number;
+    bySpeedMin.number = 0.0;
+    vfx::Value bySpeedMax;
+    bySpeedMax.kind = vfx::Value::Kind::Number;
+    bySpeedMax.number = 10.0;
+    bySpeedRange.array.push_back(bySpeedMin);
+    bySpeedRange.array.push_back(bySpeedMax);
+    curveBySpeedPlay->parameters.object.emplace_back("speedRange", bySpeedRange);
+    vfx::detail::CompiledAsset compiledCurveBySpeed =
+        vfx::detail::generatePrograms(std::move(curveBySpeed.graph));
+    INFO(compiledCurveBySpeed.error);
+    REQUIRE(compiledCurveBySpeed.error.empty());
+    const auto curveBySpeedUpdate =
+        findKernelTask(compiledCurveBySpeed.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(curveBySpeedUpdate != compiledCurveBySpeed.systems[0].kernels.end());
+    CHECK(curveBySpeedUpdate->shader.source.find("vfxSampleCurve_RateCurve(saturate(") !=
+          std::string::npos);
+    CHECK(curveBySpeedUpdate->shader.source.find("length(a_velocity)") != std::string::npos);
+
+    vfx::ParseResult curveCustom = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_curve_visual.vfx.json");
+    REQUIRE(curveCustom.ok());
+    auto& curveCustomBlocks = curveCustom.graph->systems[0].updateBlocks;
+    const auto curveCustomPlay =
+        std::find_if(curveCustomBlocks.begin(), curveCustomBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(curveCustomPlay != curveCustomBlocks.end());
+    curveCustomPlay->parameters.object.clear();
+    vfx::Value customMode;
+    customMode.kind = vfx::Value::Kind::String;
+    customMode.string = "frameRate";
+    curveCustomPlay->parameters.object.emplace_back("mode", customMode);
+    vfx::Value customRateMode;
+    customRateMode.kind = vfx::Value::Kind::String;
+    customRateMode.string = "custom";
+    curveCustomPlay->parameters.object.emplace_back("frameRateMode", customRateMode);
+    curveCustomPlay->parameters.object.emplace_back("frameRate", bySpeedCurve);
+    vfx::Value customSampleTime;
+    customSampleTime.kind = vfx::Value::Kind::Number;
+    customSampleTime.number = 0.25;
+    curveCustomPlay->parameters.object.emplace_back("sampleTime", customSampleTime);
+    vfx::detail::CompiledAsset compiledCurveCustom =
+        vfx::detail::generatePrograms(std::move(curveCustom.graph));
+    INFO(compiledCurveCustom.error);
+    REQUIRE(compiledCurveCustom.error.empty());
+    const auto curveCustomUpdate =
+        findKernelTask(compiledCurveCustom.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(curveCustomUpdate != compiledCurveCustom.systems[0].kernels.end());
+    CHECK(curveCustomUpdate->shader.source.find("vfxSampleCurve_RateCurve(saturate(0.25))") !=
+          std::string::npos);
+
+    vfx::ParseResult curveInvalid = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_curve_visual.vfx.json");
+    REQUIRE(curveInvalid.ok());
+    auto& curveInvalidBlocks = curveInvalid.graph->systems[0].updateBlocks;
+    const auto curveInvalidPlay =
+        std::find_if(curveInvalidBlocks.begin(), curveInvalidBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(curveInvalidPlay != curveInvalidBlocks.end());
+    curveInvalidPlay->parameters.object.clear();
+    vfx::Value invalidMode;
+    invalidMode.kind = vfx::Value::Kind::String;
+    invalidMode.string = "frameRate";
+    curveInvalidPlay->parameters.object.emplace_back("mode", invalidMode);
+    vfx::Value invalidRateMode;
+    invalidRateMode.kind = vfx::Value::Kind::String;
+    invalidRateMode.string = "overLifetime";
+    curveInvalidPlay->parameters.object.emplace_back("frameRateMode", invalidRateMode);
+    vfx::Value invalidCurve;
+    invalidCurve.kind = vfx::Value::Kind::String;
+    invalidCurve.string = "MissingCurve";
+    curveInvalidPlay->parameters.object.emplace_back("frameRate", invalidCurve);
+    vfx::detail::CompiledAsset compiledCurveInvalid =
+        vfx::detail::generatePrograms(std::move(curveInvalid.graph));
+    CHECK_FALSE(compiledCurveInvalid.error.empty());
+    CHECK(compiledCurveInvalid.error.find("unknown curve property 'MissingCurve'") !=
+          std::string::npos);
+
+    vfx::ParseResult customCurve = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_customcurve_visual.vfx.json");
+    REQUIRE(customCurve.ok());
+    vfx::detail::CompiledAsset compiledCustomCurve =
+        vfx::detail::generatePrograms(std::move(customCurve.graph));
+    INFO(compiledCustomCurve.error);
+    REQUIRE(compiledCustomCurve.error.empty());
+    const auto customCurveUpdate =
+        findKernelTask(compiledCustomCurve.systems[0], vfx::detail::KernelTask::Update);
+    REQUIRE(customCurveUpdate != compiledCustomCurve.systems[0].kernels.end());
+    CHECK(customCurveUpdate->shader.source.find(
+              "vfxRemapCurve_Remap(flipbookCurveU, flipbookFrameRate * VFX_DT)") !=
+          std::string::npos);
+    CHECK(customCurveUpdate->shader.source.find(
+              "const float startInt = floor(u);") != std::string::npos);
+    CHECK(customCurveUpdate->shader.source.find(
+              "a_texIndex = a_texIndex + flipbookCurveStep;") != std::string::npos);
+    CHECK(customCurveUpdate->shader.source.find(
+              "if (a_age <= VFX_DT) a_texIndex = flipbookFirst") != std::string::npos);
+    CHECK(customCurveUpdate->shader.source.find(
+              "flipbookPhase > flipbookCycles - 0.9") != std::string::npos);
+
+    vfx::ParseResult customCurveBadMode = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_customcurve_visual.vfx.json");
+    REQUIRE(customCurveBadMode.ok());
+    auto& customCurveBadBlocks = customCurveBadMode.graph->systems[0].updateBlocks;
+    const auto customCurveBadPlay =
+        std::find_if(customCurveBadBlocks.begin(), customCurveBadBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(customCurveBadPlay != customCurveBadBlocks.end());
+    customCurveBadPlay->parameters.object.clear();
+    vfx::Value customBadPlayback;
+    customBadPlayback.kind = vfx::Value::Kind::String;
+    customBadPlayback.string = "frameRate";
+    customCurveBadPlay->parameters.object.emplace_back("mode", customBadPlayback);
+    vfx::Value customBadCurve;
+    customBadCurve.kind = vfx::Value::Kind::String;
+    customBadCurve.string = "Remap";
+    customCurveBadPlay->parameters.object.emplace_back("customCurve", customBadCurve);
+    vfx::detail::CompiledAsset compiledCustomCurveBadMode =
+        vfx::detail::generatePrograms(std::move(customCurveBadMode.graph));
+    CHECK_FALSE(compiledCustomCurveBadMode.error.empty());
+    CHECK(compiledCustomCurveBadMode.error.find("requires cycles playback mode") !=
+          std::string::npos);
+
+    vfx::ParseResult rangeBadMode = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_blend_visual.vfx.json");
+    REQUIRE(rangeBadMode.ok());
+    auto& rangeBadBlocks = rangeBadMode.graph->systems[0].updateBlocks;
+    const auto rangeBadPlay =
+        std::find_if(rangeBadBlocks.begin(), rangeBadBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(rangeBadPlay != rangeBadBlocks.end());
+    rangeBadPlay->parameters.object.clear();
+    vfx::Value badMode;
+    badMode.kind = vfx::Value::Kind::String;
+    badMode.string = "frameRate";
+    rangeBadPlay->parameters.object.emplace_back("mode", badMode);
+    vfx::Value badRange;
+    badRange.kind = vfx::Value::Kind::String;
+    badRange.string = "startEndFrames";
+    rangeBadPlay->parameters.object.emplace_back("animationRange", badRange);
+    vfx::detail::CompiledAsset compiledRangeBadMode =
+        vfx::detail::generatePrograms(std::move(rangeBadMode.graph));
+    CHECK_FALSE(compiledRangeBadMode.error.empty());
+    CHECK(compiledRangeBadMode.error.find("must be true for frameRate animation ranges") !=
+          std::string::npos);
+    vfx::ParseResult rangeClampBadMode = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_blend_visual.vfx.json");
+    REQUIRE(rangeClampBadMode.ok());
+    auto& rangeClampBadBlocks = rangeClampBadMode.graph->systems[0].updateBlocks;
+    const auto rangeClampBadPlay =
+        std::find_if(rangeClampBadBlocks.begin(), rangeClampBadBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(rangeClampBadPlay != rangeClampBadBlocks.end());
+    rangeClampBadPlay->parameters.object.clear();
+    vfx::Value clampBadMode;
+    clampBadMode.kind = vfx::Value::Kind::String;
+    clampBadMode.string = "frameRate";
+    rangeClampBadPlay->parameters.object.emplace_back("mode", clampBadMode);
+    vfx::Value clampBadValue;
+    clampBadValue.kind = vfx::Value::Kind::Bool;
+    clampBadValue.boolean = true;
+    rangeClampBadPlay->parameters.object.emplace_back("clampBlending", clampBadValue);
+    vfx::detail::CompiledAsset compiledRangeClampBadMode =
+        vfx::detail::generatePrograms(std::move(rangeClampBadMode.graph));
+    CHECK_FALSE(compiledRangeClampBadMode.error.empty());
+    CHECK(compiledRangeClampBadMode.error.find("requires cycles mode") != std::string::npos);
+    vfx::ParseResult badRateMode = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_blend_visual.vfx.json");
+    REQUIRE(badRateMode.ok());
+    auto& badRateBlocks = badRateMode.graph->systems[0].updateBlocks;
+    const auto badRatePlay =
+        std::find_if(badRateBlocks.begin(), badRateBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(badRatePlay != badRateBlocks.end());
+    badRatePlay->parameters.object.clear();
+    vfx::Value badRatePlayback;
+    badRatePlayback.kind = vfx::Value::Kind::String;
+    badRatePlayback.string = "frameRate";
+    badRatePlay->parameters.object.emplace_back("mode", badRatePlayback);
+    vfx::Value badCyclesMode;
+    badCyclesMode.kind = vfx::Value::Kind::String;
+    badCyclesMode.string = "random";
+    badRatePlay->parameters.object.emplace_back("cyclesMode", badCyclesMode);
+    vfx::detail::CompiledAsset compiledBadRateMode =
+        vfx::detail::generatePrograms(std::move(badRateMode.graph));
+    CHECK_FALSE(compiledBadRateMode.error.empty());
+    CHECK(compiledBadRateMode.error.find("requires cycles playback mode") != std::string::npos);
+
+    vfx::ParseResult badFrameRateMode = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_blend_visual.vfx.json");
+    REQUIRE(badFrameRateMode.ok());
+    auto& badFrameRateBlocks = badFrameRateMode.graph->systems[0].updateBlocks;
+    const auto badFrameRatePlay =
+        std::find_if(badFrameRateBlocks.begin(), badFrameRateBlocks.end(),
+                     [](const vfx::Block& block) { return block.type == "flipbook_play"; });
+    REQUIRE(badFrameRatePlay != badFrameRateBlocks.end());
+    badFrameRatePlay->parameters.object.clear();
+    vfx::Value badFrameRateKind;
+    badFrameRateKind.kind = vfx::Value::Kind::String;
+    badFrameRateKind.string = "random";
+    badFrameRatePlay->parameters.object.emplace_back("frameRateMode", badFrameRateKind);
+    vfx::detail::CompiledAsset compiledBadFrameRateMode =
+        vfx::detail::generatePrograms(std::move(badFrameRateMode.graph));
+    CHECK_FALSE(compiledBadFrameRateMode.error.empty());
+    CHECK(compiledBadFrameRateMode.error.find("requires frameRate playback mode") !=
+          std::string::npos);
+    vfx::ParseResult invalidPlay = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_visual.vfx.json");
+    REQUIRE(invalidPlay.ok());
+    invalidPlay.graph->systems[0].outputs[0].uvMode = vfx::UVMode::Default;
+    vfx::detail::CompiledAsset invalidPlayCompiled =
+        vfx::detail::generatePrograms(std::move(invalidPlay.graph));
+    CHECK_FALSE(invalidPlayCompiled.error.empty());
+    CHECK(invalidPlayCompiled.error.find(
+              "flipbook_play requires a system output with uvMode 'flipbook'") !=
+          std::string::npos);
+
+    vfx::ParseResult bounds =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_auto_bounds.vfx.json");
+    REQUIRE(bounds.ok());
+    bounds.graph->systems[0].outputs[0].ribbonSegments = 7u;
+    vfx::detail::CompiledAsset compiledBounds =
+        vfx::detail::generatePrograms(std::move(bounds.graph));
+    INFO(compiledBounds.error);
+    REQUIRE(compiledBounds.error.empty());
+    const auto boundsKernel = findKernelTask(compiledBounds.systems[0],
+                                             vfx::detail::KernelTask::Bounds);
+    REQUIRE(boundsKernel != compiledBounds.systems[0].kernels.end());
+    CHECK(boundsKernel->shader.source.find("ribbonHistory5") != std::string::npos);
+    CHECK(boundsKernel->shader.source.find("const vec3 ribbonMin =") != std::string::npos);
+}
+
+TEST_CASE("vfx compiler rejects invalid ribbon segment counts") {
+    vfx::ParseResult parsed =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_visual.vfx.json");
+    REQUIRE(parsed.ok());
+    parsed.graph->systems[0].outputs[0].ribbonSegments = 1u;
+    vfx::detail::CompiledAsset compiled =
+        vfx::detail::generatePrograms(std::move(parsed.graph));
+    CHECK_FALSE(compiled.error.empty());
+    CHECK(compiled.error.find(".segments: must be in [2, 7]") != std::string::npos);
+}
+
+TEST_CASE("vfx compiler loads external mesh geometry") {
+    vfx::ParseResult external =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/external_mesh_visual.vfx.json");
+    REQUIRE(external.ok());
+    vfx::detail::CompiledAsset compiled =
+        vfx::detail::generatePrograms(std::move(external.graph));
+    INFO(compiled.error);
+    REQUIRE(compiled.error.empty());
+    REQUIRE(compiled.systems.size() == 1u);
+    REQUIRE(compiled.systems[0].outputs.size() == 1u);
+    const vfx::detail::OutputProgram& output = compiled.systems[0].outputs[0];
+    CHECK(output.vertexCount == 12u);
+    CHECK(output.externalMesh);
+    CHECK(output.castShadows);
+    CHECK(output.generateMotionVector);
+    CHECK(compiled.mesh.vertexCount == 12u);
+    CHECK(compiled.mesh.bounds.valid);
+    CHECK(compiled.mesh.bounds.min.x == doctest::Approx(-0.5f));
+    CHECK(compiled.mesh.bounds.max.x == doctest::Approx(0.5f));
+    CHECK(output.vertex.source.find("localVertex = vertexID % 12u") != std::string::npos);
+    CHECK(output.vertex.source.find("s_vfxMeshVertices") != std::string::npos);
+    CHECK(output.vertex.source.find("meshBase") != std::string::npos);
+    const auto meshBinding = std::find_if(
+        output.vertex.bindings.begin(), output.vertex.bindings.end(), [](const auto& binding) {
+            return binding.kind == vfx::detail::BindingKind::Mesh;
+        });
+    REQUIRE(meshBinding != output.vertex.bindings.end());
+    CHECK(meshBinding->stage == 11u);
+
+    vfx::ParseResult automatic =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/external_mesh_visual.vfx.json");
+    REQUIRE(automatic.ok());
+    automatic.graph->systems[0].bounds.mode = vfx::BoundsMode::Automatic;
+    vfx::detail::CompiledAsset automaticCompiled =
+        vfx::detail::generatePrograms(std::move(automatic.graph));
+    INFO(automaticCompiled.error);
+    REQUIRE(automaticCompiled.error.empty());
+    const auto bounds = std::find_if(
+        automaticCompiled.systems[0].kernels.begin(),
+        automaticCompiled.systems[0].kernels.end(), [](const auto& kernel) {
+            return kernel.task == vfx::detail::KernelTask::Bounds;
+        });
+    REQUIRE(bounds != automaticCompiled.systems[0].kernels.end());
+    CHECK(bounds->shader.source.find("meshCenter") != std::string::npos);
+    CHECK(bounds->shader.source.find("meshHalf") != std::string::npos);
+}
+
+TEST_CASE("vfx compiler expands automatic bounds for mesh and ribbon") {
+    const auto findBounds = [](const vfx::detail::CompiledAsset& compiled) {
+        const auto& kernels = compiled.systems[0].kernels;
+        return std::find_if(kernels.begin(), kernels.end(), [](const auto& kernel) {
+            return kernel.task == vfx::detail::KernelTask::Bounds;
+        });
+    };
+
+    vfx::ParseResult mesh =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/mesh_auto_bounds.vfx.json");
+    REQUIRE(mesh.ok());
+    vfx::detail::CompiledAsset compiledMesh =
+        vfx::detail::generatePrograms(std::move(mesh.graph));
+    INFO(compiledMesh.error);
+    REQUIRE(compiledMesh.error.empty());
+    const auto meshBounds = findBounds(compiledMesh);
+    REQUIRE(meshBounds != compiledMesh.systems[0].kernels.end());
+    CHECK(meshBounds->shader.source.find("const vec3 meshExtents") != std::string::npos);
+    CHECK(meshBounds->shader.source.find("halfSize.z") != std::string::npos);
+
+    vfx::ParseResult triangle =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/mesh_auto_bounds.vfx.json");
+    REQUIRE(triangle.ok());
+    triangle.graph->systems[0].outputs[0].mesh = "triangle";
+    vfx::detail::CompiledAsset compiledTriangle =
+        vfx::detail::generatePrograms(std::move(triangle.graph));
+    INFO(compiledTriangle.error);
+    REQUIRE(compiledTriangle.error.empty());
+    const auto triangleBounds = findBounds(compiledTriangle);
+    REQUIRE(triangleBounds != compiledTriangle.systems[0].kernels.end());
+    CHECK(triangleBounds->shader.source.find("const vec3 meshExtents") != std::string::npos);
+    CHECK(triangleBounds->shader.source.find("halfSize.z);") == std::string::npos);
+    CHECK(triangleBounds->shader.source.find("0.0);") != std::string::npos);
+
+    vfx::ParseResult ribbon =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_auto_bounds.vfx.json");
+    REQUIRE(ribbon.ok());
+    vfx::detail::CompiledAsset compiledRibbon =
+        vfx::detail::generatePrograms(std::move(ribbon.graph));
+    INFO(compiledRibbon.error);
+    REQUIRE(compiledRibbon.error.empty());
+    const auto ribbonBounds = findBounds(compiledRibbon);
+    REQUIRE(ribbonBounds != compiledRibbon.systems[0].kernels.end());
+    CHECK(ribbonBounds->shader.source.find("const float ribbonWidth") != std::string::npos);
+    CHECK(ribbonBounds->shader.source.find("ribbonHistory") != std::string::npos);
+    CHECK(ribbonBounds->shader.source.find("ribbonHalf") != std::string::npos);
+
+    vfx::ParseResult quad =
+        vfx::loadGraphFile(sourcePath() / "tests/assets/auto_bounds.vfx.json");
+    REQUIRE(quad.ok());
+    vfx::detail::CompiledAsset compiledQuad =
+        vfx::detail::generatePrograms(std::move(quad.graph));
+    INFO(compiledQuad.error);
+    REQUIRE(compiledQuad.error.empty());
+    const auto quadBounds = findBounds(compiledQuad);
+    REQUIRE(quadBounds != compiledQuad.systems[0].kernels.end());
+    CHECK(quadBounds->shader.source.find("length(scale.xy)") != std::string::npos);
+    CHECK(quadBounds->shader.source.find("u_vfxBoundsRight") != std::string::npos);
+}
+
+TEST_CASE("vfx compiler supports per-particle output UV expressions") {
+    constexpr std::string_view json = R"json(
+    {"version":1,"name":"PerParticleUv",
+     "attributes":[
+       {"name":"uvScaleAttr","type":"float2","default":[1.0,2.0]},
+       {"name":"uvBiasAttr","type":"float2","default":[0.1,0.2]},
+       {"name":"texCoordAttr","type":"float","default":0.25}
+     ],
+     "properties":[{"name":"Bias","type":"vector2","default":[0.05,0.1]}],
+     "systems":[{"name":"Main","capacity":8,
+       "init":{"blocks":[{"type":"set_lifetime","lifetime":1.0}]},
+       "update":{"blocks":[{"type":"age"}]},
+       "outputs":[{"type":"ribbon","tilingMode":"custom","uvMode":"scaleAndBias",
+         "uvScale":{"op":"attr","name":"uvScaleAttr"},
+         "uvBias":{"op":"add","a":{"op":"property","name":"Bias"},
+                   "b":{"op":"attr","name":"uvBiasAttr"}},
+         "texCoord":{"op":"mul","a":{"op":"attr","name":"texCoordAttr"},"b":2.0}}]}]}
+    )json";
+    vfx::ParseResult parsed = vfx::parseGraphJson(json);
+    REQUIRE(parsed.ok());
+    vfx::detail::CompiledAsset asset = vfx::detail::generatePrograms(std::move(parsed.graph));
+    INFO(asset.error);
+    REQUIRE(asset.error.empty());
+    REQUIRE(asset.systems.size() == 1u);
+    REQUIRE(asset.systems[0].outputs.size() == 1u);
+    const std::string& source = asset.systems[0].outputs[0].vertex.source;
+    CHECK(source.find("attributes.Load_uvScaleAttr()") != std::string::npos);
+    CHECK(source.find("attributes.Load_uvBiasAttr()") != std::string::npos);
+    CHECK(source.find("attributes.Load_texCoordAttr()") != std::string::npos);
+    CHECK(source.find("u_vfxProp_Bias.xy") != std::string::npos);
+    CHECK(source.find("uniform vec4 u_vfxProp_Bias;") != std::string::npos);
+}
+
+TEST_CASE("vfx compiler rejects unsupported output UV expressions") {
+    constexpr std::string_view json = R"json(
+    {"version":1,"name":"BadUvExpression",
+     "systems":[{"name":"Main","capacity":4,
+       "init":{"blocks":[{"type":"set_lifetime","lifetime":1.0}]},
+       "outputs":[{"uvMode":"scaleAndBias",
+         "uvScale":{"op":"time"}}]}]}
+    )json";
+    vfx::ParseResult parsed = vfx::parseGraphJson(json);
+    REQUIRE(parsed.ok());
+    vfx::detail::CompiledAsset asset = vfx::detail::generatePrograms(std::move(parsed.graph));
+    CHECK_FALSE(asset.error.empty());
+    CHECK(asset.error.find("not supported in output UV slots") != std::string::npos);
 }

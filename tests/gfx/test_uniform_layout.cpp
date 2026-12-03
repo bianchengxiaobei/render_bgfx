@@ -48,11 +48,15 @@ static_assert(offsetof(PassUniforms, lightScreenSize) == 256);
 static_assert(offsetof(PassUniforms, cookieAtlasParams) == 272);
 static_assert(offsetof(PassUniforms, litVariantParams) == 288);
 static_assert(offsetof(PassUniforms, lightmapParams2) == 304);
-static_assert(sizeof(PassUniforms) == 320);
+static_assert(offsetof(PassUniforms, distortionParams) == 320);
+static_assert(offsetof(PassUniforms, refractionParams) == 336);
+static_assert(sizeof(PassUniforms) == 352);
 static_assert(offsetof(MaterialUniforms, advanced0) == 48);
 static_assert(offsetof(MaterialUniforms, advanced1) == 64);
 static_assert(offsetof(MaterialUniforms, advanced2) == 80);
-static_assert(sizeof(MaterialUniforms) == 96);
+static_assert(offsetof(MaterialUniforms, advanced3) == 96);
+static_assert(offsetof(MaterialUniforms, advanced4) == 112);
+static_assert(sizeof(MaterialUniforms) == 128);
 static_assert(std::is_standard_layout_v<ObjectUniforms>);
 static_assert(offsetof(ObjectUniforms, prevModel) == 0);
 static_assert(offsetof(ObjectUniforms, lightLayerMask) == 64);
@@ -130,12 +134,20 @@ static_assert(sizeof(DecalUniforms) == 192);
 static_assert(std::is_standard_layout_v<ProbeUniforms>);
 static_assert(offsetof(ProbeUniforms, worldToProbe0) == 0);
 static_assert(offsetof(ProbeUniforms, worldToProbe1) == 64);
-static_assert(offsetof(ProbeUniforms, extents0) == 128);
-static_assert(offsetof(ProbeUniforms, extents1) == 144);
-static_assert(offsetof(ProbeUniforms, params0) == 160);
-static_assert(offsetof(ProbeUniforms, params1) == 176);
-static_assert(offsetof(ProbeUniforms, global) == 192);
-static_assert(sizeof(ProbeUniforms) == 208);
+static_assert(offsetof(ProbeUniforms, worldToProbe2) == 128);
+static_assert(offsetof(ProbeUniforms, worldToProbe3) == 192);
+static_assert(offsetof(ProbeUniforms, extents0) == 256);
+static_assert(offsetof(ProbeUniforms, extents1) == 272);
+static_assert(offsetof(ProbeUniforms, extents2) == 288);
+static_assert(offsetof(ProbeUniforms, extents3) == 304);
+static_assert(offsetof(ProbeUniforms, params0) == 320);
+static_assert(offsetof(ProbeUniforms, params1) == 336);
+static_assert(offsetof(ProbeUniforms, params2) == 352);
+static_assert(offsetof(ProbeUniforms, params3) == 368);
+static_assert(offsetof(ProbeUniforms, weights) == 384);
+static_assert(offsetof(ProbeUniforms, layers) == 400);
+static_assert(offsetof(ProbeUniforms, global) == 416);
+static_assert(sizeof(ProbeUniforms) == 432);
 
 TEST_CASE("generated global uniform descriptors match the IDL") {
     const auto& descriptors = GlobalUniformBinder::kDescriptors;
@@ -169,7 +181,7 @@ TEST_CASE("generated global uniform descriptors match the IDL") {
 
 TEST_CASE("generated pass and material descriptors match the IDL") {
     const auto& pass = PassUniformBinder::kDescriptors;
-    REQUIRE(pass.size() == 14);
+    REQUIRE(pass.size() == 16);
     CHECK(pass[0].name == "u_pass_shadowMatrix");
     CHECK(pass[0].type == UniformType::Mat4);
     CHECK(pass[1].name == "u_pass_shadowViewProj");
@@ -193,6 +205,10 @@ TEST_CASE("generated pass and material descriptors match the IDL") {
     CHECK(pass[12].type == UniformType::Vec4);
     CHECK(pass[13].name == "u_pass_lightmapParams2");
     CHECK(pass[13].type == UniformType::Vec4);
+    CHECK(pass[14].name == "u_pass_distortionParams");
+    CHECK(pass[14].type == UniformType::Vec4);
+    CHECK(pass[15].name == "u_pass_refractionParams");
+    CHECK(pass[15].type == UniformType::Vec4);
 
     const auto& cluster = ClusterUniformBinder::kDescriptors;
     REQUIRE(cluster.size() == 6);
@@ -210,13 +226,15 @@ TEST_CASE("generated pass and material descriptors match the IDL") {
     CHECK(cluster[5].type == UniformType::Vec4);
 
     const auto& material = MaterialUniformBinder::kDescriptors;
-    REQUIRE(material.size() == 6);
+    REQUIRE(material.size() == 8);
     CHECK(material[0].name == "u_material_baseColorFactor");
     CHECK(material[1].name == "u_material_metallicRoughness");
     CHECK(material[2].name == "u_material_emissiveFactor");
     CHECK(material[3].name == "u_material_advanced0");
     CHECK(material[4].name == "u_material_advanced1");
     CHECK(material[5].name == "u_material_advanced2");
+    CHECK(material[6].name == "u_material_advanced3");
+    CHECK(material[7].name == "u_material_advanced4");
 
     const auto& object = ObjectUniformBinder::kDescriptors;
     REQUIRE(object.size() == 4);
@@ -337,17 +355,29 @@ TEST_CASE("generated pass and material descriptors match the IDL") {
     CHECK(decal[5].type == UniformType::Vec4);
 
     const auto& probe = ProbeUniformBinder::kDescriptors;
-    REQUIRE(probe.size() == 7);
+    REQUIRE(probe.size() == 15);
     CHECK(probe[0].name == "u_probe_worldToProbe0");
     CHECK(probe[0].type == UniformType::Mat4);
     CHECK(probe[1].name == "u_probe_worldToProbe1");
     CHECK(probe[1].type == UniformType::Mat4);
-    CHECK(probe[2].name == "u_probe_extents0");
-    CHECK(probe[3].name == "u_probe_extents1");
-    CHECK(probe[4].name == "u_probe_params0");
-    CHECK(probe[5].name == "u_probe_params1");
-    CHECK(probe[6].name == "u_probe_global");
-    CHECK(probe[6].type == UniformType::Vec4);
+    CHECK(probe[2].name == "u_probe_worldToProbe2");
+    CHECK(probe[2].type == UniformType::Mat4);
+    CHECK(probe[3].name == "u_probe_worldToProbe3");
+    CHECK(probe[3].type == UniformType::Mat4);
+    CHECK(probe[4].name == "u_probe_extents0");
+    CHECK(probe[5].name == "u_probe_extents1");
+    CHECK(probe[6].name == "u_probe_extents2");
+    CHECK(probe[7].name == "u_probe_extents3");
+    CHECK(probe[8].name == "u_probe_params0");
+    CHECK(probe[9].name == "u_probe_params1");
+    CHECK(probe[10].name == "u_probe_params2");
+    CHECK(probe[11].name == "u_probe_params3");
+    CHECK(probe[12].name == "u_probe_weights");
+    CHECK(probe[12].type == UniformType::Vec4);
+    CHECK(probe[13].name == "u_probe_layers");
+    CHECK(probe[13].type == UniformType::Vec4);
+    CHECK(probe[14].name == "u_probe_global");
+    CHECK(probe[14].type == UniformType::Vec4);
 
 }
 
@@ -379,6 +409,7 @@ TEST_CASE("generated shader declarations are in sync with C++ descriptors") {
     CHECK(text.find("uniform vec4 u_pass_lightListParams;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_pass_lightListParams2;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_pass_lightmapParams2;") != std::string::npos);
+    CHECK(text.find("uniform vec4 u_pass_refractionParams;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_cluster_lightListParams2;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_cluster_params;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_cluster_depthParams;") != std::string::npos);
@@ -416,6 +447,11 @@ TEST_CASE("generated shader declarations are in sync with C++ descriptors") {
     CHECK(text.find("uniform vec4 u_decal_baseColor;") != std::string::npos);
     CHECK(text.find("uniform mat4 u_probe_worldToProbe0;") != std::string::npos);
     CHECK(text.find("uniform mat4 u_probe_worldToProbe1;") != std::string::npos);
+    CHECK(text.find("uniform mat4 u_probe_worldToProbe2;") != std::string::npos);
+    CHECK(text.find("uniform mat4 u_probe_worldToProbe3;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_probe_extents0;") != std::string::npos);
+    CHECK(text.find("uniform vec4 u_probe_extents3;") != std::string::npos);
+    CHECK(text.find("uniform vec4 u_probe_params3;") != std::string::npos);
+    CHECK(text.find("uniform vec4 u_probe_weights;") != std::string::npos);
     CHECK(text.find("uniform vec4 u_probe_global;") != std::string::npos);
 }

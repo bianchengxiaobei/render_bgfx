@@ -9,6 +9,13 @@
 
 namespace hbg::render {
 
+enum class ShadowCastingMode : std::uint8_t {
+    Off = 0,
+    On = 1,
+    TwoSided = 2,
+    ShadowsOnly = 3,
+};
+
 struct RenderObject {
     std::string name;
     int nodeIndex = -1;
@@ -20,6 +27,7 @@ struct RenderObject {
     int sortingLayer = 0;
     int sortingOrder = 0;
     int rendererPriority = 0;
+    std::uint32_t layer = 0;
     uint16_t lightLayerMask = 0xffffu;
     uint8_t decalLayerMask = 0x7fu;
     uint32_t lightmapAtlas = UINT32_MAX;
@@ -27,6 +35,8 @@ struct RenderObject {
     Vec2 lightmapSize{0.0f, 0.0f};
     std::vector<float> morphWeights;
 
+    ShadowCastingMode shadowCastingMode = ShadowCastingMode::On;
+    bool receiveShadows = true;
     bool staticShadowCaster = true;
     bool contributeGI = false;
     bool hasContributeGI = false;

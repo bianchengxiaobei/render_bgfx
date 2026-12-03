@@ -52,6 +52,8 @@ class Application {
     float m_time = 0.0f;
     std::optional<float> m_animationTime;
     double m_lastFrameTime = 0.0;
+    bool m_dumpVolumeStack = false;
+    bool m_volumeStackDumped = false;
 };
 
 } // namespace hbg

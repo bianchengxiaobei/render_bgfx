@@ -50,6 +50,8 @@ struct ErrorFocus {
 };
 
 std::vector<std::string> blockTypes(ContextKind kind);
+bool flipbookParameterVisible(const Block& block, std::string_view parameter,
+                              bool frameBlending = true);
 std::string contextPath(const ContextRef& context);
 std::optional<ContextRef> parseContextPath(std::string_view path);
 std::optional<ErrorFocus> errorFocus(std::string_view jsonPath);
@@ -130,6 +132,8 @@ class Document {
                                std::string_view parameter, bool value);
     bool setBlockParameterString(std::uint32_t system, ContextKind context, std::uint32_t block,
                                  std::string_view parameter, std::string_view value);
+    bool setFlipbookSetting(std::uint32_t system, ContextKind context, std::uint32_t block,
+                            std::string_view parameter, std::string_view value);
     bool setOutputLit(std::uint32_t system, std::uint32_t output, bool lit);
     bool setOutputBlend(std::uint32_t system, std::uint32_t output, BlendMode blend);
     bool setOutputTexture(std::uint32_t system, std::uint32_t output, std::string_view texture);
@@ -143,6 +147,12 @@ class Document {
     bool setOutputSoftDistance(std::uint32_t system, std::uint32_t output, float distance);
     bool setOutputMetallic(std::uint32_t system, std::uint32_t output, float metallic);
     bool setOutputRoughness(std::uint32_t system, std::uint32_t output, float roughness);
+    bool setOutputUVMode(std::uint32_t system, std::uint32_t output, UVMode mode);
+    bool setOutputUVScale(std::uint32_t system, std::uint32_t output, Vec2 scale);
+    bool setOutputUVBias(std::uint32_t system, std::uint32_t output, Vec2 bias);
+    bool setOutputFlipbookSize(std::uint32_t system, std::uint32_t output, Vec2 size);
+    bool setOutputFlipbookBlend(std::uint32_t system, std::uint32_t output, bool enabled);
+    bool setFlipbookClampBlending(std::uint32_t system, bool enabled);
     bool setPropertyNumber(std::string_view property, std::uint32_t component, double value);
     bool setPropertyTexture(std::string_view property, std::string_view path);
     bool setPropertyCurveKey(std::string_view property, std::uint32_t key, float time, float value);

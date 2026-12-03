@@ -33,6 +33,14 @@ class GraphMaterialSystem {
 
     bool hasMaterial(uint32_t materialIndex) const;
     bool hasAnyMaterial() const { return m_enabledCount != 0; }
+    bool hasVirtualTextureMaterials() const;
+    uint32_t applyVirtualTextureFeedback(const uint8_t* pixels, uint16_t width, uint16_t height);
+    uint32_t applyVirtualTextureFeedback(const uint8_t* pixels, const uint8_t* secondaryPixels,
+                                         uint16_t width, uint16_t height);
+    uint32_t applyVirtualTextureFeedback(const uint8_t* pixels, const uint8_t* secondaryPixels,
+                                         const uint8_t* tertiaryPixels, uint16_t width,
+                                         uint16_t height);
+    void flushVirtualTextureFeedback();
     bool isUnlit(uint32_t materialIndex) const;
     uint64_t variantKey(uint32_t materialIndex) const;
     const graph::Asset* asset(uint32_t materialIndex) const;
@@ -49,12 +57,13 @@ class GraphMaterialSystem {
         std::shared_ptr<graph::Asset> asset;
         std::unique_ptr<graph::GraphBinding> binding;
         uint64_t variantKey = 0;
+        uint32_t feedbackId = 0;
     };
 
     std::shared_ptr<graph::Asset> loadAsset(const std::filesystem::path& path, std::string& error);
     std::filesystem::path resolvePath(const asset::Material& material, const RenderScene& scene) const;
     bool configureRuntime(Runtime& runtime, asset::Material& material, const RenderScene& scene,
-                          std::string& error);
+                          std::string& error, uint32_t feedbackId = 0);
     void destroyRuntime(Runtime& runtime);
 
     gfx::ResourceManager* m_resources = nullptr;

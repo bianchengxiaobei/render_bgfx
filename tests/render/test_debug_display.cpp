@@ -18,7 +18,7 @@ TEST_CASE("debug display settings default to lit rendering") {
 }
 
 TEST_CASE("debug display mode table is stable") {
-    REQUIRE(debugDisplayModeCount() == 34);
+    REQUIRE(debugDisplayModeCount() == 39);
     CHECK(debugDisplayModeAt(0) == DebugDisplayMode::None);
     CHECK(debugDisplayModeAt(1) == DebugDisplayMode::LightData);
     CHECK(debugDisplayModeAt(2) == DebugDisplayMode::Normal);
@@ -53,6 +53,11 @@ TEST_CASE("debug display mode table is stable") {
     CHECK(debugDisplayModeAt(31) == DebugDisplayMode::ShadowCascade);
     CHECK(debugDisplayModeAt(32) == DebugDisplayMode::ShadowFilter);
     CHECK(debugDisplayModeAt(33) == DebugDisplayMode::Lightmap);
+    CHECK(debugDisplayModeAt(34) == DebugDisplayMode::ReflectionProbe);
+    CHECK(debugDisplayModeAt(35) == DebugDisplayMode::VolumetricFog);
+    CHECK(debugDisplayModeAt(36) == DebugDisplayMode::VolumetricFogDensity);
+    CHECK(debugDisplayModeAt(37) == DebugDisplayMode::VolumetricFogExtinction);
+    CHECK(debugDisplayModeAt(38) == DebugDisplayMode::VolumetricFogLightCount);
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::None)) == "Off");
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::LightData)) == "Light Data Texture");
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::Normal)) == "Normal Buffer");
@@ -94,5 +99,15 @@ TEST_CASE("debug display mode table is stable") {
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ShadowCascade)) == "Shadow Cascade");
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ShadowFilter)) == "Shadow Filter");
     CHECK(std::string(debugDisplayModeName(DebugDisplayMode::Lightmap)) == "Baked Lightmap");
+    CHECK(std::string(debugDisplayModeName(DebugDisplayMode::ReflectionProbe)) ==
+          "Reflection Probe (Selection / Weights / Projection)");
+    CHECK(std::string(debugDisplayModeName(DebugDisplayMode::VolumetricFog)) ==
+          "Volumetric Fog VBuffer Lighting");
+    CHECK(std::string(debugDisplayModeName(DebugDisplayMode::VolumetricFogDensity)) ==
+          "Volumetric Fog VBuffer Density");
+    CHECK(std::string(debugDisplayModeName(DebugDisplayMode::VolumetricFogExtinction)) ==
+          "Volumetric Fog VBuffer Extinction");
+    CHECK(std::string(debugDisplayModeName(DebugDisplayMode::VolumetricFogLightCount)) ==
+          "Volumetric Fog VBuffer Light Count");
     CHECK(debugDisplayModeAt(999) == DebugDisplayMode::None);
 }

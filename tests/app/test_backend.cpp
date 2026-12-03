@@ -52,6 +52,7 @@ TEST_CASE("parseCommandLine uses defaults") {
     CHECK_FALSE(result.options.ssgiTemporal.has_value());
     CHECK_FALSE(result.options.decals.has_value());
     CHECK_FALSE(result.options.reflectionProbes.has_value());
+    CHECK_FALSE(result.options.water.has_value());
     CHECK_FALSE(result.options.vfx.has_value());
     CHECK_FALSE(result.options.vfxTest);
     CHECK(result.options.assetTestPath.empty());
@@ -467,7 +468,29 @@ TEST_CASE("parseCommandLine parses M1.10 debug views") {
     CHECK(parse("--debug-view=decals").options.debugDisplayMode == render::DebugDisplayMode::Decals);
     REQUIRE(parse("--debug-view=decals").options.decals.has_value());
     CHECK(*parse("--debug-view=decals").options.decals);
+    CHECK(parse("--debug-view=reflection-probe").options.debugDisplayMode ==
+          render::DebugDisplayMode::ReflectionProbe);
+    CHECK(parse("--debug-view=probe").options.debugDisplayMode ==
+          render::DebugDisplayMode::ReflectionProbe);
+    CHECK(parse("--debug-view=volumetric-fog").options.debugDisplayMode ==
+          render::DebugDisplayMode::VolumetricFog);
+    CHECK(parse("--debug-view=volumetric-fog-density").options.debugDisplayMode ==
+          render::DebugDisplayMode::VolumetricFogDensity);
+    CHECK(parse("--debug-view=vbuffer-extinction").options.debugDisplayMode ==
+          render::DebugDisplayMode::VolumetricFogExtinction);
+    CHECK(parse("--debug-view=fog-vbuffer-light-count").options.debugDisplayMode ==
+          render::DebugDisplayMode::VolumetricFogLightCount);
     CHECK_FALSE(parse("--debug-view=clusterbogus").ok);
+}
+
+TEST_CASE("parseCommandLine parses --dump-probes") {
+    const char* argv[] = {"hbg", "--dump-probes"};
+    const CommandLineResult result = parseCommandLine(2, argv);
+    REQUIRE(result.ok);
+    CHECK(result.options.dumpProbes);
+
+    const char* defaults[] = {"hbg"};
+    CHECK_FALSE(parseCommandLine(1, defaults).options.dumpProbes);
 }
 
 TEST_CASE("parseCommandLine parses light-cluster debug slice") {
@@ -597,6 +620,46 @@ TEST_CASE("parseCommandLine parses transparent backface switches") {
     CHECK_FALSE(*lastWinsResult.options.transparentBackface);
 }
 
+TEST_CASE("parseCommandLine parses distortion switches") {
+    const char* enabled[] = {"hbg", "--distortion"};
+    const CommandLineResult enabledResult = parseCommandLine(2, enabled);
+    REQUIRE(enabledResult.ok);
+    REQUIRE(enabledResult.options.distortion.has_value());
+    CHECK(*enabledResult.options.distortion);
+
+    const char* disabled[] = {"hbg", "--no-distortion"};
+    const CommandLineResult disabledResult = parseCommandLine(2, disabled);
+    REQUIRE(disabledResult.ok);
+    REQUIRE(disabledResult.options.distortion.has_value());
+    CHECK_FALSE(*disabledResult.options.distortion);
+
+    const char* lastWins[] = {"hbg", "--distortion", "--no-distortion"};
+    const CommandLineResult lastWinsResult = parseCommandLine(3, lastWins);
+    REQUIRE(lastWinsResult.ok);
+    REQUIRE(lastWinsResult.options.distortion.has_value());
+    CHECK_FALSE(*lastWinsResult.options.distortion);
+}
+
+TEST_CASE("parseCommandLine parses rough distortion switches") {
+    const char* enabled[] = {"hbg", "--rough-distortion"};
+    const CommandLineResult enabledResult = parseCommandLine(2, enabled);
+    REQUIRE(enabledResult.ok);
+    REQUIRE(enabledResult.options.roughDistortion.has_value());
+    CHECK(*enabledResult.options.roughDistortion);
+
+    const char* disabled[] = {"hbg", "--no-rough-distortion"};
+    const CommandLineResult disabledResult = parseCommandLine(2, disabled);
+    REQUIRE(disabledResult.ok);
+    REQUIRE(disabledResult.options.roughDistortion.has_value());
+    CHECK_FALSE(*disabledResult.options.roughDistortion);
+
+    const char* lastWins[] = {"hbg", "--rough-distortion", "--no-rough-distortion"};
+    const CommandLineResult lastWinsResult = parseCommandLine(3, lastWins);
+    REQUIRE(lastWinsResult.ok);
+    REQUIRE(lastWinsResult.options.roughDistortion.has_value());
+    CHECK_FALSE(*lastWinsResult.options.roughDistortion);
+}
+
 TEST_CASE("parseCommandLine parses transparent prepass switches") {
     const char* enabled[] = {"hbg", "--transparent-prepass"};
     const CommandLineResult enabledResult = parseCommandLine(2, enabled);
@@ -637,6 +700,27 @@ TEST_CASE("parseCommandLine parses transparent refraction switches") {
     CHECK_FALSE(*lastWinsResult.options.transparentRefraction);
 }
 
+TEST_CASE("parseCommandLine parses per-pixel refraction sorting switches") {
+    const char* enabled[] = {"hbg", "--per-pixel-refraction-sorting"};
+    const CommandLineResult enabledResult = parseCommandLine(2, enabled);
+    REQUIRE(enabledResult.ok);
+    REQUIRE(enabledResult.options.perPixelRefractionSorting.has_value());
+    CHECK(*enabledResult.options.perPixelRefractionSorting);
+
+    const char* disabled[] = {"hbg", "--no-per-pixel-refraction-sorting"};
+    const CommandLineResult disabledResult = parseCommandLine(2, disabled);
+    REQUIRE(disabledResult.ok);
+    REQUIRE(disabledResult.options.perPixelRefractionSorting.has_value());
+    CHECK_FALSE(*disabledResult.options.perPixelRefractionSorting);
+
+    const char* lastWins[] = {"hbg", "--per-pixel-refraction-sorting",
+                              "--no-per-pixel-refraction-sorting"};
+    const CommandLineResult lastWinsResult = parseCommandLine(3, lastWins);
+    REQUIRE(lastWinsResult.ok);
+    REQUIRE(lastWinsResult.options.perPixelRefractionSorting.has_value());
+    CHECK_FALSE(*lastWinsResult.options.perPixelRefractionSorting);
+}
+
 TEST_CASE("parseCommandLine parses refraction depth rejection switches") {
     const char* enabled[] = {"hbg", "--refraction-depth-rejection"};
     const CommandLineResult enabledResult = parseCommandLine(2, enabled);
@@ -675,6 +759,47 @@ TEST_CASE("parseCommandLine parses refraction roughness switches") {
     REQUIRE(lastWinsResult.ok);
     REQUIRE(lastWinsResult.options.refractionRoughness.has_value());
     CHECK_FALSE(*lastWinsResult.options.refractionRoughness);
+}
+
+TEST_CASE("parseCommandLine parses refraction proxy raycast switches") {
+    const char* enabled[] = {"hbg", "--refraction-proxy-raycast"};
+    const CommandLineResult enabledResult = parseCommandLine(2, enabled);
+    REQUIRE(enabledResult.ok);
+    REQUIRE(enabledResult.options.refractionProxyRaycast.has_value());
+    CHECK(*enabledResult.options.refractionProxyRaycast);
+
+    const char* disabled[] = {"hbg", "--no-refraction-proxy-raycast"};
+    const CommandLineResult disabledResult = parseCommandLine(2, disabled);
+    REQUIRE(disabledResult.ok);
+    REQUIRE(disabledResult.options.refractionProxyRaycast.has_value());
+    CHECK_FALSE(*disabledResult.options.refractionProxyRaycast);
+
+    const char* lastWins[] = {"hbg", "--refraction-proxy-raycast",
+                              "--no-refraction-proxy-raycast"};
+    const CommandLineResult lastWinsResult = parseCommandLine(3, lastWins);
+    REQUIRE(lastWinsResult.ok);
+    REQUIRE(lastWinsResult.options.refractionProxyRaycast.has_value());
+    CHECK_FALSE(*lastWinsResult.options.refractionProxyRaycast);
+}
+
+TEST_CASE("parseCommandLine parses water switches") {
+    const char* enabled[] = {"hbg", "--water"};
+    const CommandLineResult enabledResult = parseCommandLine(2, enabled);
+    REQUIRE(enabledResult.ok);
+    REQUIRE(enabledResult.options.water.has_value());
+    CHECK(*enabledResult.options.water);
+
+    const char* disabled[] = {"hbg", "--no-water"};
+    const CommandLineResult disabledResult = parseCommandLine(2, disabled);
+    REQUIRE(disabledResult.ok);
+    REQUIRE(disabledResult.options.water.has_value());
+    CHECK_FALSE(*disabledResult.options.water);
+
+    const char* lastWins[] = {"hbg", "--water", "--no-water"};
+    const CommandLineResult lastWinsResult = parseCommandLine(3, lastWins);
+    REQUIRE(lastWinsResult.ok);
+    REQUIRE(lastWinsResult.options.water.has_value());
+    CHECK_FALSE(*lastWinsResult.options.water);
 }
 
 TEST_CASE("parseCommandLine parses light-list capacity") {
@@ -869,6 +994,34 @@ TEST_CASE("parseCommandLine parses reflection probe switches") {
         REQUIRE(result.ok);
         REQUIRE(result.options.reflectionProbes.has_value());
         CHECK_FALSE(*result.options.reflectionProbes);
+    }
+    {
+        const char* argv[] = {"hbg", "--probe-capture"};
+        const CommandLineResult result = parseCommandLine(2, argv);
+        REQUIRE(result.ok);
+        REQUIRE(result.options.probeCapture.has_value());
+        CHECK(*result.options.probeCapture);
+    }
+    {
+        const char* argv[] = {"hbg", "--no-probe-capture"};
+        const CommandLineResult result = parseCommandLine(2, argv);
+        REQUIRE(result.ok);
+        REQUIRE(result.options.probeCapture.has_value());
+        CHECK_FALSE(*result.options.probeCapture);
+    }
+    {
+        const char* argv[] = {"hbg", "--probe-gpu-convolve"};
+        const CommandLineResult result = parseCommandLine(2, argv);
+        REQUIRE(result.ok);
+        REQUIRE(result.options.probeGpuConvolve.has_value());
+        CHECK(*result.options.probeGpuConvolve);
+    }
+    {
+        const char* argv[] = {"hbg", "--no-probe-gpu-convolve"};
+        const CommandLineResult result = parseCommandLine(2, argv);
+        REQUIRE(result.ok);
+        REQUIRE(result.options.probeGpuConvolve.has_value());
+        CHECK_FALSE(*result.options.probeGpuConvolve);
     }
 }
 
@@ -1233,6 +1386,69 @@ TEST_CASE("parseCommandLine parses volumetric fog options") {
     CHECK_FALSE(parseCommandLine(2, tooFewSteps).ok);
     const char* invalidAnisotropy[] = {"hbg", "--fog-anisotropy=2"};
     CHECK_FALSE(parseCommandLine(2, invalidAnisotropy).ok);
+}
+
+TEST_CASE("parseCommandLine parses volumetric fog vbuffer options") {
+    const char* argv[] = {"hbg",
+                          "--fog-vbuffer",
+                          "--fog-vbuffer-resolution=96x54x32",
+                          "--fog-vbuffer-depth=log",
+                          "--fog-vbuffer-depth-extent=40",
+                          "--fog-vbuffer-max-lights=6",
+                          "--no-fog-vbuffer-filtering",
+                          "--no-fog-vbuffer-temporal",
+                          "--fog-vbuffer-history-weight=0.6",
+                          "--no-fog-vbuffer-multiple-scattering",
+                          "--no-fog-vbuffer-fallback-screen-space",
+                          "--fog-vbuffer-budget-mb=32"};
+    const CommandLineResult result = parseCommandLine(12, argv);
+    REQUIRE(result.ok);
+    REQUIRE(result.options.volumetricFogOverrides.vBuffer.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBuffer);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferWidth.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBufferWidth == 96u);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferHeight.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBufferHeight == 54u);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferDepth.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBufferDepth == 32u);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferDepthDistribution.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBufferDepthDistribution ==
+          render::VBufferDepthDistribution::Log);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferDepthExtent.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBufferDepthExtent == doctest::Approx(40.0f));
+    REQUIRE(result.options.volumetricFogOverrides.vBufferMaxLights.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBufferMaxLights == 6u);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferFiltering.has_value());
+    CHECK_FALSE(*result.options.volumetricFogOverrides.vBufferFiltering);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferTemporal.has_value());
+    CHECK_FALSE(*result.options.volumetricFogOverrides.vBufferTemporal);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferHistoryWeight.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBufferHistoryWeight == doctest::Approx(0.6f));
+    REQUIRE(result.options.volumetricFogOverrides.vBufferMultipleScattering.has_value());
+    CHECK_FALSE(*result.options.volumetricFogOverrides.vBufferMultipleScattering);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferFallbackScreenSpace.has_value());
+    CHECK_FALSE(*result.options.volumetricFogOverrides.vBufferFallbackScreenSpace);
+    REQUIRE(result.options.volumetricFogOverrides.vBufferBudgetMB.has_value());
+    CHECK(*result.options.volumetricFogOverrides.vBufferBudgetMB == doctest::Approx(32.0f));
+
+    const char* invalidResolution[] = {"hbg", "--fog-vbuffer-resolution=96x54"};
+    CHECK_FALSE(parseCommandLine(2, invalidResolution).ok);
+    const char* invalidDepth[] = {"hbg", "--fog-vbuffer-depth=linear"};
+    CHECK_FALSE(parseCommandLine(2, invalidDepth).ok);
+    const char* invalidLights[] = {"hbg", "--fog-vbuffer-max-lights=33"};
+    CHECK_FALSE(parseCommandLine(2, invalidLights).ok);
+    const char* invalidBudget[] = {"hbg", "--fog-vbuffer-budget-mb=4"};
+    CHECK_FALSE(parseCommandLine(2, invalidBudget).ok);
+    const char* disabledVBuffer[] = {"hbg", "--no-fog-vbuffer"};
+    const CommandLineResult disabledVBufferResult = parseCommandLine(2, disabledVBuffer);
+    REQUIRE(disabledVBufferResult.ok);
+    REQUIRE(disabledVBufferResult.options.volumetricFogOverrides.vBuffer.has_value());
+    CHECK_FALSE(*disabledVBufferResult.options.volumetricFogOverrides.vBuffer);
+
+    const char* debugReadback[] = {"hbg", "--fog-vbuffer-debug-readback"};
+    const CommandLineResult debugReadbackResult = parseCommandLine(2, debugReadback);
+    REQUIRE(debugReadbackResult.ok);
+    CHECK(debugReadbackResult.options.fogVBufferDebugReadback);
 }
 
 TEST_CASE("parseCommandLine parses low-resolution temporal fog options") {

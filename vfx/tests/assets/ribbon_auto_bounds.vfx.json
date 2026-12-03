@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "name": "RibbonAutoBounds",
+  "systems": [
+    {
+      "name": "RibbonAutoBounds",
+      "capacity": 64,
+      "space": "world",
+      "bounds": {"mode": "automatic"},
+      "spawner": {
+        "rate": 0,
+        "bursts": [{"time": 0.0, "count": 64}]
+      },
+      "init": {
+        "blocks": [
+          {"type": "set_position_box", "center": [0, 0, 0], "size": [0, 0, 0]},
+          {"type": "set_velocity_direction", "direction": [0, 0, 0], "speed": 0.0},
+          {"type": "set_color", "color": [1, 1, 1]},
+          {"type": "set_alpha", "alpha": 1.0},
+          {"type": "set_size", "size": 2.0},
+          {"type": "set_scale", "scale": [1.0, 1.0, 1.0]},
+          {"type": "set_lifetime", "lifetime": 5.0}
+        ]
+      },
+      "update": {
+        "blocks": [
+          {"type": "integrate"},
+          {"type": "age"},
+          {"type": "reap"}
+        ]
+      },
+      "outputs": [
+        {"type": "ribbon", "lit": false, "blend": "alpha", "texture": ""}
+      ]
+    }
+  ]
+}

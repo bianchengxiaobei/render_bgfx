@@ -39,6 +39,10 @@ MaterialKey makeMaterialKey(const Material& material) {
     key.features = material.features;
     key.doubleSided = material.doubleSided;
     key.transparentBackface = material.transparentBackface;
+    key.distortionEnabled = material.distortionEnabled;
+    key.distortionOnly = material.distortionOnly;
+    key.distortionDepthTest = material.distortionDepthTest;
+    key.distortionBlendMode = material.distortionBlendMode;
     key.renderQueue = material.renderQueue;
     key.baseColorFactor = material.baseColorFactor;
     key.metallic = material.metallic;
@@ -60,6 +64,14 @@ MaterialKey makeMaterialKey(const Material& material) {
     key.anisotropy = material.anisotropy;
     key.anisotropyRotation = material.anisotropyRotation;
     key.subsurfaceMask = material.subsurfaceMask;
+    key.distortionScale = material.distortionScale;
+    key.distortionVectorScale = material.distortionVectorScale;
+    key.distortionVectorBias = material.distortionVectorBias;
+    key.distortionBlurScale = material.distortionBlurScale;
+    key.distortionBlurRemapMin = material.distortionBlurRemapMin;
+    key.distortionBlurRemapMax = material.distortionBlurRemapMax;
+    key.distortionImage = material.distortionTexture.imageIndex;
+    key.distortionUv = material.distortionTexture.uvSet;
     key.baseColorImage = material.baseColorTexture.imageIndex;
     key.baseColorUv = material.baseColorTexture.uvSet;
     key.metallicRoughnessImage = material.metallicRoughnessTexture.imageIndex;
@@ -75,6 +87,7 @@ MaterialKey makeMaterialKey(const Material& material) {
     key.normalSampler = samplerStateKey(material.normalTexture.sampler);
     key.occlusionSampler = samplerStateKey(material.occlusionTexture.sampler);
     key.emissiveSampler = samplerStateKey(material.emissiveTexture.sampler);
+    key.distortionSampler = samplerStateKey(material.distortionTexture.sampler);
     return key;
 }
 
@@ -85,6 +98,10 @@ std::size_t MaterialKeyHash::operator()(const MaterialKey& key) const {
     hashCombine(seed, key.features);
     hashCombine(seed, key.doubleSided);
     hashCombine(seed, key.transparentBackface);
+    hashCombine(seed, key.distortionEnabled);
+    hashCombine(seed, key.distortionOnly);
+    hashCombine(seed, key.distortionDepthTest);
+    hashCombine(seed, key.distortionBlendMode);
     hashCombine(seed, key.renderQueue);
     hashCombine(seed, key.baseColorFactor);
     hashCombine(seed, key.metallic);
@@ -106,6 +123,14 @@ std::size_t MaterialKeyHash::operator()(const MaterialKey& key) const {
     hashCombine(seed, key.anisotropy);
     hashCombine(seed, key.anisotropyRotation);
     hashCombine(seed, key.subsurfaceMask);
+    hashCombine(seed, key.distortionScale);
+    hashCombine(seed, key.distortionVectorScale);
+    hashCombine(seed, key.distortionVectorBias);
+    hashCombine(seed, key.distortionBlurScale);
+    hashCombine(seed, key.distortionBlurRemapMin);
+    hashCombine(seed, key.distortionBlurRemapMax);
+    hashCombine(seed, key.distortionImage);
+    hashCombine(seed, key.distortionUv);
     hashCombine(seed, key.baseColorImage);
     hashCombine(seed, key.baseColorUv);
     hashCombine(seed, key.metallicRoughnessImage);
@@ -121,6 +146,7 @@ std::size_t MaterialKeyHash::operator()(const MaterialKey& key) const {
     hashCombine(seed, key.normalSampler);
     hashCombine(seed, key.occlusionSampler);
     hashCombine(seed, key.emissiveSampler);
+    hashCombine(seed, key.distortionSampler);
     return seed;
 }
 

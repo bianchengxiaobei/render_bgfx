@@ -76,32 +76,144 @@ bool probeContainsWorld(const ReflectionProbe& probe, const Vec3& worldPosition)
     return probeInfluenceWeight(probe, worldPosition) > 0.0f;
 }
 
+float probeFadeWeight(const ReflectionProbe& probe, const Vec3& cameraPosition) {
+    const float weight = std::max(probe.weight, 0.0f);
+    const float fadeDistance = std::max(probe.fadeDistance, 0.0f);
+    if (fadeDistance <= 0.0f) {
+        return weight;
+    }
+
+    // HDUtils.GetScaleAndBiasForLinearDistanceFade: fade starts at 90% of fadeDistance.
+    const float distanceToCamera = length(cameraPosition - probe.position);
+    const float distanceFadeNear = 0.9f * fadeDistance;
+    const float denominator = std::max(fadeDistance - distanceFadeNear, 1.0e-6f);
+    const float scale = 1.0f / denominator;
+    const float bias = -distanceFadeNear / denominator;
+    return (1.0f - std::clamp(distanceToCamera * scale + bias, 0.0f, 1.0f)) * weight;
+}
+
+void sanitizeReflectionProbe(ReflectionProbe& probe) {
+    probe.importance = std::clamp(probe.importance, 0, 32767);
+    probe.weight = std::max(probe.weight, 0.0f);
+    probe.fadeDistance = std::max(probe.fadeDistance, 0.0f);
+    probe.blendDistance = std::max(probe.blendDistance, 0.0f);
+    probe.intensity = std::max(probe.intensity, 0.0f);
+    probe.boxExtents = Vec3(std::max(std::abs(probe.boxExtents.x), kMinimumExtent),
+                            std::max(std::abs(probe.boxExtents.y), kMinimumExtent),
+                            std::max(std::abs(probe.boxExtents.z), kMinimumExtent));
+}
+
 std::array<int, kMaxActiveReflectionProbes>
 selectReflectionProbes(const std::vector<ReflectionProbe>& probes, const Vec3& cameraPosition) {
-    std::array<int, kMaxActiveReflectionProbes> selected{-1, -1};
-    std::vector<std::pair<float, int>> candidates;
+    std::array<int, kMaxActiveReflectionProbes> selected;
+    selected.fill(-1);
+    struct Candidate {
+        int importance = 0;
+        float distanceSqr = 0.0f;
+        int index = -1;
+    };
+    std::vector<Candidate> candidates;
     candidates.reserve(std::min(probes.size(), kMaxReflectionProbes));
 
     for (std::size_t index = 0; index < probes.size() && index < kMaxReflectionProbes; ++index) {
         const ReflectionProbe& probe = probes[index];
-        if (!probe.enabled || probe.image < 0 || !probeContainsWorld(probe, cameraPosition)) {
+        if (!probe.enabled || probe.image < 0 || !probeContainsWorld(probe, cameraPosition) ||
+            probeFadeWeight(probe, cameraPosition) <= 0.0f) {
             continue;
         }
         const Vec3 local = transformPoint(probeWorldToProbe(probe), cameraPosition);
-        candidates.emplace_back(dot(local, local), static_cast<int>(index));
+        candidates.push_back({probe.importance, dot(local, local), static_cast<int>(index)});
     }
 
-    std::sort(candidates.begin(), candidates.end(), [](const auto& lhs, const auto& rhs) {
-        if (lhs.first != rhs.first) {
-            return lhs.first < rhs.first;
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& lhs, const Candidate& rhs) {
+        if (lhs.importance != rhs.importance) {
+            return lhs.importance > rhs.importance;
         }
-        return lhs.second < rhs.second;
+        if (lhs.distanceSqr != rhs.distanceSqr) {
+            return lhs.distanceSqr < rhs.distanceSqr;
+        }
+        return lhs.index < rhs.index;
     });
 
     for (std::size_t index = 0; index < candidates.size() && index < selected.size(); ++index) {
-        selected[index] = candidates[index].second;
+        selected[index] = candidates[index].index;
     }
     return selected;
+}
+
+
+std::vector<int> selectResidentProbes(const std::vector<ReflectionProbe>& probes,
+                                      const Vec3* cameraPosition, std::size_t limit) {
+    struct Candidate {
+        int importance = 0;
+        float distanceSqr = 0.0f;
+        int index = -1;
+    };
+    std::vector<Candidate> candidates;
+    candidates.reserve(std::min(probes.size(), kMaxReflectionProbes));
+    for (std::size_t index = 0; index < probes.size() && index < kMaxReflectionProbes; ++index) {
+        const ReflectionProbe& probe = probes[index];
+        if (!probe.enabled || probe.image < 0 || probe.weight <= 0.0f) {
+            continue;
+        }
+        float distanceSqr = 0.0f;
+        if (cameraPosition != nullptr) {
+            if (!probeContainsWorld(probe, *cameraPosition) ||
+                probeFadeWeight(probe, *cameraPosition) <= 0.0f) {
+                continue;
+            }
+            const Vec3 local = transformPoint(probeWorldToProbe(probe), *cameraPosition);
+            distanceSqr = dot(local, local);
+        }
+        candidates.push_back({probe.importance, distanceSqr, static_cast<int>(index)});
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& lhs, const Candidate& rhs) {
+        if (lhs.importance != rhs.importance) {
+            return lhs.importance > rhs.importance;
+        }
+        if (lhs.distanceSqr != rhs.distanceSqr) {
+            return lhs.distanceSqr < rhs.distanceSqr;
+        }
+        return lhs.index < rhs.index;
+    });
+    std::vector<int> selected;
+    const std::size_t count = std::min(limit, candidates.size());
+    selected.reserve(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        selected.push_back(candidates[index].index);
+    }
+    return selected;
+}
+Vec3 probeCaptureFaceForward(std::size_t face) {
+    switch (face) {
+    case 0:
+        return Vec3(1.0f, 0.0f, 0.0f);
+    case 1:
+        return Vec3(-1.0f, 0.0f, 0.0f);
+    case 2:
+        return Vec3(0.0f, 1.0f, 0.0f);
+    case 3:
+        return Vec3(0.0f, -1.0f, 0.0f);
+    case 4:
+        return Vec3(0.0f, 0.0f, 1.0f);
+    default:
+        return Vec3(0.0f, 0.0f, -1.0f);
+    }
+}
+
+Vec3 probeCaptureFaceUp(std::size_t face) {
+    if (face == 2) {
+        return Vec3(0.0f, 0.0f, 1.0f);
+    }
+    if (face == 3) {
+        return Vec3(0.0f, 0.0f, -1.0f);
+    }
+    return Vec3(0.0f, -1.0f, 0.0f);
+}
+
+Mat4 probeCaptureFaceWorld(std::size_t face, const Vec3& position) {
+    const Vec3 forward = probeCaptureFaceForward(face);
+    return inverse(lookAtRH(position, position + forward, probeCaptureFaceUp(face)));
 }
 
 } // namespace hbg::render

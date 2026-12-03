@@ -106,6 +106,10 @@ uint32_t bindlessWrapCode(asset::TextureWrap wrap) {
     return static_cast<uint32_t>(wrap) & 3u;
 }
 
+std::uint64_t idAt(const std::vector<std::uint64_t>& ids, const std::size_t index) {
+    return index < ids.size() ? ids[index] : static_cast<std::uint64_t>(index) + 1;
+}
+
 } // namespace
 
 bool MaterialSamplers::init(gfx::ResourceManager& resources) {
@@ -114,8 +118,9 @@ bool MaterialSamplers::init(gfx::ResourceManager& resources) {
     normalMap = createSampler(resources, "s_normalMap");
     occlusionMap = createSampler(resources, "s_occlusionMap");
     emissiveMap = createSampler(resources, "s_emissiveMap");
+    distortionMap = createSampler(resources, "s_distortionMap");
     return baseColorMap.valid() && metallicRoughnessMap.valid() && normalMap.valid() &&
-           occlusionMap.valid() && emissiveMap.valid();
+           occlusionMap.valid() && emissiveMap.valid() && distortionMap.valid();
 }
 
 void MaterialSamplers::shutdown(gfx::ResourceManager& resources) {
@@ -134,11 +139,15 @@ void MaterialSamplers::shutdown(gfx::ResourceManager& resources) {
     if (emissiveMap.valid()) {
         resources.destroyUniform(emissiveMap);
     }
+    if (distortionMap.valid()) {
+        resources.destroyUniform(distortionMap);
+    }
     baseColorMap = {};
     metallicRoughnessMap = {};
     normalMap = {};
     occlusionMap = {};
     emissiveMap = {};
+    distortionMap = {};
 }
 
 bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& scene) {
@@ -156,107 +165,254 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
         return false;
     }
 
-    const gfx::VertexLayout layout = meshLayout();
     m_meshes.reserve(scene.meshes.size());
-    for (const asset::Mesh& mesh : scene.meshes) {
+    m_meshIds.reserve(scene.meshes.size());
+    for (std::size_t index = 0; index < scene.meshes.size(); ++index) {
         GpuMesh gpuMesh;
-        if (!mesh.vertices.empty()) {
-            gpuMesh.dynamicVertex = !mesh.morphTargets.empty() || !mesh.skinVertices.empty();
-            std::vector<asset::MeshVertex> initialVertices = mesh.vertices;
-            for (asset::MeshVertex& vertex : initialVertices) {
-                vertex.previousPosition = vertex.position;
-            }
-            gfx::BufferDesc vertexDesc;
-            vertexDesc.type = gpuMesh.dynamicVertex ? gfx::BufferType::DynamicVertex : gfx::BufferType::Vertex;
-            vertexDesc.data = initialVertices.data();
-            vertexDesc.size = static_cast<uint32_t>(initialVertices.size() * sizeof(asset::MeshVertex));
-            vertexDesc.count = static_cast<uint32_t>(initialVertices.size());
-            vertexDesc.layout = &layout;
-            vertexDesc.name = mesh.name + ".vb";
-            gpuMesh.cpuVertexBuffer = resources.createBuffer(vertexDesc);
-            gpuMesh.vertexBuffer = gpuMesh.cpuVertexBuffer;
-
-            if (mesh.skinVertices.size() == mesh.vertices.size() && mesh.morphTargets.empty()) {
-                std::vector<uint32_t> skinInfo;
-                skinInfo.reserve(mesh.vertices.size() * 2u);
-                for (const asset::SkinVertex& skin : mesh.skinVertices) {
-                    skinInfo.push_back(skin.influenceOffset);
-                    skinInfo.push_back(skin.influenceCount);
-                }
-
-                std::vector<uint32_t> skinInfluences;
-                skinInfluences.reserve(mesh.skinInfluences.size() * 2u);
-                for (const asset::SkinInfluence& influence : mesh.skinInfluences) {
-                    uint32_t weightBits = 0;
-                    std::memcpy(&weightBits, &influence.weight, sizeof(weightBits));
-                    skinInfluences.push_back(static_cast<uint32_t>(influence.joint));
-                    skinInfluences.push_back(weightBits);
-                }
-
-                gfx::BufferDesc baseDesc;
-                baseDesc.type = gfx::BufferType::StorageVertex;
-                baseDesc.data = initialVertices.data();
-                baseDesc.size = static_cast<uint32_t>(initialVertices.size() * sizeof(asset::MeshVertex));
-                baseDesc.count = static_cast<uint32_t>(initialVertices.size());
-                baseDesc.layout = &layout;
-                baseDesc.flags = BGFX_BUFFER_COMPUTE_READ;
-                baseDesc.name = mesh.name + ".skinBase.vb";
-                gpuMesh.skinBaseBuffer = resources.createBuffer(baseDesc);
-
-                gfx::BufferDesc infoDesc;
-                infoDesc.type = gfx::BufferType::Storage;
-                infoDesc.data = skinInfo.data();
-                infoDesc.size = static_cast<uint32_t>(skinInfo.size() * sizeof(uint32_t));
-                infoDesc.count = static_cast<uint32_t>(skinInfo.size());
-                infoDesc.flags = BGFX_BUFFER_COMPUTE_READ;
-                infoDesc.name = mesh.name + ".skinInfo";
-                gpuMesh.skinInfoBuffer = resources.createBuffer(infoDesc);
-
-                gfx::BufferDesc influenceDesc;
-                influenceDesc.type = gfx::BufferType::Storage;
-                influenceDesc.data = skinInfluences.data();
-                influenceDesc.size = static_cast<uint32_t>(skinInfluences.size() * sizeof(uint32_t));
-                influenceDesc.count = static_cast<uint32_t>(skinInfluences.size());
-                influenceDesc.flags = BGFX_BUFFER_COMPUTE_READ;
-                influenceDesc.name = mesh.name + ".skinInfluences";
-                gpuMesh.skinInfluenceBuffer = resources.createBuffer(influenceDesc);
-
-                gfx::BufferDesc outputDesc;
-                outputDesc.type = gfx::BufferType::StorageVertex;
-                outputDesc.count = static_cast<uint32_t>(mesh.vertices.size());
-                outputDesc.layout = &layout;
-                outputDesc.flags = BGFX_BUFFER_COMPUTE_WRITE;
-                outputDesc.name = mesh.name + ".skinOutput.vb";
-                gpuMesh.skinOutputBuffer = resources.createBuffer(outputDesc);
-
-                gpuMesh.gpuSkinCapable = gpuMesh.skinBaseBuffer.valid() && gpuMesh.skinInfoBuffer.valid() &&
-                                          gpuMesh.skinInfluenceBuffer.valid() && gpuMesh.skinOutputBuffer.valid();
-                if (!gpuMesh.gpuSkinCapable) {
-                    HBG_LOGW("material system: GPU skin buffers unavailable for mesh '{}'", mesh.name);
-                }
-            }
-        }
-        if (!mesh.indices.empty()) {
-            gfx::BufferDesc indexDesc;
-            indexDesc.type = gfx::BufferType::Index;
-            indexDesc.data = mesh.indices.data();
-            indexDesc.size = static_cast<uint32_t>(mesh.indices.size() * sizeof(uint32_t));
-            indexDesc.count = static_cast<uint32_t>(mesh.indices.size());
-            indexDesc.flags = BGFX_BUFFER_INDEX32;
-            indexDesc.name = mesh.name + ".ib";
-            gpuMesh.indexBuffer = resources.createBuffer(indexDesc);
-        }
-        if (!gpuMesh.vertexBuffer.valid() || !gpuMesh.indexBuffer.valid()) {
-            HBG_LOGE("material system: failed to create GPU buffers for mesh '{}'", mesh.name);
+        if (!createMesh(resources, scene.meshes[index], gpuMesh)) {
             return false;
         }
         m_meshes.push_back(gpuMesh);
+        m_meshIds.push_back(idAt(scene.meshIds, index));
     }
 
+    if (!buildMaterials(resources, scene)) {
+        return false;
+    }
+
+    m_imageIds.reserve(scene.images.size());
+    m_imageRevisions.assign(scene.images.size(), 0);
+    for (std::size_t index = 0; index < scene.images.size(); ++index) {
+        m_imageIds.push_back(idAt(scene.imageIds, index));
+        if (index < scene.imageRevisions.size()) {
+            m_imageRevisions[index] = scene.imageRevisions[index];
+        }
+    }
+
+    HBG_LOGI("material system: {} meshes, {} materials, {} decals, {} textures, {} packed masks", m_meshes.size(),
+             m_materials.size(), m_decals.size(), m_textureCache.size(), m_packedMaskCache.size());
+    return true;
+}
+
+bool MaterialSystem::createMesh(gfx::ResourceManager& resources, const asset::Mesh& mesh,
+                                GpuMesh& gpuMesh) {
+    gpuMesh = {};
+    const gfx::VertexLayout layout = meshLayout();
+    if (!mesh.vertices.empty()) {
+        gpuMesh.dynamicVertex = !mesh.morphTargets.empty() || !mesh.skinVertices.empty();
+        std::vector<asset::MeshVertex> initialVertices = mesh.vertices;
+        for (asset::MeshVertex& vertex : initialVertices) {
+            vertex.previousPosition = vertex.position;
+        }
+        gfx::BufferDesc vertexDesc;
+        vertexDesc.type =
+            gpuMesh.dynamicVertex ? gfx::BufferType::DynamicVertex : gfx::BufferType::Vertex;
+        vertexDesc.data = initialVertices.data();
+        vertexDesc.size = static_cast<uint32_t>(initialVertices.size() * sizeof(asset::MeshVertex));
+        vertexDesc.count = static_cast<uint32_t>(initialVertices.size());
+        vertexDesc.layout = &layout;
+        vertexDesc.name = mesh.name + ".vb";
+        gpuMesh.cpuVertexBuffer = resources.createBuffer(vertexDesc);
+        gpuMesh.vertexBuffer = gpuMesh.cpuVertexBuffer;
+
+        if (mesh.skinVertices.size() == mesh.vertices.size() && mesh.morphTargets.empty()) {
+            std::vector<uint32_t> skinInfo;
+            skinInfo.reserve(mesh.vertices.size() * 2u);
+            for (const asset::SkinVertex& skin : mesh.skinVertices) {
+                skinInfo.push_back(skin.influenceOffset);
+                skinInfo.push_back(skin.influenceCount);
+            }
+
+            std::vector<uint32_t> skinInfluences;
+            skinInfluences.reserve(mesh.skinInfluences.size() * 2u);
+            for (const asset::SkinInfluence& influence : mesh.skinInfluences) {
+                uint32_t weightBits = 0;
+                std::memcpy(&weightBits, &influence.weight, sizeof(weightBits));
+                skinInfluences.push_back(static_cast<uint32_t>(influence.joint));
+                skinInfluences.push_back(weightBits);
+            }
+
+            gfx::BufferDesc baseDesc;
+            baseDesc.type = gfx::BufferType::StorageVertex;
+            baseDesc.data = initialVertices.data();
+            baseDesc.size = static_cast<uint32_t>(initialVertices.size() * sizeof(asset::MeshVertex));
+            baseDesc.count = static_cast<uint32_t>(initialVertices.size());
+            baseDesc.layout = &layout;
+            baseDesc.flags = BGFX_BUFFER_COMPUTE_READ;
+            baseDesc.name = mesh.name + ".skinBase.vb";
+            gpuMesh.skinBaseBuffer = resources.createBuffer(baseDesc);
+
+            gfx::BufferDesc infoDesc;
+            infoDesc.type = gfx::BufferType::Storage;
+            infoDesc.data = skinInfo.data();
+            infoDesc.size = static_cast<uint32_t>(skinInfo.size() * sizeof(uint32_t));
+            infoDesc.count = static_cast<uint32_t>(skinInfo.size());
+            infoDesc.flags = BGFX_BUFFER_COMPUTE_READ;
+            infoDesc.name = mesh.name + ".skinInfo";
+            gpuMesh.skinInfoBuffer = resources.createBuffer(infoDesc);
+
+            gfx::BufferDesc influenceDesc;
+            influenceDesc.type = gfx::BufferType::Storage;
+            influenceDesc.data = skinInfluences.data();
+            influenceDesc.size = static_cast<uint32_t>(skinInfluences.size() * sizeof(uint32_t));
+            influenceDesc.count = static_cast<uint32_t>(skinInfluences.size());
+            influenceDesc.flags = BGFX_BUFFER_COMPUTE_READ;
+            influenceDesc.name = mesh.name + ".skinInfluences";
+            gpuMesh.skinInfluenceBuffer = resources.createBuffer(influenceDesc);
+
+            gfx::BufferDesc outputDesc;
+            outputDesc.type = gfx::BufferType::StorageVertex;
+            outputDesc.count = static_cast<uint32_t>(mesh.vertices.size());
+            outputDesc.layout = &layout;
+            outputDesc.flags = BGFX_BUFFER_COMPUTE_WRITE;
+            outputDesc.name = mesh.name + ".skinOutput.vb";
+            gpuMesh.skinOutputBuffer = resources.createBuffer(outputDesc);
+
+            gpuMesh.gpuSkinCapable = gpuMesh.skinBaseBuffer.valid() &&
+                                      gpuMesh.skinInfoBuffer.valid() &&
+                                      gpuMesh.skinInfluenceBuffer.valid() &&
+                                      gpuMesh.skinOutputBuffer.valid();
+            if (!gpuMesh.gpuSkinCapable) {
+                HBG_LOGW("material system: GPU skin buffers unavailable for mesh '{}'", mesh.name);
+            }
+        }
+    }
+    if (!mesh.indices.empty()) {
+        gfx::BufferDesc indexDesc;
+        indexDesc.type = gfx::BufferType::Index;
+        indexDesc.data = mesh.indices.data();
+        indexDesc.size = static_cast<uint32_t>(mesh.indices.size() * sizeof(uint32_t));
+        indexDesc.count = static_cast<uint32_t>(mesh.indices.size());
+        indexDesc.flags = BGFX_BUFFER_INDEX32;
+        indexDesc.name = mesh.name + ".ib";
+        gpuMesh.indexBuffer = resources.createBuffer(indexDesc);
+    }
+    if (!gpuMesh.vertexBuffer.valid() || !gpuMesh.indexBuffer.valid()) {
+        HBG_LOGE("material system: failed to create GPU buffers for mesh '{}'", mesh.name);
+        destroyMesh(resources, gpuMesh);
+        return false;
+    }
+    ++m_stats.meshUploads;
+    return true;
+}
+
+void MaterialSystem::destroyMesh(gfx::ResourceManager& resources, GpuMesh& gpuMesh) {
+    const std::array<gfx::BufferHandle, 8> buffers = {
+        gpuMesh.cpuVertexBuffer,     gpuMesh.vertexBuffer,      gpuMesh.indexBuffer,
+        gpuMesh.wireframeIndexBuffer, gpuMesh.skinBaseBuffer,   gpuMesh.skinInfoBuffer,
+        gpuMesh.skinInfluenceBuffer, gpuMesh.skinOutputBuffer,
+    };
+    std::array<gfx::BufferHandle, 8> destroyed{};
+    std::size_t destroyedCount = 0;
+    bool released = false;
+    for (gfx::BufferHandle buffer : buffers) {
+        if (!buffer.valid()) {
+            continue;
+        }
+        bool duplicate = false;
+        for (std::size_t index = 0; index < destroyedCount; ++index) {
+            if (destroyed[index] == buffer) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
+        resources.destroyBuffer(buffer);
+        destroyed[destroyedCount++] = buffer;
+        released = true;
+    }
+    gpuMesh = {};
+    if (released) {
+        ++m_stats.meshReleases;
+    }
+}
+
+void MaterialSystem::releaseBindlessResources(gfx::ResourceManager& resources,
+                                              const bool includeTextures) {
+    if (m_bindlessVertexBuffer.valid()) {
+        resources.destroyBuffer(m_bindlessVertexBuffer);
+    }
+    if (m_bindlessIndexBuffer.valid()) {
+        resources.destroyBuffer(m_bindlessIndexBuffer);
+    }
+    m_bindlessVertexBuffer = {};
+    m_bindlessIndexBuffer = {};
+
+    if (includeTextures) {
+        const std::array<gfx::TextureHandle, 5> textures = {
+            m_bindlessTextures.baseColor, m_bindlessTextures.metallicRoughness,
+            m_bindlessTextures.normal, m_bindlessTextures.occlusion,
+            m_bindlessTextures.emissive,
+        };
+        for (gfx::TextureHandle texture : textures) {
+            if (texture.valid()) {
+                resources.destroyTexture(texture);
+                ++m_stats.textureReleases;
+            }
+        }
+        m_bindlessTextures = {};
+    }
+    m_bindlessAttempted = false;
+}
+
+bool MaterialSystem::syncMeshes(gfx::ResourceManager& resources, const RenderScene& scene) {
+    std::vector<std::uint64_t> newMeshIds;
+    newMeshIds.reserve(scene.meshes.size());
+    for (std::size_t index = 0; index < scene.meshes.size(); ++index) {
+        newMeshIds.push_back(idAt(scene.meshIds, index));
+    }
+    if (newMeshIds == m_meshIds) {
+        return true;
+    }
+
+    std::unordered_map<std::uint64_t, std::size_t> oldMeshById;
+    oldMeshById.reserve(m_meshes.size());
+    for (std::size_t index = 0; index < m_meshes.size(); ++index) {
+        oldMeshById.emplace(idAt(m_meshIds, index), index);
+    }
+
+    std::vector<GpuMesh> newMeshes(newMeshIds.size());
+    std::vector<std::uint8_t> oldMeshUsed(m_meshes.size(), 0);
+    std::vector<std::uint8_t> createdMeshes(newMeshIds.size(), 0);
+    for (std::size_t index = 0; index < newMeshIds.size(); ++index) {
+        const auto old = oldMeshById.find(newMeshIds[index]);
+        if (old != oldMeshById.end() && oldMeshUsed[old->second] == 0) {
+            newMeshes[index] = m_meshes[old->second];
+            oldMeshUsed[old->second] = 1;
+            continue;
+        }
+        if (!createMesh(resources, scene.meshes[index], newMeshes[index])) {
+            for (std::size_t created = 0; created < createdMeshes.size(); ++created) {
+                if (createdMeshes[created] != 0) {
+                    destroyMesh(resources, newMeshes[created]);
+                }
+            }
+            return false;
+        }
+        createdMeshes[index] = 1;
+    }
+
+    for (std::size_t index = 0; index < m_meshes.size(); ++index) {
+        if (oldMeshUsed[index] == 0) {
+            destroyMesh(resources, m_meshes[index]);
+        }
+    }
+    m_meshes = std::move(newMeshes);
+    m_meshIds = std::move(newMeshIds);
+    releaseBindlessResources(resources, true);
+    return true;
+}
+
+bool MaterialSystem::buildMaterials(gfx::ResourceManager& resources, const RenderScene& scene) {
+    m_materials.clear();
+    m_decals.clear();
     m_materials.reserve(scene.materials.size());
     for (const asset::Material& material : scene.materials) {
         GpuMaterial gpuMaterial;
-        gpuMaterial.baseColorTexture = textureForImage(resources, scene, material.baseColorTexture, true, false);
+        gpuMaterial.baseColorTexture =
+            textureForImage(resources, scene, material.baseColorTexture, true, false);
         const bool hasMetallicRoughness = material.metallicRoughnessTexture.valid();
         const bool hasOcclusion = material.occlusionTexture.valid();
         const bool compatibleMaskSources =
@@ -264,19 +420,25 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
             (material.metallicRoughnessTexture.uvSet == material.occlusionTexture.uvSet &&
              material.metallicRoughnessTexture.sampler == material.occlusionTexture.sampler);
         gfx::TextureHandle packedMask;
-        if (material.maskMapPacked && (hasMetallicRoughness || hasOcclusion) && compatibleMaskSources) {
+        if (material.maskMapPacked && (hasMetallicRoughness || hasOcclusion) &&
+            compatibleMaskSources) {
             packedMask = packedMaskTexture(resources, scene, material);
         }
         if (packedMask.valid()) {
             gpuMaterial.metallicRoughnessTexture = packedMask;
             gpuMaterial.occlusionTexture = packedMask;
         } else {
-            gpuMaterial.metallicRoughnessTexture =
-                textureForImage(resources, scene, material.metallicRoughnessTexture, false, false);
-            gpuMaterial.occlusionTexture = textureForImage(resources, scene, material.occlusionTexture, false, false);
+            gpuMaterial.metallicRoughnessTexture = textureForImage(
+                resources, scene, material.metallicRoughnessTexture, false, false);
+            gpuMaterial.occlusionTexture =
+                textureForImage(resources, scene, material.occlusionTexture, false, false);
         }
-        gpuMaterial.normalTexture = textureForImage(resources, scene, material.normalTexture, false, true);
-        gpuMaterial.emissiveTexture = textureForImage(resources, scene, material.emissiveTexture, true, false);
+        gpuMaterial.normalTexture =
+            textureForImage(resources, scene, material.normalTexture, false, true);
+        gpuMaterial.emissiveTexture =
+            textureForImage(resources, scene, material.emissiveTexture, true, false);
+        gpuMaterial.distortionTexture =
+            textureForImage(resources, scene, material.distortionTexture, false, false);
 
         gpuMaterial.uniforms.baseColorFactor = material.baseColorFactor;
         gpuMaterial.uniforms.metallicRoughness =
@@ -286,12 +448,21 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
                  material.emissiveFactor.y * material.emissiveStrength,
                  material.emissiveFactor.z * material.emissiveStrength, material.occlusionStrength);
         gpuMaterial.uniforms.advanced0 =
-            Vec4(material.clearCoat, material.clearCoatRoughness, material.transmission, material.thickness);
+            Vec4(material.clearCoat, material.clearCoatRoughness, material.transmission,
+                 material.thickness);
         gpuMaterial.uniforms.advanced1 =
-            Vec4(material.anisotropy, material.anisotropyRotation, material.ior, material.iridescence);
+            Vec4(material.anisotropy, material.anisotropyRotation, material.ior,
+                 material.iridescence);
         gpuMaterial.uniforms.advanced2 =
-            Vec4(material.iridescenceThickness, material.subsurfaceMask, static_cast<float>(material.features),
-                 material.clearCoatNormalScale);
+            Vec4(material.iridescenceThickness, material.subsurfaceMask,
+                 static_cast<float>(material.features), material.clearCoatNormalScale);
+        gpuMaterial.uniforms.advanced3 =
+            Vec4(material.distortionScale, material.distortionVectorScale,
+                 material.distortionVectorBias, material.distortionBlurScale);
+        gpuMaterial.uniforms.advanced4 =
+            Vec4(material.distortionBlurRemapMin, material.distortionBlurRemapMax,
+                 material.distortionEnabled && material.distortionTexture.valid() ? 1.0f : 0.0f,
+                 0.0f);
 
         uint32_t variant = shader::MaterialVariantNone;
         if (material.normalTexture.valid()) {
@@ -333,9 +504,98 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
         m_decals.push_back(textures);
     }
 
-    HBG_LOGI("material system: {} meshes, {} materials, {} decals, {} textures, {} packed masks", m_meshes.size(),
-             m_materials.size(), m_decals.size(), m_textureCache.size(), m_packedMaskCache.size());
+    m_materialIds.clear();
+    m_materialIds.reserve(scene.materials.size());
+    for (std::size_t index = 0; index < scene.materials.size(); ++index) {
+        m_materialIds.push_back(idAt(scene.materialIds, index));
+    }
+    m_decalCount = scene.decals.size();
     return true;
+}
+
+bool MaterialSystem::syncImages(gfx::ResourceManager& resources, const RenderScene& scene) {
+    if (m_resources == nullptr || m_resources != &resources) {
+        HBG_LOGE("material system: image sync requires the resource manager used at init");
+        return false;
+    }
+
+    std::vector<std::uint64_t> newIds;
+    newIds.reserve(scene.images.size());
+    std::vector<std::uint64_t> newRevisions(scene.images.size(), 0);
+    for (std::size_t index = 0; index < scene.images.size(); ++index) {
+        newIds.push_back(idAt(scene.imageIds, index));
+        if (index < scene.imageRevisions.size()) {
+            newRevisions[index] = scene.imageRevisions[index];
+        }
+    }
+
+    bool texturesChanged = newIds != m_imageIds;
+    if (texturesChanged) {
+        for (const auto& [key, texture] : m_textureCache) {
+            (void)key;
+            if (texture.valid()) {
+                resources.destroyTexture(texture);
+                ++m_stats.textureReleases;
+            }
+        }
+        m_textureCache.clear();
+    } else {
+        const std::size_t count = std::min(newRevisions.size(), m_imageRevisions.size());
+        for (std::size_t index = 0; index < count; ++index) {
+            if (newRevisions[index] == m_imageRevisions[index]) {
+                continue;
+            }
+            const std::uint64_t keyPrefix =
+                static_cast<std::uint64_t>(static_cast<std::uint32_t>(index)) << 32u;
+            for (auto it = m_textureCache.begin(); it != m_textureCache.end();) {
+                if ((it->first & 0xffffffff00000000ull) != keyPrefix) {
+                    ++it;
+                    continue;
+                }
+                if (it->second.valid()) {
+                    resources.destroyTexture(it->second);
+                    ++m_stats.textureReleases;
+                }
+                it = m_textureCache.erase(it);
+            }
+            texturesChanged = true;
+        }
+    }
+    m_imageIds = std::move(newIds);
+    m_imageRevisions = std::move(newRevisions);
+
+    if (texturesChanged) {
+        for (const auto& [key, texture] : m_packedMaskCache) {
+            (void)key;
+            if (texture.valid()) {
+                resources.destroyTexture(texture);
+                ++m_stats.textureReleases;
+            }
+        }
+        m_packedMaskCache.clear();
+        releaseBindlessResources(resources, true);
+        return buildMaterials(resources, scene);
+    }
+    return true;
+}
+
+bool MaterialSystem::sync(gfx::ResourceManager& resources, const RenderScene& scene) {
+    if (!syncImages(resources, scene)) {
+        return false;
+    }
+
+    std::vector<std::uint64_t> newMaterialIds;
+    newMaterialIds.reserve(scene.materials.size());
+    for (std::size_t index = 0; index < scene.materials.size(); ++index) {
+        newMaterialIds.push_back(idAt(scene.materialIds, index));
+    }
+    if (newMaterialIds != m_materialIds || scene.decals.size() != m_decalCount) {
+        if (!buildMaterials(resources, scene)) {
+            return false;
+        }
+        releaseBindlessResources(resources, true);
+    }
+    return syncMeshes(resources, scene);
 }
 
 bool MaterialSystem::bindlessReady() const {
@@ -1015,6 +1275,14 @@ gfx::TextureHandle MaterialSystem::packedMaskTexture(gfx::ResourceManager& resou
     return texture;
 }
 
+gfx::TextureHandle MaterialSystem::imageTexture(const RenderScene& scene, int imageIndex, bool srgb,
+                                                bool normalMap) {
+    asset::TextureRef ref;
+    ref.imageIndex = imageIndex;
+    ref.uvSet = 0;
+    return textureForImage(*m_resources, scene, ref, srgb, normalMap);
+}
+
 gfx::TextureHandle MaterialSystem::textureForImage(gfx::ResourceManager& resources, const RenderScene& scene,
                                                    const asset::TextureRef& ref, bool srgb, bool normalMap) {
     if (!ref.valid() || static_cast<std::size_t>(ref.imageIndex) >= scene.images.size()) {
@@ -1035,6 +1303,7 @@ gfx::TextureHandle MaterialSystem::textureForImage(gfx::ResourceManager& resourc
         return normalMap ? m_normalFlat : (srgb ? m_whiteSrgb : m_whiteLinear);
     }
     m_textureCache.emplace(key, texture);
+    ++m_stats.textureUploads;
     return texture;
 }
 

@@ -41,4 +41,9 @@ void main()
     gl_FragData[2] = hbgEncodeNormalBuffer(normalize(graph.normalWS), perceptualRoughness);
     gl_FragData[3] = vec4(max(graph.emission, vec3(0.0, 0.0, 0.0)), 1.0);
     gl_FragData[4] = vec4(0.0, 0.0, 0.0, 1.0);
+#if defined(HBG_SG_VT_FEEDBACK)
+    gl_FragData[5] = g_sg_vtFeedback;
+    gl_FragData[6] = g_sg_vtFeedbackSecondary;
+    gl_FragData[7] = g_sg_vtFeedbackTertiary;
+#endif
 }

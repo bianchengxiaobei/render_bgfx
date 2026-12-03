@@ -42,6 +42,10 @@ Mat4 eulerRotation(const Vec3& degrees) {
 } // namespace
 
 Mat4 vfxInstanceWorld(const VfxInstance& instance) {
+    if (instance.hasWorldTransform) {
+        return instance.worldTransform;
+    }
+
     Mat4 scale = Mat4::identity();
     scale[0] = instance.scale.x;
     scale[5] = instance.scale.y;
@@ -58,6 +62,9 @@ void RenderScene::recomputeBounds() {
     bounds = {};
     for (const RenderObject& object : objects) {
         bounds.expand(object.worldBounds);
+    }
+    for (const Sprite& sprite : sprites) {
+        bounds.expand(sprite.worldBounds);
     }
 }
 

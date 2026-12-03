@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <exception>
 #include <fstream>
@@ -22,6 +23,13 @@ constexpr float kDefaultGlobalLightProbeDimmer = 1.0f;
 constexpr float kDefaultResolutionScale = 0.5f;
 constexpr float kDefaultTemporalHistoryWeight = 0.85f;
 constexpr uint32_t kDefaultMaxPunctualLights = 8;
+constexpr uint32_t kDefaultVBufferWidth = 160;
+constexpr uint32_t kDefaultVBufferHeight = 90;
+constexpr uint32_t kDefaultVBufferDepth = 64;
+constexpr float kDefaultVBufferDepthExtent = 64.0f;
+constexpr uint32_t kDefaultVBufferMaxLights = 8;
+constexpr float kDefaultVBufferHistoryWeight = 0.85f;
+constexpr float kDefaultVBufferBudgetMB = 64.0f;
 
 float finiteOr(float value, float fallback) {
     return std::isfinite(value) ? value : fallback;
@@ -85,11 +93,95 @@ bool readVec3(const Json& object, const char* key, Vec3& value, std::string& err
     return true;
 }
 
+bool readString(const Json& object, const char* key, std::string& value, std::string& error) {
+    const auto it = object.find(key);
+    if (it == object.end()) {
+        return true;
+    }
+    if (!it->is_string()) {
+        error = std::string(key) + " must be a string";
+        return false;
+    }
+    value = it->get<std::string>();
+    return true;
+}
+
+bool parsePositiveUint(std::string_view text, uint32_t& value) {
+    if (text.empty()) {
+        return false;
+    }
+    uint32_t parsed = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    if (result.ec != std::errc() || result.ptr != text.data() + text.size() || parsed == 0) {
+        return false;
+    }
+    value = parsed;
+    return true;
+}
+
 } // namespace
+
+const char* vBufferDepthDistributionName(VBufferDepthDistribution distribution) {
+    switch (distribution) {
+    case VBufferDepthDistribution::Log:
+        return "log";
+    case VBufferDepthDistribution::Uniform:
+    default:
+        return "uniform";
+    }
+}
+
+bool parseVBufferDepthDistribution(std::string_view value, VBufferDepthDistribution& distribution) {
+    if (value == "uniform") {
+        distribution = VBufferDepthDistribution::Uniform;
+        return true;
+    }
+    if (value == "log") {
+        distribution = VBufferDepthDistribution::Log;
+        return true;
+    }
+    return false;
+}
+
+bool parseVBufferResolution(std::string_view value, uint32_t& width, uint32_t& height, uint32_t& depth) {
+    const std::size_t first = value.find_first_of("xX");
+    if (first == std::string_view::npos) {
+        return false;
+    }
+    const std::size_t second = value.find_first_of("xX", first + 1);
+    if (second == std::string_view::npos) {
+        return false;
+    }
+    uint32_t parsedWidth = 0;
+    uint32_t parsedHeight = 0;
+    uint32_t parsedDepth = 0;
+    if (!parsePositiveUint(value.substr(0, first), parsedWidth) ||
+        !parsePositiveUint(value.substr(first + 1, second - first - 1), parsedHeight) ||
+        !parsePositiveUint(value.substr(second + 1), parsedDepth)) {
+        return false;
+    }
+    width = parsedWidth;
+    height = parsedHeight;
+    depth = parsedDepth;
+    return true;
+}
 
 bool VolumetricFogSettings::active() const {
     return enabled && std::isfinite(meanFreePath) && meanFreePath > 0.0f && std::isfinite(depthExtent) &&
            depthExtent > 0.0f && stepCount > 0 && std::isfinite(anisotropy);
+}
+
+bool VolumetricFogSettings::vBufferActive() const {
+    return active() && vBuffer;
+}
+
+uint64_t VolumetricFogSettings::vBufferVoxelCount() const {
+    return static_cast<uint64_t>(vBufferWidth) * vBufferHeight * vBufferDepth;
+}
+
+uint64_t VolumetricFogSettings::vBufferBytes(bool withHistory) const {
+    const uint64_t bytesPerVoxel = 8;
+    return vBufferVoxelCount() * bytesPerVoxel * (withHistory ? 2 : 1);
 }
 
 float VolumetricFogSettings::scaleHeight() const {
@@ -123,6 +215,15 @@ void sanitizeVolumetricFogSettings(VolumetricFogSettings& settings) {
     settings.temporalHistoryWeight = std::clamp(
         finiteOr(settings.temporalHistoryWeight, kDefaultTemporalHistoryWeight), 0.0f, 0.95f);
     settings.maxPunctualLights = std::clamp(settings.maxPunctualLights, 0u, 16u);
+    settings.vBufferWidth = std::clamp(settings.vBufferWidth, 16u, 512u);
+    settings.vBufferHeight = std::clamp(settings.vBufferHeight, 16u, 512u);
+    settings.vBufferDepth = std::clamp(settings.vBufferDepth, 8u, 128u);
+    settings.vBufferDepthExtent =
+        std::clamp(finiteOr(settings.vBufferDepthExtent, kDefaultVBufferDepthExtent), 0.1f, 5000.0f);
+    settings.vBufferMaxLights = std::clamp(settings.vBufferMaxLights, 0u, 32u);
+    settings.vBufferHistoryWeight = std::clamp(
+        finiteOr(settings.vBufferHistoryWeight, kDefaultVBufferHistoryWeight), 0.0f, 0.95f);
+    settings.vBufferBudgetMB = std::clamp(finiteOr(settings.vBufferBudgetMB, kDefaultVBufferBudgetMB), 8.0f, 256.0f);
 }
 
 bool parseVolumetricFogSettings(std::string_view json, VolumetricFogSettings& settings, std::string& error) {
@@ -137,6 +238,9 @@ bool parseVolumetricFogSettings(std::string_view json, VolumetricFogSettings& se
         error = "volumetric fog settings must be a JSON object";
         return false;
     }
+
+    std::string vBufferResolution;
+    std::string vBufferDepthDistribution;
 
     if (!readBool(root, "enabled", settings.enabled, error) ||
         !readFloat(root, "meanFreePath", settings.meanFreePath, error) ||
@@ -155,7 +259,30 @@ bool parseVolumetricFogSettings(std::string_view json, VolumetricFogSettings& se
         !readBool(root, "punctualLights", settings.punctualLights, error) ||
         !readBool(root, "punctualShadows", settings.punctualShadows, error) ||
         !readUint(root, "maxPunctualLights", settings.maxPunctualLights, error) ||
-        !readBool(root, "localVolumes", settings.localVolumes, error)) {
+        !readBool(root, "localVolumes", settings.localVolumes, error) ||
+        !readBool(root, "vBuffer", settings.vBuffer, error) ||
+        !readString(root, "vBufferResolution", vBufferResolution, error) ||
+        !readString(root, "vBufferDepthDistribution", vBufferDepthDistribution, error) ||
+        !readFloat(root, "vBufferDepthExtent", settings.vBufferDepthExtent, error) ||
+        !readUint(root, "vBufferMaxLights", settings.vBufferMaxLights, error) ||
+        !readBool(root, "vBufferFiltering", settings.vBufferFiltering, error) ||
+        !readBool(root, "vBufferTemporal", settings.vBufferTemporal, error) ||
+        !readFloat(root, "vBufferHistoryWeight", settings.vBufferHistoryWeight, error) ||
+        !readBool(root, "vBufferMultipleScattering", settings.vBufferMultipleScattering, error) ||
+        !readBool(root, "vBufferFallbackScreenSpace", settings.vBufferFallbackScreenSpace, error) ||
+        !readFloat(root, "vBufferBudgetMB", settings.vBufferBudgetMB, error)) {
+        return false;
+    }
+
+    if (!vBufferResolution.empty() &&
+        !parseVBufferResolution(vBufferResolution, settings.vBufferWidth, settings.vBufferHeight,
+                                settings.vBufferDepth)) {
+        error = "vBufferResolution must be WxHxD with positive integers";
+        return false;
+    }
+    if (!vBufferDepthDistribution.empty() &&
+        !parseVBufferDepthDistribution(vBufferDepthDistribution, settings.vBufferDepthDistribution)) {
+        error = "vBufferDepthDistribution must be 'uniform' or 'log'";
         return false;
     }
 

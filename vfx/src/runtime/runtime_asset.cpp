@@ -37,6 +37,8 @@ enum SectionId : std::uint32_t {
     kEvents = 9,
     kBounds = 11,
     kCulling = 12,
+    kMesh = 13,
+    kFlipbook = 14,
 };
 
 struct Section {
@@ -121,7 +123,7 @@ bool readBindings(std::span<const std::byte> bindings, std::uint32_t start, std:
     for (std::uint32_t i = 0; i < count; ++i) {
         const std::size_t offset = static_cast<std::size_t>(byteStart) + static_cast<std::size_t>(i) * 8u;
         const std::uint8_t kind = readU8(bindings, offset);
-        if (kind > static_cast<std::uint8_t>(AssetBindingKind::CpuEvent)) {
+        if (kind > static_cast<std::uint8_t>(AssetBindingKind::Mesh)) {
             return fail(error, "BINDINGS has an invalid kind");
         }
         const std::uint8_t access = readU8(bindings, offset + 2u);
@@ -452,8 +454,24 @@ bool parseEvents(const Section& section, std::span<const std::byte> strings, Ass
     return true;
 }
 
-bool parsePrograms(const Section& kernels, const Section& bindings, const Section& outputs, Asset& asset,
-                   std::string& error) {
+bool parseMesh(const Section& section, Asset& asset, std::string& error) {
+    if (!isRangeValid(section.data, 0, 8u)) {
+        return fail(error, "MESH section is truncated");
+    }
+    const std::uint32_t vertexCount = readU32(section.data, 0);
+    const std::uint32_t stride = readU32(section.data, 4u);
+    if (vertexCount == 0u || vertexCount > 255u || stride != 32u ||
+        !isRangeValid(section.data, 8u, static_cast<std::size_t>(vertexCount) * stride)) {
+        return fail(error, "MESH section is invalid");
+    }
+    asset.mesh.vertexCount = vertexCount;
+    asset.mesh.vertexData.assign(section.data.begin() + 8, section.data.begin() + 8 +
+                                                              static_cast<std::ptrdiff_t>(vertexCount) * stride);
+    return true;
+}
+
+bool parsePrograms(const Section& kernels, const Section& bindings, const Section& outputs,
+                   const Section* flipbook, Asset& asset, std::string& error) {
     if (!isRangeValid(kernels.data, 0, 4u)) {
         return fail(error, "KERNELS section is truncated");
     }
@@ -589,16 +607,81 @@ bool parsePrograms(const Section& kernels, const Section& bindings, const Sectio
         assetProgram.lit = lit != 0u;
         assetProgram.sortMode = static_cast<SortMode>(sortMode);
         assetProgram.sortOrder = static_cast<SortOrder>(sortOrder);
-        assetProgram.textureProperty = (readU32(outputs.data, offset + 16u) & 1u) != 0u
+        const std::uint32_t outputFlags = readU32(outputs.data, offset + 16u);
+        assetProgram.textureProperty = (outputFlags & 1u) != 0u
                                            ? readU32(outputs.data, offset + 12u)
                                            : kInvalidIndex;
+        assetProgram.ribbon = (outputFlags & 2u) != 0u;
+        assetProgram.externalMesh = (outputFlags & 4u) != 0u;
+        assetProgram.ribbonSwapUV = (outputFlags & 8u) != 0u;
+        const std::uint32_t ribbonTiling = (outputFlags >> 4u) & 3u;
+        if (ribbonTiling > 2u) {
+            return fail(error, "OUTPUTS has an invalid ribbon tiling mode");
+        }
+        assetProgram.ribbonTiling = static_cast<RibbonTilingMode>(ribbonTiling);
+        const std::uint32_t uvMode = (outputFlags >> 6u) & 3u;
+        if (uvMode > static_cast<std::uint32_t>(UVMode::Flipbook)) {
+            return fail(error, "OUTPUTS has an invalid UV mode");
+        }
+        assetProgram.uvMode = static_cast<UVMode>(uvMode);
+        assetProgram.flipbookBlend = (outputFlags & 256u) != 0u;
         assetProgram.softParticles = readU8(outputs.data, offset + 20u) != 0u;
         assetProgram.castShadows = readU8(outputs.data, offset + 21u) != 0u;
         assetProgram.generateMotionVector = readU8(outputs.data, offset + 22u) == 0u;
+        const std::uint8_t outputVertices = readU8(outputs.data, offset + 23u);
+        assetProgram.vertexCount = outputVertices == 0u ? 6u : outputVertices;
+        if (assetProgram.externalMesh) {
+            if (asset.mesh.vertexCount == 0u) {
+                return fail(error, "OUTPUTS references a missing external mesh");
+            }
+            assetProgram.vertexCount = asset.mesh.vertexCount;
+        }
+        if (assetProgram.vertexCount > 255u) {
+            return fail(error, "OUTPUTS has an invalid per-particle vertex count");
+        }
         assetProgram.softDistance = readF32(outputs.data, offset + 24u);
         assetProgram.sortPriority = std::bit_cast<std::int32_t>(readU32(outputs.data, offset + 28u));
         if (!std::isfinite(assetProgram.softDistance) || assetProgram.softDistance < 0.001f) {
             return fail(error, "OUTPUTS has an invalid soft particle distance");
+        }
+    }
+
+    if (flipbook != nullptr) {
+        if (!isRangeValid(flipbook->data, 0, 4u)) {
+            return fail(error, "FLIPBOOK section is truncated");
+        }
+        const std::uint32_t flipbookCount = readU32(flipbook->data, 0);
+        if (!isRangeValid(flipbook->data, 4u, static_cast<std::size_t>(flipbookCount) * 20u)) {
+            return fail(error, "FLIPBOOK section is truncated");
+        }
+        for (std::uint32_t i = 0; i < flipbookCount; ++i) {
+            const std::size_t offset = 4u + static_cast<std::size_t>(i) * 20u;
+            const std::uint32_t program = readU32(flipbook->data, offset);
+            const std::uint32_t texIndexOffset = readU32(flipbook->data, offset + 4u);
+            const Vec2 size{readF32(flipbook->data, offset + 8u),
+                            readF32(flipbook->data, offset + 12u)};
+            const std::uint32_t sizeProperty = readU32(flipbook->data, offset + 16u);
+            const auto iterator = programMap.find(program);
+            if (iterator == programMap.end() || iterator->second >= asset.programs.size()) {
+                return fail(error, "FLIPBOOK references an unknown program");
+            }
+            AssetProgram& assetProgram = asset.programs[iterator->second];
+            if (!assetProgram.output || assetProgram.uvMode != UVMode::Flipbook) {
+                return fail(error, "FLIPBOOK program is not a flipbook output");
+            }
+            if (texIndexOffset == kInvalidOffset || !(size.x > 0.0f) || !(size.y > 0.0f) ||
+                !std::isfinite(size.x) || !std::isfinite(size.y)) {
+                return fail(error, "FLIPBOOK record is invalid");
+            }
+            if (sizeProperty != kInvalidOffset &&
+                (sizeProperty >= asset.properties.size() ||
+                 asset.properties[sizeProperty].type != PropertyType::Vector2)) {
+                return fail(error, "FLIPBOOK size property is invalid");
+            }
+            assetProgram.flipbookShadow = true;
+            assetProgram.flipbookTexIndexOffset = texIndexOffset;
+            assetProgram.flipbookSize = size;
+            assetProgram.flipbookSizeProperty = sizeProperty;
         }
     }
 
@@ -686,6 +769,8 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
     const Section* events = nullptr;
     const Section* bounds = nullptr;
     const Section* culling = nullptr;
+    const Section* mesh = nullptr;
+    const Section* flipbook = nullptr;
     for (const auto& [id, section] : sections) {
         switch (id) {
         case kStrings:
@@ -721,6 +806,12 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
         case kCulling:
             culling = &section;
             break;
+        case kMesh:
+            mesh = &section;
+            break;
+        case kFlipbook:
+            flipbook = &section;
+            break;
         default:
             break;
         }
@@ -748,9 +839,12 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
     if (culling != nullptr && !parseCulling(*culling, *asset, error)) {
         return nullptr;
     }
+    if (mesh != nullptr && !parseMesh(*mesh, *asset, error)) {
+        return nullptr;
+    }
     if (!parseBuffers(*buffers, *asset, error) ||
         !parseEvents(*events, strings->data, *asset, error) ||
-        !parsePrograms(*kernels, *bindings, *outputs, *asset, error)) {
+        !parsePrograms(*kernels, *bindings, *outputs, flipbook, *asset, error)) {
         return nullptr;
     }
     return asset;

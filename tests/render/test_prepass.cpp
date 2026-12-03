@@ -21,6 +21,14 @@ TEST_CASE("depth pyramid mip count covers the full 2x chain") {
     CHECK(depthPyramidMipDimension(720, 1) == 360);
     CHECK(depthPyramidMipDimension(1, 4) == 1);
     CHECK(depthPyramidMipDimension(0, 0) == 1);
+
+    CHECK(colorPyramidMipCount(1, 1) == 1);
+    CHECK(colorPyramidMipCount(8, 8) == 2);
+    CHECK(colorPyramidMipCount(512, 512) == 8);
+    CHECK(colorPyramidMipCount(1280, 720) == 9);
+    CHECK(colorPyramidMipCount(1920, 1080) == 9);
+    CHECK(colorPyramidMipCount(3840, 2160) == 10);
+    CHECK(colorPyramidMipCount(0, 0) == 1);
 }
 
 TEST_CASE("depth prepass pass mask matches HDRP forward opaque tags") {

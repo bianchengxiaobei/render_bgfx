@@ -49,7 +49,9 @@ float hbgProbeFaceDistance(vec3 localPosition, vec3 extents)
 float hbgProbeInfluenceWeight(vec3 localPosition, vec3 extents, float blendDistance)
 {
     const float faceDistance = hbgProbeFaceDistance(localPosition, extents);
-    return hbgSaturate(faceDistance / max(blendDistance, 1.0e-4));
+    // HDRP LightEvaluation.hlsl:815-820 applies Smoothstep01 to the box influence.
+    const float linearInfluence = hbgSaturate(faceDistance / max(blendDistance, 1.0e-4));
+    return linearInfluence * linearInfluence * (3.0 - 2.0 * linearInfluence);
 }
 
 float hbgProbeIntersectionDistance(vec3 localPosition, vec3 localDirection, vec3 extents)
@@ -66,9 +68,43 @@ float hbgProbeIntersectionDistance(vec3 localPosition, vec3 localDirection, vec3
     return min(tMax.x, min(tMax.y, tMax.z));
 }
 
+float hbgProbeSlotLayer(int index)
+{
+    if (index == 0)
+    {
+        return u_probe_layers.x;
+    }
+    if (index == 1)
+    {
+        return u_probe_layers.y;
+    }
+    if (index == 2)
+    {
+        return u_probe_layers.z;
+    }
+    return u_probe_layers.w;
+}
+
 vec3 hbgSampleProbeTexture(int index, vec3 direction, float lod)
 {
-    return texture2DArrayLod(s_probeMaps, vec3(hbgEquirectUV(direction), float(index)), lod).rgb;
+    return texture2DArrayLod(s_probeMaps, vec3(hbgEquirectUV(direction), hbgProbeSlotLayer(index)), lod).rgb;
+}
+
+float hbgProbeSlotWeight(int index)
+{
+    if (index == 0)
+    {
+        return u_probe_weights.x;
+    }
+    if (index == 1)
+    {
+        return u_probe_weights.y;
+    }
+    if (index == 2)
+    {
+        return u_probe_weights.z;
+    }
+    return u_probe_weights.w;
 }
 
 vec3 hbgSampleProbe(int index, vec3 worldPosition, vec3 reflectionDirection, float perceptualRoughness,
@@ -84,7 +120,27 @@ vec3 hbgSampleProbe(int index, vec3 worldPosition, vec3 reflectionDirection, flo
         probeExtents = u_probe_extents1;
         probeParams = u_probe_params1;
     }
+    else if (index == 2)
+    {
+        worldToProbe = u_probe_worldToProbe2;
+        probeExtents = u_probe_extents2;
+        probeParams = u_probe_params2;
+    }
+    else if (index == 3)
+    {
+        worldToProbe = u_probe_worldToProbe3;
+        probeExtents = u_probe_extents3;
+        probeParams = u_probe_params3;
+    }
     if (probeParams.x < 0.5)
+    {
+        return vec3(0.0, 0.0, 0.0);
+    }
+
+    // HDProbe lighting settings: probe.weight and the camera fade distance scale
+    // the blend weight, not the baked intensity.
+    const float slotWeight = hbgProbeSlotWeight(index);
+    if (slotWeight <= 0.0)
     {
         return vec3(0.0, 0.0, 0.0);
     }
@@ -108,8 +164,17 @@ vec3 hbgSampleProbe(int index, vec3 worldPosition, vec3 reflectionDirection, flo
     const vec3 sampleDirection = normalize(hitLocal);
     const float maxMip = max(probeParams.z, 0.0);
     const float lod = clamp(perceptualRoughness * (1.7 - 0.7 * perceptualRoughness) * maxMip, 0.0, maxMip);
-    weight = influence;
+    weight = influence * slotWeight;
     return hbgSampleProbeTexture(index, sampleDirection, lod) * probeParams.y;
+}
+
+// HDRP Material.hlsl:171-181 UpdateLightingHierarchyWeights: probes are applied
+// in hierarchy order and each one only consumes the remaining headroom.
+void hbgAccumulateProbeReflection(inout vec3 reflection, inout float hierarchyWeight, vec3 color, float weight)
+{
+    const float applied = min(weight, max(1.0 - hierarchyWeight, 0.0));
+    hierarchyWeight = hbgSaturate(hierarchyWeight + weight);
+    reflection += color * applied;
 }
 
 vec3 hbgSampleProbeReflection(vec3 worldPosition, vec3 reflectionDirection, float perceptualRoughness,
@@ -121,18 +186,40 @@ vec3 hbgSampleProbeReflection(vec3 worldPosition, vec3 reflectionDirection, floa
         return vec3(0.0, 0.0, 0.0);
     }
 
+    vec3 reflection = vec3(0.0, 0.0, 0.0);
+    float hierarchyWeight = 0.0;
     float weight0 = 0.0;
-    float weight1 = 0.0;
-    const vec3 color0 = hbgSampleProbe(0, worldPosition, reflectionDirection, perceptualRoughness, weight0);
-    const vec3 color1 = hbgSampleProbe(1, worldPosition, reflectionDirection, perceptualRoughness, weight1);
-    const float totalWeight = weight0 + weight1;
-    if (totalWeight <= 1.0e-5)
+    hbgAccumulateProbeReflection(reflection, hierarchyWeight,
+                                 hbgSampleProbe(0, worldPosition, reflectionDirection, perceptualRoughness,
+                                                weight0),
+                                 weight0);
+    if (hierarchyWeight < 1.0)
     {
-        return vec3(0.0, 0.0, 0.0);
+        float weight1 = 0.0;
+        hbgAccumulateProbeReflection(reflection, hierarchyWeight,
+                                     hbgSampleProbe(1, worldPosition, reflectionDirection, perceptualRoughness,
+                                                    weight1),
+                                     weight1);
+    }
+    if (hierarchyWeight < 1.0)
+    {
+        float weight2 = 0.0;
+        hbgAccumulateProbeReflection(reflection, hierarchyWeight,
+                                     hbgSampleProbe(2, worldPosition, reflectionDirection, perceptualRoughness,
+                                                    weight2),
+                                     weight2);
+    }
+    if (hierarchyWeight < 1.0)
+    {
+        float weight3 = 0.0;
+        hbgAccumulateProbeReflection(reflection, hierarchyWeight,
+                                     hbgSampleProbe(3, worldPosition, reflectionDirection, perceptualRoughness,
+                                                    weight3),
+                                     weight3);
     }
 
-    probeWeight = hbgSaturate(totalWeight);
-    return (color0 + color1) / totalWeight;
+    probeWeight = hierarchyWeight;
+    return reflection;
 }
 
 vec3 hbgSampleReflection(vec3 worldPosition, vec3 reflectionDirection, float perceptualRoughness,

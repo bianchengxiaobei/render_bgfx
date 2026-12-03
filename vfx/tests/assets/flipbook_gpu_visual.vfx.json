@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "name": "FlipbookGpuVisual",
+  "properties": [
+    {"name": "Size", "type": "float", "default": 0.45},
+    {"name": "Grid", "type": "vector2", "default": [2.0, 2.0]}
+  ],
+  "systems": [
+    {
+      "name": "FlipbookGpuParticles",
+      "capacity": 8,
+      "space": "world",
+      "bounds": {"mode": "manual", "center": [0, 0, 0], "extents": [4, 4, 4]},
+      "spawner": {
+        "rate": 0,
+        "bursts": [{"time": 0.0, "count": 8}]
+      },
+      "init": {
+        "blocks": [
+          {"type": "set_position_box", "center": [0, 0, 0], "size": [3.0, 1.5, 0.0]},
+          {"type": "set_size", "size": {"op": "property", "name": "Size"}},
+          {"type": "set_lifetime", "lifetime": 2.0}
+        ]
+      },
+      "update": {
+        "blocks": [
+          {"type": "age"},
+          {"type": "flipbook_play", "mode": "cycles", "cycles": 2.0, "startOffset": 0.0, "reverse": false},
+          {
+            "type": "custom_hlsl",
+            "code": "const float frame = floor(mod(max(VFX_ATTR(texIndex), 0.0), 4.0));\nVFX_SET_ATTR(color, frame < 0.5 ? float3(1.0, 0.1, 0.1) : (frame < 1.5 ? float3(0.1, 1.0, 0.1) : (frame < 2.5 ? float3(0.1, 0.4, 1.0) : float3(1.0, 0.9, 0.1))));\nVFX_SET_ATTR(alpha, 1.0);",
+            "reads": ["texIndex"],
+            "writes": ["color", "alpha"]
+          },
+          {"type": "reap"}
+        ]
+      },
+      "outputs": [
+        {"type": "quad", "uvMode": "flipbook", "flipbookSize": "Grid", "lit": false, "blend": "alpha", "texture": ""}
+      ]
+    }
+  ]
+}

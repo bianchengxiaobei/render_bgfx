@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_by": "tools/shader_build.py",
+  "generated_by": "tools/shader_build.py --execute-plan",
   "optimization": 3,
   "passes": {
     "dxbc": {
@@ -80,6 +80,21 @@
           "build/dxbc/forward_buffer.fs.13.bin",
           "build/dxbc/forward_buffer.fs.14.bin",
           "build/dxbc/forward_buffer.fs.15.bin"
+        ]
+      },
+      "bindlessForward": {
+        "vertex": "build/dxbc/forward_bindless.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_bindless.fs.0.bin",
+          "build/dxbc/forward_bindless.fs.1.bin",
+          "build/dxbc/forward_bindless.fs.2.bin",
+          "build/dxbc/forward_bindless.fs.3.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_bindless_buffer.fs.0.bin",
+          "build/dxbc/forward_bindless_buffer.fs.1.bin",
+          "build/dxbc/forward_bindless_buffer.fs.2.bin",
+          "build/dxbc/forward_bindless_buffer.fs.3.bin"
         ]
       },
       "forwardAdvanced": {
@@ -302,6 +317,12 @@
       "shadowCull": {
         "compute": "build/dxbc/shadow_cull.cs.bin"
       },
+      "gpuDrivenCull": {
+        "compute": "build/dxbc/gpu_driven_cull.cs.bin"
+      },
+      "gpuDrivenTransparentSort": {
+        "compute": "build/dxbc/gpu_driven_transparent_sort.cs.bin"
+      },
       "skinning": {
         "compute": "build/dxbc/skinning.cs.bin"
       },
@@ -347,6 +368,43 @@
       },
       "gbuffer": {
         "vertex": "build/dxbc/forward.vs.bin",
+        "fragments": [
+          "build/dxbc/gbuffer.fs.0.bin",
+          "build/dxbc/gbuffer.fs.1.bin",
+          "build/dxbc/gbuffer.fs.2.bin",
+          "build/dxbc/gbuffer.fs.3.bin",
+          "build/dxbc/gbuffer.fs.4.bin",
+          "build/dxbc/gbuffer.fs.5.bin",
+          "build/dxbc/gbuffer.fs.6.bin",
+          "build/dxbc/gbuffer.fs.7.bin",
+          "build/dxbc/gbuffer.fs.8.bin",
+          "build/dxbc/gbuffer.fs.9.bin",
+          "build/dxbc/gbuffer.fs.10.bin",
+          "build/dxbc/gbuffer.fs.11.bin",
+          "build/dxbc/gbuffer.fs.12.bin",
+          "build/dxbc/gbuffer.fs.13.bin",
+          "build/dxbc/gbuffer.fs.14.bin",
+          "build/dxbc/gbuffer.fs.15.bin",
+          "build/dxbc/gbuffer.fs.16.bin",
+          "build/dxbc/gbuffer.fs.17.bin",
+          "build/dxbc/gbuffer.fs.18.bin",
+          "build/dxbc/gbuffer.fs.19.bin",
+          "build/dxbc/gbuffer.fs.20.bin",
+          "build/dxbc/gbuffer.fs.21.bin",
+          "build/dxbc/gbuffer.fs.22.bin",
+          "build/dxbc/gbuffer.fs.23.bin",
+          "build/dxbc/gbuffer.fs.24.bin",
+          "build/dxbc/gbuffer.fs.25.bin",
+          "build/dxbc/gbuffer.fs.26.bin",
+          "build/dxbc/gbuffer.fs.27.bin",
+          "build/dxbc/gbuffer.fs.28.bin",
+          "build/dxbc/gbuffer.fs.29.bin",
+          "build/dxbc/gbuffer.fs.30.bin",
+          "build/dxbc/gbuffer.fs.31.bin"
+        ]
+      },
+      "gbufferInstanced": {
+        "vertex": "build/dxbc/forward_instanced.vs.bin",
         "fragments": [
           "build/dxbc/gbuffer.fs.0.bin",
           "build/dxbc/gbuffer.fs.1.bin",
@@ -718,9 +776,24 @@
       "depthPyramidCompute": {
         "compute": "build/dxbc/depth_pyramid_compute.cs.bin"
       },
+      "depthPyramidMaxCompute": {
+        "compute": "build/dxbc/depth_pyramid_max_compute.cs.bin"
+      },
+      "probeConvolveCompute": {
+        "compute": "build/dxbc/probe_convolve.cs.bin"
+      },
       "sky": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/sky.fs.bin"
+      },
+      "fogVoxelization": {
+        "compute": "build/dxbc/fog_voxelization.cs.bin"
+      },
+      "volumetricLighting": {
+        "compute": "build/dxbc/volumetric_lighting.cs.bin"
+      },
+      "volumetricLightingFiltering": {
+        "compute": "build/dxbc/volumetric_lighting_filtering.cs.bin"
       },
       "volumetricFog": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
@@ -767,6 +840,10 @@
       "debugLightmap": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
         "fragment": "build/dxbc/debug_lightmap.fs.bin"
+      },
+      "debugReflectionProbe": {
+        "vertex": "build/dxbc/depth_pyramid.vs.bin",
+        "fragment": "build/dxbc/debug_reflection_probe.fs.bin"
       },
       "debugSsao": {
         "vertex": "build/dxbc/depth_pyramid.vs.bin",
@@ -881,70 +958,37 @@
         "vertex": "build/dxbc/wireframe.vs.bin",
         "fragment": "build/dxbc/wireframe.fs.bin"
       },
+      "sprite": {
+        "vertex": "build/dxbc/sprite.vs.bin",
+        "fragment": "build/dxbc/sprite.fs.bin"
+      },
       "ui": {
         "vertex": "build/dxbc/imgui.vs.bin",
         "fragment": "build/dxbc/imgui.fs.bin"
       },
-      "gpuDrivenCull": {
-        "compute": "build/dxbc/gpu_driven_cull.cs.bin"
+      "spritePlanarLit": {
+        "vertex": "build/dxbc/sprite_planar_lit.vs.bin",
+        "fragment": "build/dxbc/sprite_planar_lit.fs.bin"
       },
-      "gpuDrivenTransparentSort": {
-        "compute": "build/dxbc/gpu_driven_transparent_sort.cs.bin"
+      "spritePlanarNormal": {
+        "vertex": "build/dxbc/sprite_planar_normal.vs.bin",
+        "fragment": "build/dxbc/sprite_planar_normal.fs.bin"
       },
-      "depthPyramidMaxCompute": {
-        "compute": "build/dxbc/depth_pyramid_max_compute.cs.bin"
+      "planarLight": {
+        "vertex": "build/dxbc/planar_light.vs.bin",
+        "fragment": "build/dxbc/planar_light.fs.bin"
       },
-      "gbufferInstanced": {
-        "vertex": "build/dxbc/forward_instanced.vs.bin",
-        "fragments": [
-          "build/dxbc/gbuffer.fs.0.bin",
-          "build/dxbc/gbuffer.fs.1.bin",
-          "build/dxbc/gbuffer.fs.2.bin",
-          "build/dxbc/gbuffer.fs.3.bin",
-          "build/dxbc/gbuffer.fs.4.bin",
-          "build/dxbc/gbuffer.fs.5.bin",
-          "build/dxbc/gbuffer.fs.6.bin",
-          "build/dxbc/gbuffer.fs.7.bin",
-          "build/dxbc/gbuffer.fs.8.bin",
-          "build/dxbc/gbuffer.fs.9.bin",
-          "build/dxbc/gbuffer.fs.10.bin",
-          "build/dxbc/gbuffer.fs.11.bin",
-          "build/dxbc/gbuffer.fs.12.bin",
-          "build/dxbc/gbuffer.fs.13.bin",
-          "build/dxbc/gbuffer.fs.14.bin",
-          "build/dxbc/gbuffer.fs.15.bin",
-          "build/dxbc/gbuffer.fs.16.bin",
-          "build/dxbc/gbuffer.fs.17.bin",
-          "build/dxbc/gbuffer.fs.18.bin",
-          "build/dxbc/gbuffer.fs.19.bin",
-          "build/dxbc/gbuffer.fs.20.bin",
-          "build/dxbc/gbuffer.fs.21.bin",
-          "build/dxbc/gbuffer.fs.22.bin",
-          "build/dxbc/gbuffer.fs.23.bin",
-          "build/dxbc/gbuffer.fs.24.bin",
-          "build/dxbc/gbuffer.fs.25.bin",
-          "build/dxbc/gbuffer.fs.26.bin",
-          "build/dxbc/gbuffer.fs.27.bin",
-          "build/dxbc/gbuffer.fs.28.bin",
-          "build/dxbc/gbuffer.fs.29.bin",
-          "build/dxbc/gbuffer.fs.30.bin",
-          "build/dxbc/gbuffer.fs.31.bin"
-        ]
+      "planarLightVolume": {
+        "vertex": "build/dxbc/planar_light_volume.vs.bin",
+        "fragment": "build/dxbc/planar_light_volume.fs.bin"
       },
-      "bindlessForward": {
-        "vertex": "build/dxbc/forward_bindless.vs.bin",
-        "fragments": [
-          "build/dxbc/forward_bindless.fs.0.bin",
-          "build/dxbc/forward_bindless.fs.1.bin",
-          "build/dxbc/forward_bindless.fs.2.bin",
-          "build/dxbc/forward_bindless.fs.3.bin"
-        ],
-        "bufferFragments": [
-          "build/dxbc/forward_bindless_buffer.fs.0.bin",
-          "build/dxbc/forward_bindless_buffer.fs.1.bin",
-          "build/dxbc/forward_bindless_buffer.fs.2.bin",
-          "build/dxbc/forward_bindless_buffer.fs.3.bin"
-        ]
+      "planarShadow": {
+        "vertex": "build/dxbc/planar_shadow.vs.bin",
+        "fragment": "build/dxbc/planar_shadow.fs.bin"
+      },
+      "planarShadowVolume": {
+        "vertex": "build/dxbc/planar_shadow.vs.bin",
+        "fragment": "build/dxbc/planar_shadow.fs.bin"
       }
     },
     "spirv": {
@@ -1024,6 +1068,21 @@
           "build/spirv/forward_buffer.fs.13.bin",
           "build/spirv/forward_buffer.fs.14.bin",
           "build/spirv/forward_buffer.fs.15.bin"
+        ]
+      },
+      "bindlessForward": {
+        "vertex": "build/spirv/forward_bindless.vs.bin",
+        "fragments": [
+          "build/spirv/forward_bindless.fs.0.bin",
+          "build/spirv/forward_bindless.fs.1.bin",
+          "build/spirv/forward_bindless.fs.2.bin",
+          "build/spirv/forward_bindless.fs.3.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_bindless_buffer.fs.0.bin",
+          "build/spirv/forward_bindless_buffer.fs.1.bin",
+          "build/spirv/forward_bindless_buffer.fs.2.bin",
+          "build/spirv/forward_bindless_buffer.fs.3.bin"
         ]
       },
       "forwardAdvanced": {
@@ -1246,6 +1305,12 @@
       "shadowCull": {
         "compute": "build/spirv/shadow_cull.cs.bin"
       },
+      "gpuDrivenCull": {
+        "compute": "build/spirv/gpu_driven_cull.cs.bin"
+      },
+      "gpuDrivenTransparentSort": {
+        "compute": "build/spirv/gpu_driven_transparent_sort.cs.bin"
+      },
       "skinning": {
         "compute": "build/spirv/skinning.cs.bin"
       },
@@ -1291,6 +1356,43 @@
       },
       "gbuffer": {
         "vertex": "build/spirv/forward.vs.bin",
+        "fragments": [
+          "build/spirv/gbuffer.fs.0.bin",
+          "build/spirv/gbuffer.fs.1.bin",
+          "build/spirv/gbuffer.fs.2.bin",
+          "build/spirv/gbuffer.fs.3.bin",
+          "build/spirv/gbuffer.fs.4.bin",
+          "build/spirv/gbuffer.fs.5.bin",
+          "build/spirv/gbuffer.fs.6.bin",
+          "build/spirv/gbuffer.fs.7.bin",
+          "build/spirv/gbuffer.fs.8.bin",
+          "build/spirv/gbuffer.fs.9.bin",
+          "build/spirv/gbuffer.fs.10.bin",
+          "build/spirv/gbuffer.fs.11.bin",
+          "build/spirv/gbuffer.fs.12.bin",
+          "build/spirv/gbuffer.fs.13.bin",
+          "build/spirv/gbuffer.fs.14.bin",
+          "build/spirv/gbuffer.fs.15.bin",
+          "build/spirv/gbuffer.fs.16.bin",
+          "build/spirv/gbuffer.fs.17.bin",
+          "build/spirv/gbuffer.fs.18.bin",
+          "build/spirv/gbuffer.fs.19.bin",
+          "build/spirv/gbuffer.fs.20.bin",
+          "build/spirv/gbuffer.fs.21.bin",
+          "build/spirv/gbuffer.fs.22.bin",
+          "build/spirv/gbuffer.fs.23.bin",
+          "build/spirv/gbuffer.fs.24.bin",
+          "build/spirv/gbuffer.fs.25.bin",
+          "build/spirv/gbuffer.fs.26.bin",
+          "build/spirv/gbuffer.fs.27.bin",
+          "build/spirv/gbuffer.fs.28.bin",
+          "build/spirv/gbuffer.fs.29.bin",
+          "build/spirv/gbuffer.fs.30.bin",
+          "build/spirv/gbuffer.fs.31.bin"
+        ]
+      },
+      "gbufferInstanced": {
+        "vertex": "build/spirv/forward_instanced.vs.bin",
         "fragments": [
           "build/spirv/gbuffer.fs.0.bin",
           "build/spirv/gbuffer.fs.1.bin",
@@ -1662,9 +1764,24 @@
       "depthPyramidCompute": {
         "compute": "build/spirv/depth_pyramid_compute.cs.bin"
       },
+      "depthPyramidMaxCompute": {
+        "compute": "build/spirv/depth_pyramid_max_compute.cs.bin"
+      },
+      "probeConvolveCompute": {
+        "compute": "build/spirv/probe_convolve.cs.bin"
+      },
       "sky": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
         "fragment": "build/spirv/sky.fs.bin"
+      },
+      "fogVoxelization": {
+        "compute": "build/spirv/fog_voxelization.cs.bin"
+      },
+      "volumetricLighting": {
+        "compute": "build/spirv/volumetric_lighting.cs.bin"
+      },
+      "volumetricLightingFiltering": {
+        "compute": "build/spirv/volumetric_lighting_filtering.cs.bin"
       },
       "volumetricFog": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
@@ -1711,6 +1828,10 @@
       "debugLightmap": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
         "fragment": "build/spirv/debug_lightmap.fs.bin"
+      },
+      "debugReflectionProbe": {
+        "vertex": "build/spirv/depth_pyramid.vs.bin",
+        "fragment": "build/spirv/debug_reflection_probe.fs.bin"
       },
       "debugSsao": {
         "vertex": "build/spirv/depth_pyramid.vs.bin",
@@ -1825,70 +1946,37 @@
         "vertex": "build/spirv/wireframe.vs.bin",
         "fragment": "build/spirv/wireframe.fs.bin"
       },
+      "sprite": {
+        "vertex": "build/spirv/sprite.vs.bin",
+        "fragment": "build/spirv/sprite.fs.bin"
+      },
       "ui": {
         "vertex": "build/spirv/imgui.vs.bin",
         "fragment": "build/spirv/imgui.fs.bin"
       },
-      "gpuDrivenCull": {
-        "compute": "build/spirv/gpu_driven_cull.cs.bin"
+      "spritePlanarLit": {
+        "vertex": "build/spirv/sprite_planar_lit.vs.bin",
+        "fragment": "build/spirv/sprite_planar_lit.fs.bin"
       },
-      "gpuDrivenTransparentSort": {
-        "compute": "build/spirv/gpu_driven_transparent_sort.cs.bin"
+      "spritePlanarNormal": {
+        "vertex": "build/spirv/sprite_planar_normal.vs.bin",
+        "fragment": "build/spirv/sprite_planar_normal.fs.bin"
       },
-      "depthPyramidMaxCompute": {
-        "compute": "build/spirv/depth_pyramid_max_compute.cs.bin"
+      "planarLight": {
+        "vertex": "build/spirv/planar_light.vs.bin",
+        "fragment": "build/spirv/planar_light.fs.bin"
       },
-      "gbufferInstanced": {
-        "vertex": "build/spirv/forward_instanced.vs.bin",
-        "fragments": [
-          "build/spirv/gbuffer.fs.0.bin",
-          "build/spirv/gbuffer.fs.1.bin",
-          "build/spirv/gbuffer.fs.2.bin",
-          "build/spirv/gbuffer.fs.3.bin",
-          "build/spirv/gbuffer.fs.4.bin",
-          "build/spirv/gbuffer.fs.5.bin",
-          "build/spirv/gbuffer.fs.6.bin",
-          "build/spirv/gbuffer.fs.7.bin",
-          "build/spirv/gbuffer.fs.8.bin",
-          "build/spirv/gbuffer.fs.9.bin",
-          "build/spirv/gbuffer.fs.10.bin",
-          "build/spirv/gbuffer.fs.11.bin",
-          "build/spirv/gbuffer.fs.12.bin",
-          "build/spirv/gbuffer.fs.13.bin",
-          "build/spirv/gbuffer.fs.14.bin",
-          "build/spirv/gbuffer.fs.15.bin",
-          "build/spirv/gbuffer.fs.16.bin",
-          "build/spirv/gbuffer.fs.17.bin",
-          "build/spirv/gbuffer.fs.18.bin",
-          "build/spirv/gbuffer.fs.19.bin",
-          "build/spirv/gbuffer.fs.20.bin",
-          "build/spirv/gbuffer.fs.21.bin",
-          "build/spirv/gbuffer.fs.22.bin",
-          "build/spirv/gbuffer.fs.23.bin",
-          "build/spirv/gbuffer.fs.24.bin",
-          "build/spirv/gbuffer.fs.25.bin",
-          "build/spirv/gbuffer.fs.26.bin",
-          "build/spirv/gbuffer.fs.27.bin",
-          "build/spirv/gbuffer.fs.28.bin",
-          "build/spirv/gbuffer.fs.29.bin",
-          "build/spirv/gbuffer.fs.30.bin",
-          "build/spirv/gbuffer.fs.31.bin"
-        ]
+      "planarLightVolume": {
+        "vertex": "build/spirv/planar_light_volume.vs.bin",
+        "fragment": "build/spirv/planar_light_volume.fs.bin"
       },
-      "bindlessForward": {
-        "vertex": "build/spirv/forward_bindless.vs.bin",
-        "fragments": [
-          "build/spirv/forward_bindless.fs.0.bin",
-          "build/spirv/forward_bindless.fs.1.bin",
-          "build/spirv/forward_bindless.fs.2.bin",
-          "build/spirv/forward_bindless.fs.3.bin"
-        ],
-        "bufferFragments": [
-          "build/spirv/forward_bindless_buffer.fs.0.bin",
-          "build/spirv/forward_bindless_buffer.fs.1.bin",
-          "build/spirv/forward_bindless_buffer.fs.2.bin",
-          "build/spirv/forward_bindless_buffer.fs.3.bin"
-        ]
+      "planarShadow": {
+        "vertex": "build/spirv/planar_shadow.vs.bin",
+        "fragment": "build/spirv/planar_shadow.fs.bin"
+      },
+      "planarShadowVolume": {
+        "vertex": "build/spirv/planar_shadow.vs.bin",
+        "fragment": "build/spirv/planar_shadow.fs.bin"
       }
     }
   }

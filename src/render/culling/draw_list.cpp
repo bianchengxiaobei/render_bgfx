@@ -93,6 +93,10 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
 
     for (uint32_t objectIndex = 0; objectIndex < scene.objects.size(); ++objectIndex) {
         const RenderObject& object = scene.objects[objectIndex];
+        if ((desc.cullingMask & (1u << (object.layer & 31u))) == 0u) {
+            ++m_filteredCount;
+            continue;
+        }
         if (object.meshIndex >= scene.meshes.size() ||
             (desc.requireLightmap && !object.hasLightmap()) ||
             (desc.shadowCasterFilter == ShadowCasterFilter::StaticOnly && !object.staticShadowCaster) ||
@@ -109,7 +113,12 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
             }
 
             const asset::Material& material = scene.materials[subMesh.materialIndex];
-            const ShaderPassMask passMask = defaultShaderPassMask(material);
+            ShaderPassMask passMask = defaultShaderPassMask(material);
+            if (object.shadowCastingMode == ShadowCastingMode::Off) {
+                passMask &= ~shaderPassMask(ShaderPass::ShadowCaster);
+            } else if (object.shadowCastingMode == ShadowCastingMode::ShadowsOnly) {
+                passMask &= shaderPassMask(ShaderPass::ShadowCaster);
+            }
             if ((passMask & desc.passTags) == 0) {
                 ++m_filteredCount;
                 continue;

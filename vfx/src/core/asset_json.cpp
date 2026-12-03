@@ -61,6 +61,11 @@ bool isIdentifier(std::string_view name) {
     });
 }
 
+bool isReservedAttributeName(std::string_view name) noexcept {
+    return findBuiltInAttribute(name) != nullptr || name == kTexIndexAttribute ||
+           name == kTexIndexBlendAttribute;
+}
+
 bool isKnownExpressionOp(std::string_view op) {
     static constexpr std::string_view kOps[] = {
         "attr",
@@ -640,7 +645,7 @@ public:
                     fail(child(path, "name"), "duplicate property '" + property.name + "'");
                     return nullptr;
                 }
-                if (findBuiltInAttribute(property.name) != nullptr) {
+                if (isReservedAttributeName(property.name)) {
                     fail(child(path, "name"), "property name '" + property.name + "' is reserved by a built-in attribute");
                     return nullptr;
                 }
@@ -665,7 +670,7 @@ public:
                 if (!parseAttribute((*attributes)[i], path, attribute)) {
                     return nullptr;
                 }
-                if (findBuiltInAttribute(attribute.name) != nullptr) {
+                if (isReservedAttributeName(attribute.name)) {
                     fail(child(path, "name"), "custom attribute '" + attribute.name + "' conflicts with a built-in attribute");
                     return nullptr;
                 }
@@ -992,6 +997,55 @@ private:
         return true;
     }
 
+    bool parseCurveWrapMode(const Json& value, const std::string& path, CurveWrapMode& out) {
+        if (value.is_string()) {
+            const std::string name = value.get<std::string>();
+            if (name == "default") {
+                out = CurveWrapMode::Default;
+                return true;
+            }
+            if (name == "once") {
+                out = CurveWrapMode::Once;
+                return true;
+            }
+            if (name == "loop") {
+                out = CurveWrapMode::Loop;
+                return true;
+            }
+            if (name == "pingPong") {
+                out = CurveWrapMode::PingPong;
+                return true;
+            }
+            if (name == "clamp" || name == "clampForever") {
+                out = CurveWrapMode::Clamp;
+                return true;
+            }
+            return fail(path, "unknown curve wrap mode '" + name + "'");
+        }
+        if (!value.is_number_integer()) {
+            return fail(path, "must be a wrap mode string or integer");
+        }
+        const std::int64_t numeric = value.get<std::int64_t>();
+        switch (numeric) {
+        case 0:
+            out = CurveWrapMode::Default;
+            return true;
+        case 1:
+            out = CurveWrapMode::Once;
+            return true;
+        case 2:
+            out = CurveWrapMode::Loop;
+            return true;
+        case 4:
+            out = CurveWrapMode::PingPong;
+            return true;
+        case 8:
+            out = CurveWrapMode::Clamp;
+            return true;
+        default:
+            return fail(path, "unknown curve wrap mode value");
+        }
+    }
     bool parseGradientKeys(const Json& keys, const std::string& path, std::vector<GradientKey>& out) {
         if (!keys.is_array() || keys.empty()) {
             return fail(path, "must be a non-empty array");
@@ -1041,7 +1095,8 @@ private:
         if (!value.is_object()) {
             return fail(path, "must be an object");
         }
-        static constexpr const char* kFields[] = {"name", "type", "default", "keys"};
+        static constexpr const char* kFields[] = {"name",   "type",       "default",
+                                                  "keys",   "preWrapMode", "postWrapMode"};
         if (!checkKnownFields(value, path, kFields)) {
             return false;
         }
@@ -1051,7 +1106,7 @@ private:
         if (!isIdentifier(out.name)) {
             return fail(child(path, "name"), "must be a valid identifier");
         }
-        if (findBuiltInAttribute(out.name) != nullptr) {
+        if (isReservedAttributeName(out.name)) {
             return fail(child(path, "name"), "property name is reserved by a built-in attribute");
         }
 
@@ -1083,6 +1138,21 @@ private:
             return fail(child(path, "type"), "unknown property type '" + typeName + "'");
         }
 
+
+        const auto preWrap = value.find("preWrapMode");
+        const auto postWrap = value.find("postWrapMode");
+        if (out.type == PropertyType::Curve) {
+            if (preWrap != value.end() &&
+                !parseCurveWrapMode(*preWrap, child(path, "preWrapMode"), out.preWrapMode)) {
+                return false;
+            }
+            if (postWrap != value.end() &&
+                !parseCurveWrapMode(*postWrap, child(path, "postWrapMode"), out.postWrapMode)) {
+                return false;
+            }
+        } else if (preWrap != value.end() || postWrap != value.end()) {
+            return fail(path, "curve wrap modes require a curve property");
+        }
         const auto defaultIt = value.find("default");
         const auto keysIt = value.find("keys");
         if (out.type == PropertyType::Curve) {
@@ -1189,6 +1259,7 @@ private:
         } else {
             return fail(child(path, "type"), "unknown attribute type '" + typeName + "'");
         }
+
 
         const auto defaultIt = value.find("default");
         if (defaultIt == value.end()) {
@@ -1317,6 +1388,19 @@ private:
                 return true;
             }
             return fail(child(path, field), "must be a float3/float4");
+        };
+        const auto vector2 = [&](std::string_view field) {
+            const Value* value = block.parameter(field);
+            if (value == nullptr || value->isExpression()) {
+                return true;
+            }
+            if (!value->array.empty()) {
+                if (value->array.size() != 2) {
+                    return fail(child(child(path, field), "length"), "must contain 2 components");
+                }
+                return true;
+            }
+            return fail(child(path, field), "must be a float2");
         };
         const auto scalar = [&](std::string_view field) {
             const Value* value = block.parameter(field);
@@ -1453,6 +1537,147 @@ private:
                 return fail(child(path, "curve"), "must be a curve property name or expression");
             }
         }
+        if (block.type == "flipbook_play") {
+            const Value* cyclesMode = block.parameter("cyclesMode");
+            if (cyclesMode != nullptr &&
+                (cyclesMode->isExpression() || cyclesMode->kind != Value::Kind::String ||
+                 (cyclesMode->string != "constant" && cyclesMode->string != "random" &&
+                  cyclesMode->string != "randomFullCycle"))) {
+                return fail(child(path, "cyclesMode"),
+                            "must be 'constant', 'random', or 'randomFullCycle'");
+            }
+            const bool randomCycles = cyclesMode != nullptr &&
+                                      (cyclesMode->string == "random" ||
+                                       cyclesMode->string == "randomFullCycle");
+            const Value* frameRateMode = block.parameter("frameRateMode");
+            if (frameRateMode != nullptr &&
+                (frameRateMode->isExpression() || frameRateMode->kind != Value::Kind::String ||
+                 (frameRateMode->string != "constant" && frameRateMode->string != "random" &&
+                  frameRateMode->string != "overLifetime" &&
+                  frameRateMode->string != "bySpeed" && frameRateMode->string != "custom"))) {
+                return fail(child(path, "frameRateMode"),
+                            "must be 'constant', 'random', 'overLifetime', 'bySpeed', or "
+                            "'custom'");
+            }
+            const bool randomFrameRate = frameRateMode != nullptr &&
+                                         frameRateMode->string == "random";
+            const bool curveFrameRate = frameRateMode != nullptr &&
+                                        (frameRateMode->string == "overLifetime" ||
+                                         frameRateMode->string == "bySpeed" ||
+                                         frameRateMode->string == "custom");
+            if ((randomCycles ? !vector2("cycles") : !scalar("cycles")) ||
+                !scalar("startOffset") || !integer("seed")) {
+                return false;
+            }
+            if (curveFrameRate) {
+                const Value* frameRate = block.parameter("frameRate");
+                if (frameRate == nullptr || frameRate->isExpression() ||
+                    frameRate->kind != Value::Kind::String || frameRate->string.empty()) {
+                    return fail(child(path, "frameRate"),
+                                "must be a curve property name in curve frameRate modes");
+                }
+                if (frameRateMode->string == "bySpeed") {
+                    const Value* speedRange = block.parameter("speedRange");
+                    if (speedRange == nullptr) {
+                        return fail(child(path, "speedRange"),
+                                    "is required for bySpeed frameRate mode");
+                    }
+                    if (!vector2("speedRange")) {
+                        return false;
+                    }
+                    if (!speedRange->isExpression() && speedRange->array.size() == 2 &&
+                        speedRange->array[1].number < speedRange->array[0].number) {
+                        return fail(child(path, "speedRange"), "must be ordered as [min,max]");
+                    }
+                }
+                if (frameRateMode->string == "custom") {
+                    if (block.parameter("sampleTime") == nullptr) {
+                        return fail(child(path, "sampleTime"),
+                                    "is required for custom frameRate mode");
+                    }
+                    if (!scalar("sampleTime")) {
+                        return false;
+                    }
+                }
+            } else if (randomFrameRate ? !vector2("frameRate") : !scalar("frameRate")) {
+                return false;
+            }
+            const Value* mode = block.parameter("mode");
+            if (mode != nullptr &&
+                (mode->isExpression() || mode->kind != Value::Kind::String ||
+                 (mode->string != "cycles" && mode->string != "frameRate"))) {
+                return fail(child(path, "mode"), "must be 'cycles' or 'frameRate'");
+            }
+            const Value* reverse = block.parameter("reverse");
+            if (reverse != nullptr && (reverse->isExpression() || reverse->kind != Value::Kind::Bool)) {
+                return fail(child(path, "reverse"), "must be a boolean");
+            }
+            if (!integer("index") || !vector2("frameRange") || !boolean("clampBlending") ||
+                !boolean("useCustomRange")) {
+                return false;
+            }
+            const Value* animationRange = block.parameter("animationRange");
+            if (animationRange != nullptr &&
+                (animationRange->isExpression() || animationRange->kind != Value::Kind::String ||
+                 (animationRange->string != "entireFlipbook" &&
+                  animationRange->string != "flipbookRow" &&
+                  animationRange->string != "flipbookColumn" &&
+                  animationRange->string != "startEndFrames"))) {
+                return fail(child(path, "animationRange"),
+                            "must be 'entireFlipbook', 'flipbookRow', 'flipbookColumn', or "
+                            "'startEndFrames'");
+            }
+            const Value* customCurve = block.parameter("customCurve");
+            if (customCurve != nullptr &&
+                (customCurve->isExpression() || customCurve->kind != Value::Kind::String)) {
+                return fail(child(path, "customCurve"),
+                            "must be a curve property name or an empty string");
+            }
+            const Value* clampBlendingValue = block.parameter("clampBlending");
+            if (clampBlendingValue != nullptr && clampBlendingValue->kind != Value::Kind::Bool) {
+                return fail(child(path, "clampBlending"), "must be a literal bool");
+            }
+            const Value* useCustomRangeValue = block.parameter("useCustomRange");
+            if (useCustomRangeValue != nullptr && useCustomRangeValue->kind != Value::Kind::Bool) {
+                return fail(child(path, "useCustomRange"), "must be a literal bool");
+            }
+            const std::string modeName = mode != nullptr ? mode->string : "cycles";
+            const std::string frameRateModeName =
+                frameRateMode != nullptr ? frameRateMode->string : "constant";
+            const std::string animationRangeName =
+                animationRange != nullptr ? animationRange->string : "entireFlipbook";
+            const std::string customCurveName = customCurve != nullptr ? customCurve->string : "";
+            const bool clampBlending = clampBlendingValue != nullptr && clampBlendingValue->boolean;
+            const bool useCustomRange = useCustomRangeValue != nullptr && useCustomRangeValue->boolean;
+            if (modeName == "cycles" && frameRateModeName != "constant") {
+                return fail(child(path, "frameRateMode"), "requires frameRate playback mode");
+            }
+            if (modeName == "frameRate" && !customCurveName.empty()) {
+                return fail(child(path, "customCurve"), "requires cycles playback mode");
+            }
+            if (modeName == "frameRate" && clampBlending) {
+                return fail(child(path, "clampBlending"), "requires cycles mode");
+            }
+            if (modeName == "frameRate" && animationRangeName != "entireFlipbook" &&
+                !useCustomRange) {
+                return fail(child(path, "useCustomRange"),
+                            "must be true for frameRate animation ranges");
+            }
+            const Value* frameRange = block.parameter("frameRange");
+            if (frameRange != nullptr && !frameRange->isExpression() &&
+                !frameRange->array.empty()) {
+                for (const Value& component : frameRange->array) {
+                    if (component.kind != Value::Kind::Number) {
+                        return fail(child(path, "frameRange"), "must contain numbers");
+                    }
+                }
+                if (frameRange->array[0].number < 0.0 ||
+                    frameRange->array[1].number < frameRange->array[0].number) {
+                    return fail(child(path, "frameRange"),
+                                "must be non-negative and ordered as [first,last]");
+                }
+            }
+        }
         if (block.type == "trigger_event") {
             if (!string("event") || !scalar("count")) {
                 return false;
@@ -1491,8 +1716,10 @@ private:
             return fail(path, "must be an object");
         }
         static constexpr const char* kFields[] = {
-            "type", "lit", "blend", "texture", "softParticles", "softDistance", "castShadows",
-            "generateMotionVector", "sortPriority", "metallic", "roughness", "sort", "sortOrder",
+            "type", "mesh", "lit", "blend", "texture", "softParticles", "softDistance",
+            "castShadows", "generateMotionVector", "sortPriority", "metallic", "roughness",
+            "tilingMode", "swapUV", "segments", "texCoord", "uvMode", "uvScale", "uvBias",
+            "flipbookSize", "flipbookBlend", "sort", "sortOrder",
         };
         if (!checkKnownFields(value, path, kFields)) {
             return false;
@@ -1505,11 +1732,232 @@ private:
             }
             typeName = typeIt->get<std::string>();
         }
-        if (typeName != "quad") {
-            return fail(child(path, "type"), "V1 supports only 'quad' outputs");
+        if (typeName == "quad") {
+            out.type = OutputType::Quad;
+        } else if (typeName == "mesh") {
+            out.type = OutputType::Mesh;
+        } else if (typeName == "ribbon") {
+            out.type = OutputType::Ribbon;
+        } else {
+            return fail(child(path, "type"),
+                        "unknown output type '" + typeName + "' (expected quad, mesh, or ribbon)");
         }
-        out.type = OutputType::Quad;
 
+        const auto mesh = value.find("mesh");
+        if (mesh != value.end()) {
+            if (out.type != OutputType::Mesh) {
+                return fail(child(path, "mesh"), "requires type 'mesh'");
+            }
+            if (!mesh->is_string()) {
+                return fail(child(path, "mesh"), "must be a string");
+            }
+            out.mesh = mesh->get<std::string>();
+        }
+        if (out.type == OutputType::Mesh && out.mesh.empty()) {
+            out.mesh = "cube";
+        }
+        if (out.type == OutputType::Mesh && out.mesh != "cube" && out.mesh != "triangle" &&
+            (out.mesh.size() < 4u || out.mesh.substr(out.mesh.size() - 4u) != ".obj")) {
+            return fail(child(path, "mesh"), "unknown mesh '" + out.mesh +
+                                                "' (expected cube, triangle, or .obj)");
+        }
+
+        const auto uvMode = value.find("uvMode");
+        if (uvMode != value.end()) {
+            const std::string fieldPath = child(path, "uvMode");
+            if (!uvMode->is_string()) {
+                return fail(fieldPath, "must be a string");
+            }
+            const std::string name = uvMode->get<std::string>();
+            if (name == "default") {
+                out.uvMode = UVMode::Default;
+            } else if (name == "scaleAndBias") {
+                out.uvMode = UVMode::ScaleAndBias;
+            } else if (name == "flipbook") {
+                out.uvMode = UVMode::Flipbook;
+            } else {
+                return fail(fieldPath, "unknown UV mode '" + name +
+                                           "' (expected default, scaleAndBias, or flipbook)");
+            }
+        }
+        const auto readUVVector = [&](const char* field, Vec2& constant,
+                                      std::string& property, Value& expression) {
+            const auto it = value.find(field);
+            if (it == value.end()) {
+                return true;
+            }
+            const std::string fieldPath = child(path, field);
+            if (out.uvMode != UVMode::ScaleAndBias) {
+                return fail(fieldPath, "requires uvMode 'scaleAndBias'");
+            }
+            if (it->is_object()) {
+                return parseValueChecked(*it, fieldPath, expression);
+            }
+            if (it->is_string()) {
+                property = it->get<std::string>();
+                if (property.empty()) {
+                    return fail(fieldPath, "must not be empty");
+                }
+                const Property* found = findProperty(properties, property);
+                if (found == nullptr) {
+                    return fail(fieldPath, "unknown property '" + property + "'");
+                }
+                if (found->type != PropertyType::Vector2) {
+                    return fail(fieldPath, "property '" + property +
+                                               "' must be a vector2");
+                }
+                return true;
+            }
+            if (!it->is_array() || it->size() != 2u) {
+                return fail(fieldPath, "must be an array of two numbers or vector2 expression");
+            }
+            return readFloat((*it)[0], element(fieldPath, 0), constant.x) &&
+                   readFloat((*it)[1], element(fieldPath, 1), constant.y);
+        };
+        if (!readUVVector("uvScale", out.uvScale, out.uvScaleProperty,
+                         out.uvScaleExpression) ||
+            !readUVVector("uvBias", out.uvBias, out.uvBiasProperty,
+                         out.uvBiasExpression)) {
+            return false;
+        }
+        const auto flipbookSize = value.find("flipbookSize");
+        if (flipbookSize != value.end()) {
+            const std::string fieldPath = child(path, "flipbookSize");
+            if (out.uvMode != UVMode::Flipbook) {
+                return fail(fieldPath, "requires uvMode 'flipbook'");
+            }
+            if (flipbookSize->is_object()) {
+                return parseValueChecked(*flipbookSize, fieldPath,
+                                         out.flipbookSizeExpression);
+            }
+            if (flipbookSize->is_string()) {
+                out.flipbookSizeProperty = flipbookSize->get<std::string>();
+                if (out.flipbookSizeProperty.empty()) {
+                    return fail(fieldPath, "must not be empty");
+                }
+                const Property* found = findProperty(properties, out.flipbookSizeProperty);
+                if (found == nullptr) {
+                    return fail(fieldPath,
+                                "unknown property '" + out.flipbookSizeProperty + "'");
+                }
+                if (found->type != PropertyType::Vector2) {
+                    return fail(fieldPath, "property '" + out.flipbookSizeProperty +
+                                               "' must be a vector2");
+                }
+            } else {
+                if (!flipbookSize->is_array() || flipbookSize->size() != 2u) {
+                    return fail(fieldPath,
+                                "must be an array of two positive numbers or vector2 property name");
+                }
+                if (!readFloat((*flipbookSize)[0], element(fieldPath, 0), out.flipbookSize.x) ||
+                    !readFloat((*flipbookSize)[1], element(fieldPath, 1), out.flipbookSize.y)) {
+                    return false;
+                }
+                if (!(out.flipbookSize.x > 0.0f) || !(out.flipbookSize.y > 0.0f)) {
+                    return fail(fieldPath, "must contain two positive numbers");
+                }
+            }
+        }
+        const auto flipbookBlend = value.find("flipbookBlend");
+        if (flipbookBlend != value.end()) {
+            const std::string fieldPath = child(path, "flipbookBlend");
+            if (out.uvMode != UVMode::Flipbook) {
+                return fail(fieldPath, "requires uvMode 'flipbook'");
+            }
+            if (!readBool(value, "flipbookBlend", fieldPath, out.flipbookBlend)) {
+                return false;
+            }
+        }
+
+        const auto tilingMode = value.find("tilingMode");
+        if (tilingMode != value.end()) {
+            if (out.type != OutputType::Ribbon) {
+                return fail(child(path, "tilingMode"), "requires type 'ribbon'");
+            }
+            if (!tilingMode->is_string()) {
+                return fail(child(path, "tilingMode"), "must be a string");
+            }
+            const std::string name = tilingMode->get<std::string>();
+            if (name == "stretch") {
+                out.ribbonTiling = RibbonTilingMode::Stretch;
+            } else if (name == "repeatPerSegment") {
+                out.ribbonTiling = RibbonTilingMode::RepeatPerSegment;
+            } else if (name == "custom") {
+                out.ribbonTiling = RibbonTilingMode::Custom;
+            } else {
+                return fail(child(path, "tilingMode"),
+                            "unknown ribbon tiling mode '" + name +
+                                "' (expected stretch, repeatPerSegment, or custom)");
+            }
+        }
+        const auto texCoord = value.find("texCoord");
+        if (texCoord != value.end()) {
+            const std::string fieldPath = child(path, "texCoord");
+            if (out.type != OutputType::Ribbon) {
+                return fail(fieldPath, "requires type 'ribbon'");
+            }
+            if (out.ribbonTiling != RibbonTilingMode::Custom) {
+                return fail(fieldPath, "requires tilingMode 'custom'");
+            }
+            if (texCoord->is_object()) {
+                return parseValueChecked(*texCoord, fieldPath,
+                                         out.ribbonTexCoordExpression);
+            } else if (texCoord->is_number()) {
+                if (!readFloat(*texCoord, fieldPath, out.ribbonTexCoord)) {
+                    return false;
+                }
+            } else if (texCoord->is_string()) {
+                out.ribbonTexCoordProperty = texCoord->get<std::string>();
+                if (out.ribbonTexCoordProperty.empty()) {
+                    return fail(fieldPath, "must not be empty");
+                }
+                const Property* found = findProperty(properties, out.ribbonTexCoordProperty);
+                if (found == nullptr) {
+                    return fail(fieldPath,
+                                "unknown property '" + out.ribbonTexCoordProperty + "'");
+                }
+                if (found->type != PropertyType::Float) {
+                    return fail(fieldPath, "property '" + out.ribbonTexCoordProperty +
+                                               "' must be a float");
+                }
+            } else {
+                return fail(fieldPath, "must be a number or float property name");
+            }
+        }
+        const auto swapUV = value.find("swapUV");
+        if (swapUV != value.end()) {
+            if (out.type != OutputType::Ribbon) {
+                return fail(child(path, "swapUV"), "requires type 'ribbon'");
+            }
+            if (!readBool(value, "swapUV", child(path, "swapUV"), out.ribbonSwapUV)) {
+                return false;
+            }
+        }
+        const auto segments = value.find("segments");
+        if (segments != value.end()) {
+            const std::string fieldPath = child(path, "segments");
+            if (out.type != OutputType::Ribbon) {
+                return fail(fieldPath, "requires type 'ribbon'");
+            }
+            if (!segments->is_number_integer()) {
+                return fail(fieldPath, "must be an integer in [2, 8]");
+            }
+            if (segments->is_number_unsigned()) {
+                const std::uint64_t raw = segments->get<std::uint64_t>();
+                if (raw < 2u || raw > static_cast<std::uint64_t>(kRibbonMaxSegments)) {
+                    return fail(fieldPath, "must be in [2, 8]");
+                }
+                out.ribbonSegments = static_cast<std::uint32_t>(raw);
+            } else {
+                const std::int64_t raw = segments->get<std::int64_t>();
+                if (raw < 2 || raw > static_cast<std::int64_t>(kRibbonMaxSegments)) {
+                    return fail(fieldPath, "must be in [2, 8]");
+                }
+                out.ribbonSegments = static_cast<std::uint32_t>(raw);
+            }
+        }
+
+        out.generateMotionVector = out.type == OutputType::Quad;
         if (!readBool(value, "lit", child(path, "lit"), out.lit) ||
             !readBool(value, "softParticles", child(path, "softParticles"), out.softParticles) ||
             !readBool(value, "castShadows", child(path, "castShadows"), out.castShadows) ||
@@ -2141,6 +2589,11 @@ std::uint64_t hashGraph(const Graph& graph) {
             hashFloat(hash, key.time);
             hashFloat(hash, key.value);
         }
+        if (property.preWrapMode != CurveWrapMode::Clamp ||
+            property.postWrapMode != CurveWrapMode::Clamp) {
+            hashU64(hash, static_cast<std::uint64_t>(property.preWrapMode));
+            hashU64(hash, static_cast<std::uint64_t>(property.postWrapMode));
+        }
         hashU64(hash, property.gradient.size());
         for (const GradientKey& key : property.gradient) {
             hashFloat(hash, key.time);
@@ -2225,12 +2678,60 @@ std::uint64_t hashGraph(const Graph& graph) {
         hashU64(hash, system.outputs.size());
         for (const OutputDesc& output : system.outputs) {
             hashU64(hash, static_cast<std::uint64_t>(output.type));
+            hashString(hash, output.mesh);
             hashU64(hash, output.lit ? 1u : 0u);
             hashU64(hash, static_cast<std::uint64_t>(output.blend));
             hashString(hash, output.texture);
             hashU64(hash, output.softParticles ? 1u : 0u);
             hashU64(hash, output.castShadows ? 1u : 0u);
             hashU64(hash, output.generateMotionVector ? 1u : 0u);
+            if (output.ribbonTiling != RibbonTilingMode::Stretch) {
+                hashU64(hash, static_cast<std::uint64_t>(output.ribbonTiling));
+            }
+            if (output.ribbonSwapUV) {
+                hashU64(hash, 1u);
+            }
+            if (output.ribbonSegments != 2u) {
+                hashU64(hash, output.ribbonSegments);
+            }
+            if (output.ribbonTexCoord != 0.0f) {
+                hashFloat(hash, output.ribbonTexCoord);
+            }
+            if (!output.ribbonTexCoordProperty.empty()) {
+                hashU64(hash, 1u);
+                hashString(hash, output.ribbonTexCoordProperty);
+            }
+            if (output.ribbonTexCoordExpression.kind != Value::Kind::Invalid) {
+                hashU64(hash, 2u);
+                hashValue(hash, output.ribbonTexCoordExpression);
+            }
+            if (output.uvMode != UVMode::Default) {
+                hashU64(hash, static_cast<std::uint64_t>(output.uvMode));
+                hashFloat(hash, output.uvScale.x);
+                hashFloat(hash, output.uvScale.y);
+                hashFloat(hash, output.uvBias.x);
+                hashFloat(hash, output.uvBias.y);
+                hashString(hash, output.uvScaleProperty);
+                hashString(hash, output.uvBiasProperty);
+                hashFloat(hash, output.flipbookSize.x);
+                hashFloat(hash, output.flipbookSize.y);
+                hashString(hash, output.flipbookSizeProperty);
+                if (output.uvScaleExpression.kind != Value::Kind::Invalid) {
+                    hashU64(hash, 2u);
+                    hashValue(hash, output.uvScaleExpression);
+                }
+                if (output.uvBiasExpression.kind != Value::Kind::Invalid) {
+                    hashU64(hash, 3u);
+                    hashValue(hash, output.uvBiasExpression);
+                }
+                if (output.flipbookSizeExpression.kind != Value::Kind::Invalid) {
+                    hashU64(hash, 4u);
+                    hashValue(hash, output.flipbookSizeExpression);
+                }
+                if (output.flipbookBlend) {
+                    hashU64(hash, 1u);
+                }
+            }
             if (output.sortPriority != 0) {
                 hashU64(hash, static_cast<std::uint64_t>(output.sortPriority));
             }
@@ -2321,6 +2822,9 @@ ParseResult parseGraphJson(std::string_view json, std::string_view sourceName, G
 
     GraphParser parser(root, result.errors, mode);
     result.graph = parser.parse();
+    if (result.graph != nullptr) {
+        result.graph->sourcePath = std::string(sourceName);
+    }
     if (!result.errors.empty()) {
         result.graph.reset();
         const JsonLocationFinder finder(json);

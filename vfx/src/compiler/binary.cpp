@@ -35,6 +35,8 @@ enum SectionId : std::uint32_t {
     kEvents = 9,
     kBounds = 11,
     kCulling = 12,
+    kMesh = 13,
+    kFlipbook = 14,
 };
 
 struct Section {
@@ -488,11 +490,17 @@ std::vector<std::byte> writeAssetBinary(const CompiledAsset& asset,
             appendU8(outputsSection, static_cast<std::uint8_t>(output.sortMode));
             appendU8(outputsSection, static_cast<std::uint8_t>(output.sortOrder));
             appendU32(outputsSection, output.textureProperty);
-            appendU32(outputsSection, output.textureProperty != kInvalidIndex ? 1u : 0u);
+            appendU32(outputsSection, (output.textureProperty != kInvalidIndex ? 1u : 0u) |
+                                          (output.ribbon ? 2u : 0u) |
+                                          (output.externalMesh ? 4u : 0u) |
+                                          (output.ribbonSwapUV ? 8u : 0u) |
+                                          (static_cast<std::uint32_t>(output.ribbonTiling) << 4u) |
+                                          (static_cast<std::uint32_t>(output.uvMode) << 6u) |
+                                          (output.flipbookBlend ? 256u : 0u));
             appendU8(outputsSection, output.softParticles ? 1u : 0u);
             appendU8(outputsSection, output.castShadows ? 1u : 0u);
             appendU8(outputsSection, output.generateMotionVector ? 0u : 1u);
-            appendU8(outputsSection, 0u);
+            appendU8(outputsSection, output.vertexCount == 6u ? 0u : static_cast<std::uint8_t>(std::min(output.vertexCount, 255u)));
             appendU32(outputsSection, std::bit_cast<std::uint32_t>(output.softDistance));
             appendU32(outputsSection, std::bit_cast<std::uint32_t>(output.sortPriority));
         }
@@ -552,6 +560,48 @@ std::vector<std::byte> writeAssetBinary(const CompiledAsset& asset,
         appendU32(cullingData, cullingFlags);
     }
 
+    std::vector<std::byte> meshData;
+    if (asset.mesh.vertexCount > 0u) {
+        appendU32(meshData, asset.mesh.vertexCount);
+        appendU32(meshData, 32u);
+        for (const float value : asset.mesh.vertexData) {
+            appendU32(meshData, std::bit_cast<std::uint32_t>(value));
+        }
+    }
+
+    std::vector<std::byte> flipbookRecords;
+    std::uint32_t flipbookCount = 0u;
+    for (const CompiledSystem& system : asset.systems) {
+        for (const OutputProgram& output : system.outputs) {
+            if (!output.flipbookShadow || output.flipbookTexIndexOffset == kInvalidOffset) {
+                continue;
+            }
+            std::uint32_t propertyIndex = kInvalidOffset;
+            if (!output.flipbookSizeProperty.empty()) {
+                const auto property = std::find_if(
+                    asset.graph->properties.begin(), asset.graph->properties.end(),
+                    [&](const Property& candidate) {
+                        return candidate.name == output.flipbookSizeProperty;
+                    });
+                if (property != asset.graph->properties.end()) {
+                    propertyIndex = static_cast<std::uint32_t>(
+                        std::distance(asset.graph->properties.begin(), property));
+                }
+            }
+            appendU32(flipbookRecords, output.program);
+            appendU32(flipbookRecords, output.flipbookTexIndexOffset);
+            appendU32(flipbookRecords, std::bit_cast<std::uint32_t>(output.flipbookSize.x));
+            appendU32(flipbookRecords, std::bit_cast<std::uint32_t>(output.flipbookSize.y));
+            appendU32(flipbookRecords, propertyIndex);
+            ++flipbookCount;
+        }
+    }
+    std::vector<std::byte> flipbookData;
+    if (flipbookCount > 0u) {
+        appendU32(flipbookData, flipbookCount);
+        flipbookData.insert(flipbookData.end(), flipbookRecords.begin(), flipbookRecords.end());
+    }
+
     std::vector<std::byte> eventsData;
     appendU32(eventsData, static_cast<std::uint32_t>(asset.eventLinks.size()));
     appendU32(eventsData, asset.eventBufferSize);
@@ -598,6 +648,12 @@ std::vector<std::byte> writeAssetBinary(const CompiledAsset& asset,
     }
     if (cullingFlags != 0u) {
         sections.push_back(Section{kCulling, 4, std::move(cullingData)});
+    }
+    if (!meshData.empty()) {
+        sections.push_back(Section{kMesh, 4, std::move(meshData)});
+    }
+    if (!flipbookData.empty()) {
+        sections.push_back(Section{kFlipbook, 4, std::move(flipbookData)});
     }
 
     std::vector<std::byte> table;

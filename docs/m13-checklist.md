@@ -3,7 +3,7 @@
 > 工程根：`E:\Learn\hdrp-bgfx`。
 > 状态：**M13.0–M13.7 已完成并验证**（2026-12-01）。实现记录见 §11。
 > 前置：M3（PostProcessChain / PostProcessProfile / PostProcessSettings）已完成；M4 局部雾体的 box/sphere 距离场可复用。
-> 对应 M12 台账边界：**A08 FrameSettings per-camera / Volume 栈 / FrameSettingsHistory**（本里程碑只关闭其中的 Volume 栈部分；per-camera FrameSettings 另开任务）。
+> 对应 M12 台账边界：**A08 FrameSettings per-camera / Volume 栈 / FrameSettingsHistory**（本里程碑关闭 Volume 栈部分；per-camera FrameSettings/History 已由 M17 关闭）。
 > 原则：先读 HDRP / Core / bgfx 源码再实现；文档只做索引，冲突时以源码为准；每个任务记录实际参考的 `file:line`，实现后回填；不把 M13 细节写回 M3 清单。
 
 ---
@@ -397,7 +397,7 @@ ctest --test-dir build/vs2022 -C Debug -R hbg_tests --output-on-failure
 ## 10. 回填约定
 
 - 每个任务完成后补：实际参考 `file:line`、实现文件、验证命令与结果、剩余偏差。
-- 关闭 M12 台账 A08 的 Volume 部分时，在 `docs/m12-checklist.md` A08 行追加「Volume 栈已由 M13 关闭，per-camera FrameSettings 仍 open」。
+- 关闭 M12 台账 A08 的 Volume 部分时，在 `docs/m12-checklist.md` A08 行追加「Volume 栈已由 M13 关闭，per-camera FrameSettings 仍 open」；后续 M17 已将其关闭。
 - 不把 M13 细节写回 `docs/m3-checklist.md`；M3 的「明确不做 Volume」保留原文，由 M12 台账做跨里程碑收敛。
 
 ---
@@ -453,7 +453,7 @@ ctest --test-dir build/vs2022 -C Debug -R hbg_tests --output-on-failure
 ### 11.5 后续
 
 - M13.7 已收尾；剩余可选项：Volume 动画绑定（当前由外部每帧修改结构）、ColorGrading curves/external LUT（属 B05 后处理 v2）。
-- M12 台账 A08 的 **Volume 栈部分已关闭**；per-camera FrameSettings / FrameSettingsHistory 仍 open。
+- M12 台账 A08 的 **Volume 栈部分已关闭**；per-camera FrameSettings / FrameSettingsHistory 已由 M17 关闭（见 `docs/m17-checklist.md`）。
 
 ### 11.6 M13.7 实现记录（2026-12-01）
 

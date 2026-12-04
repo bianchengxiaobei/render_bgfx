@@ -920,3 +920,66 @@ V1.0b.3 åœ¨ `vfx/include/vfx/expression.h` / `vfx/src/compiler/expression.cpp` å
 - Reference: Unity `VFXSerializer` AnimationCurve pre/post wrap serialization and `VFXExpressionSampleCurve.Evaluate`.
 - Verification: hbg_vfx_tests 103/103 (38,535), compiler 39/39 (917 shaderc / 793 direct), runtime 36/36 (1038), GPU flipbook 2/2, 50 assets, CTest 174/VFX 118.
 - Limits: runtime `Effect::setCurve` still clamps; no Inspector wrap editing; no tangent/weighted key support; Once/Default are approximated by Clamp; CPU reference remains 0..1.
+## 66. V3.53 Curve wrap Inspector editing
+
+- Curve property Inspector adds Pre/Post wrap combos backed by `Document::setPropertyCurveWrapMode`.
+- The setter validates the Curve property and writes `preWrapMode`/`postWrapMode` strings, with undo.
+- V3.52 parser/compiler remains the consumer; no runtime or `.vfxb` format change.
+- The 64-point preview still samples only the control-key range; out-of-range wrap is not drawn.
+- Verification: hbg_vfx_tests 104/104 (38,548), hbg_vfx_editor_compile 1/1, compiler 39/39 (917/793), runtime 36/36 (1038), GPU flipbook 2/2, 50 assets, CTest 174/VFX 118.
+- Limits: `Effect::setCurve` still clamps; no tangent/weighted keys; no gradient wrap.
+## 67. V3.54 Shadow/MV scaleAndBias UV
+
+- OutputProgram/AssetProgram carry scaleAndBias `uvScale`/`uvBias` constants and property indexes.
+- New optional `UVTRANSFORM` section id 15 (32B/record) stores program, scale/bias, and vector2 property indexes; only scaleAndBias outputs emit records.
+- Runtime shadow/MV binding sets `u_vfxUVParams` and encodes `u_vfxFlipbookParams.w` as 0 default, 1 flipbook, 2 scaleAndBias.
+- Shadow/MV VS applies `v_uv = v_uv * u_vfxUVParams.xy + u_vfxUVParams.zw` in scale mode; flipbook atlas logic is unchanged.
+- `uv_scale_visual.vfxb` was rebaked; other asset bytes are unchanged. Static shader pack rebuilt: 990 variants, 0 failed.
+- Reference: Unity `VFXAbstractParticleOutput` ScaleAndBias UV slots.
+- Verification: runtime 36/36 (1047), compiler 39/39 (919 shaderc / 795 direct), hbg_vfx_tests 104/104 (38,548), GPU flipbook 2/2, 50 assets, CTest 174/VFX 118.
+- Limits: shadow/MV only consume constants/vector2 properties; per-particle UV expressions and ribbon custom texCoord remain color-only; no GPU UV screenshot; no per-output clamp/Texture2DArray.
+## 68. V3.55 Shadow/MV ribbon custom texCoord
+
+- OutputProgram/AssetProgram carry ribbon custom `ribbonTexCoord` and a float property index.
+- New optional `RIBBONUV` section id 16 (16B/record) stores program, texCoord, property, and reserved; only custom ribbon outputs emit records.
+- Runtime shadow/MV binding sets `u_vfxRibbonUV` after resolving the float property through `m_propertyValues`.
+- Shadow/MV VS branch on geometry tiling mode 2 and use `u_vfxRibbonUV.x` for U, including swap-UV; Stretch/RepeatPerSegment remain unchanged.
+- `ribbon_custom_uv.vfxb` was rebaked; other asset bytes are unchanged. Targeted `vfx_shadow` and `vfx_motion_vectors` VS rebuilt: 4 variants each, 0 failed.
+- Reference: Unity `VFXConfigPlanarPrimitive.template.hlsl:73-74` and `VFXSubTarget.cs:281`.
+- Verification: runtime 36/36 (1055), compiler 39/39 (921 shaderc / 797 direct), hbg_vfx_tests 104/104 (38,548), GPU flipbook 2/2, 50 assets, CTest 174/VFX 118.
+- Limits: shadow/MV custom texCoord supports constants/float properties only; expressions remain color-only; no GPU UV screenshot; no per-output clamp/Texture2DArray.
+## 69. V3.56 Inspector ribbon UV editing
+
+- Editor document adds ribbon output setters for tiling, custom U, swap UV, and segment count; all mutate ordered JSON and support undo/redo.
+- Tiling transitions erase stale `texCoord` when leaving custom; custom U accepts constants only and rejects property/expression values.
+- Output Inspector exposes the four controls and displays property/expression custom U as read-only.
+- No runtime/compiler/binary/asset/shader changes; no rebake.
+- Reference: Unity `VFXConfigPlanarPrimitive.template.hlsl:73-74` and output shared UV settings.
+- Verification: hbg_vfx_tests 105/105 (38,574); standalone `vfx_editor_ui.cpp` compile; compiler 39/39 (921/797), runtime 36/36 (1055), 50 assets, CTest 174/VFX 118 unchanged.
+## 70. V3.57 Output UV property binding
+
+- Editor document adds typed property setters for UV scale/bias, flipbook size, and ribbon custom U.
+- Bindings are JSON strings; clearing writes the parsed constant back and removes the property binding.
+- Mode constraints and property types are validated; expressions remain read-only because they encode generated code.
+- Output Inspector adds source combos for each slot and only shows numeric editors for constants.
+- No runtime/compiler/binary/asset/shader change; no rebake.
+- Reference: Unity output UV slots support constant/property/expression bindings.
+- Verification: hbg_vfx_tests 106/106 (38,605); standalone `vfx_editor_ui.cpp` compile; compiler 39/39 (921/797), runtime 36/36 (1055), 50 assets, CTest 174/VFX 118 unchanged.
+## 71. V3.58 Flipbook motion blend v1
+
+- `UVMode::FlipbookMotionBlend` reuses flipbook atlas/texIndex data and adds a stage-1 motion map texture plus `u_vfxMotionVectorParams`.
+- Output JSON accepts `motionVectorMap` (texture property) and `motionVectorScale` (constant/float property); the binary stores scale in optional `FLIPBOOKMOTION` id 17.
+- Fragment sampling follows Unity `GetFlipbookMotionVectors`: previous UV gets `-scale*blend`, next UV gets `scale*(1-blend)`, then two samples are lerped.
+- `texIndex`/`texIndexBlend` layout and `FLIPBOOK` metadata now include motion-blend outputs; shadow/MV still use the basic atlas path.
+- New `flipbook_motion_visual` fixture brings assets to 51; only that `.vfxb` is baked.
+- Reference: Unity `VFXCommonOutput.hlsl:3-17`, `VFXCommon.hlsl:742-751`.
+- Verification: compiler 39/39 (936 shaderc / 812 direct), runtime 36/36 (1067), hbg_vfx_tests 106/106 (38,605), 51 assets, CTest 174/VFX 118.
+- Limits: color-only motion map; shadow/MV ignore it; no GPU golden; Inspector motion map/scale are read-only; no Texture2DArray/import/compression.
+## 72. V3.59 Motion blend Inspector editing
+
+- Editor document adds motion-map, motion-scale constant, and motion-scale property setters; all require `UVMode::FlipbookMotionBlend`.
+- Texture map and float property types are validated; switching UV mode erases stale motion fields.
+- Output Inspector exposes map/source/scale controls and falls back to read-only property text when bound.
+- No runtime/compiler/binary/asset/shader changes; no rebake.
+- Reference: Unity `VFXAbstractParticleOutput` motionVectorMap/motionVectorScale slots.
+- Verification: hbg_vfx_tests 107/107 (38,627); standalone UI compile; compiler 39/39 (936/812), runtime 36/36 (1067), 51 assets, CTest 174/VFX 118 unchanged.

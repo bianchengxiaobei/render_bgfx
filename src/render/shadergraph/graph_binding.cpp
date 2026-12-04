@@ -234,6 +234,46 @@ uint32_t textureHeight(const gfx::ResourceManager& resources, gfx::TextureHandle
     return resource != nullptr && resource->valid() ? resource->desc().height : 1u;
 }
 
+gfx::TextureHandle createGradientLut(gfx::ResourceManager& resources,
+                                     std::vector<asset::GraphGradientKey> keys,
+                                     std::string_view refName) {
+    if (keys.empty()) {
+        return {};
+    }
+    std::sort(keys.begin(), keys.end(), [](const asset::GraphGradientKey& lhs,
+                                           const asset::GraphGradientKey& rhs) {
+        return lhs.time < rhs.time;
+    });
+    constexpr uint16_t kLutWidth = 256;
+    std::vector<float> pixels(static_cast<std::size_t>(kLutWidth) * 4u, 0.0f);
+    std::size_t segment = 0;
+    for (uint16_t x = 0; x < kLutWidth; ++x) {
+        const float time = static_cast<float>(x) / static_cast<float>(kLutWidth - 1u);
+        while (segment + 1u < keys.size() && keys[segment + 1u].time < time) {
+            ++segment;
+        }
+        const asset::GraphGradientKey& first = keys[segment];
+        const asset::GraphGradientKey& second =
+            keys[std::min(segment + 1u, keys.size() - 1u)];
+        const float span = second.time - first.time;
+        const float blend = span > 0.0f ? std::clamp((time - first.time) / span, 0.0f, 1.0f) : 0.0f;
+        for (std::size_t component = 0; component < 4; ++component) {
+            pixels[static_cast<std::size_t>(x) * 4u + component] =
+                first.color[component] +
+                (second.color[component] - first.color[component]) * blend;
+        }
+    }
+    gfx::TextureDesc desc;
+    desc.width = kLutWidth;
+    desc.height = 1;
+    desc.format = gfx::TextureFormat::RGBA32F;
+    desc.data = pixels.data();
+    desc.dataSize = static_cast<uint32_t>(pixels.size() * sizeof(float));
+    desc.flags = BGFX_SAMPLER_UVW_CLAMP;
+    desc.name = "graph.gradient." + std::string(refName);
+    return resources.createTexture(desc);
+}
+
 gfx::TextureHandle fallbackForProperty(const PropertyDesc& property,
                                        const GraphBindingFallbacks& fallbacks) {
     if (property.kind == PropertyKind::Texture2D) {
@@ -413,11 +453,15 @@ bool GraphBinding::init(gfx::ResourceManager& resources, GraphUniformCache& unif
         m_vtLayerPageSizesUniform = uniforms.uniform(
             "u_sg_vtLayerPageSizes", gfx::UniformType::Vec4,
             static_cast<uint16_t>(VirtualTextureCache::kMaxLayers));
+        m_vtLayerStacksUniform = uniforms.uniform(
+            "u_sg_vtLayerStacks", gfx::UniformType::Vec4,
+            static_cast<uint16_t>(VirtualTextureCache::kMaxLayers));
         m_vtFeedbackIdUniform =
             uniforms.uniform("u_sg_vtFeedbackId", gfx::UniformType::Vec4);
         if (!m_vtPageTableSampler.valid() || !m_vtPhysicalSampler.valid() ||
             !m_vtPageTableSizeUniform.valid() || !m_vtCacheSizeUniform.valid() ||
-            !m_vtLayerPageSizesUniform.valid() || !m_vtFeedbackIdUniform.valid()) {
+            !m_vtLayerPageSizesUniform.valid() || !m_vtLayerStacksUniform.valid() ||
+            !m_vtFeedbackIdUniform.valid()) {
             return fail("failed to create virtual texture binding uniforms");
         }
     }
@@ -557,6 +601,27 @@ bool GraphBinding::init(gfx::ResourceManager& resources, GraphUniformCache& unif
                     }
                 }
             }
+            if (property.kind == PropertyKind::Gradient) {
+                binding.lutParams = uniforms.uniform(
+                    uniformName("u_sg_", property.refName) + "_LUT", gfx::UniformType::Vec4);
+                if (!binding.lutParams.valid()) {
+                    return fail("failed to create graph gradient LUT uniform for '" +
+                                property.refName + "'");
+                }
+                binding.samplerFlags = BGFX_SAMPLER_UVW_CLAMP;
+                if (override != nullptr && !override->gradientKeys.empty()) {
+                    const gfx::TextureHandle lut =
+                        createGradientLut(resources, override->gradientKeys, property.refName);
+                    if (lut.valid()) {
+                        binding.texture = lut;
+                        binding.lutParamsValue.x = 1.0f;
+                        m_ownedTextures.push_back(lut);
+                    } else {
+                        HBG_LOGW("graph material: failed to upload gradient LUT '{}', using default",
+                                 property.refName);
+                    }
+                }
+            }
             if (!binding.texture.valid()) {
                 binding.texture = fallbackForProperty(property, fallbacks);
             }
@@ -670,6 +735,7 @@ void GraphBinding::destroy(gfx::ResourceManager& resources) {
     m_vtPageTableSizeUniform = {};
     m_vtCacheSizeUniform = {};
     m_vtLayerPageSizesUniform = {};
+    m_vtLayerStacksUniform = {};
     m_vtFeedbackIdUniform = {};
     m_virtualTextureFeedbackId = 0;
     m_globalMipBias = 0.0f;
@@ -710,6 +776,18 @@ void GraphBinding::bind(gfx::Encoder& encoder) const {
             encoder.setUniform(m_vtLayerPageSizesUniform, layerPageSizes.data(),
                                static_cast<uint16_t>(VirtualTextureCache::kMaxLayers));
         }
+        if (m_vtLayerStacksUniform.valid()) {
+            std::array<Vec4, VirtualTextureCache::kMaxLayers> layerStacks{};
+            const uint32_t layerCount = std::min(
+                m_virtualTexture.layerCount(),
+                static_cast<uint32_t>(VirtualTextureCache::kMaxLayers));
+            for (uint32_t layer = 0; layer < layerCount; ++layer) {
+                layerStacks[layer] =
+                    Vec4(static_cast<float>(m_virtualTexture.layerStack(layer)), 0.0f, 0.0f, 0.0f);
+            }
+            encoder.setUniform(m_vtLayerStacksUniform, layerStacks.data(),
+                               static_cast<uint16_t>(VirtualTextureCache::kMaxLayers));
+        }
         if (m_vtFeedbackIdUniform.valid()) {
             const Vec4 feedbackId(static_cast<float>(m_virtualTextureFeedbackId), 0.0f, 0.0f, 0.0f);
             encoder.setUniform(m_vtFeedbackIdUniform, &feedbackId);
@@ -734,6 +812,9 @@ void GraphBinding::bind(gfx::Encoder& encoder) const {
         }
         if (binding.hdrDecode.valid()) {
             encoder.setUniform(binding.hdrDecode, &binding.hdrDecodeValue);
+        }
+        if (binding.lutParams.valid()) {
+            encoder.setUniform(binding.lutParams, &binding.lutParamsValue);
         }
     }
 }

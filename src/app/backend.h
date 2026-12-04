@@ -49,6 +49,15 @@ struct VolumetricFogOverrides {
     std::optional<bool> vBufferMultipleScattering;
     std::optional<bool> vBufferFallbackScreenSpace;
     std::optional<float> vBufferBudgetMB;
+    std::optional<bool> clouds;
+    std::optional<float> cloudCoverage;
+    std::optional<float> cloudExtinction;
+    std::optional<float> cloudBaseHeight;
+    std::optional<float> cloudTopHeight;
+    std::optional<float> cloudScale;
+    std::optional<float> cloudSpeed;
+    std::optional<bool> areaLights;
+    std::optional<bool> vfxFog;
 };
 
 struct ShadowOverrides {
@@ -162,6 +171,7 @@ struct AppOptions {
     bool disableShadows = false;
     bool debugUi = true;
     bool cameraOrbit = false;
+    bool cameraCycle = false;
     bool resizeTest = false;
     bool framesSpecified = false;
     std::optional<render::LitShaderMode> litShaderMode;
@@ -230,6 +240,7 @@ struct AppOptions {
     std::string skyPath;
     float skyIntensity = 1.0f;
     float skyRotation = 0.0f;
+    bool pbrAtmosphere = false;
     render::PostProcessSettings postProcess;
     PostProcessOverrides postProcessOverrides;
     render::VolumetricFogSettings volumetricFog;

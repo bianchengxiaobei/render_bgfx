@@ -170,7 +170,7 @@ TEST_CASE("Custom Function maps texture slot types to sampler parameters") {
     };
 
     for (const auto& test : cases) {
-        CAPTURE(test.slotType);
+        CAPTURE(std::string(test.slotType));
         sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
         sg::Graph graph = makeGraph();
         graph.properties.push_back(textureProperty(test.type, "_MainTex"));
@@ -323,6 +323,44 @@ TEST_CASE("Custom Function emits the checked-in string and file fixtures") {
         REQUIRE(emitted.ok);
         CHECK(emitted.source.find(function + "(") != std::string::npos);
     }
+}
+
+TEST_CASE("Custom Function file includes use the shaders whitelist") {
+    const std::filesystem::path root(SG_ROOT);
+    std::string error;
+    CHECK(sg::detail::validateCustomFunctionInclude(
+        root, "shadergraph/custom_function_test.hlsl", &error));
+    CHECK_FALSE(sg::detail::validateCustomFunctionInclude(root, "../outside.hlsl", &error));
+    CHECK_FALSE(sg::detail::validateCustomFunctionInclude(root, "shadergraph/missing.hlsl", &error));
+    CHECK_FALSE(sg::detail::validateCustomFunctionInclude(
+        root, (root / "shaders/shadergraph/custom_function_test.hlsl").string(), &error));
+
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    sg::Graph graph = makeGraph();
+    sg::NodeInstance node = registry.instantiate("Custom Function", 1);
+    node.settings["sourceType"] = sg::Value::makeString(sg::ValueType::String, "file");
+    node.settings["functionName"] = sg::Value::makeString(sg::ValueType::String, "HbgCustomFile");
+    node.settings["functionSource"] =
+        sg::Value::makeString(sg::ValueType::String, "shadergraph/custom_function_test.hlsl");
+    node.settings["inputSlots"] =
+        sg::Value::makeString(sg::ValueType::String, "A|float");
+    node.settings["outputSlots"] =
+        sg::Value::makeString(sg::ValueType::String, "Out|vector3");
+    REQUIRE(graph.addNode(std::move(node)));
+
+    sg::detail::ActiveGraph active;
+    active.order.push_back(1);
+    std::vector<sg::Diagnostic> diagnostics;
+    CHECK(sg::detail::validateCustomFunctionIncludes(graph, active, root, diagnostics));
+    CHECK(diagnostics.empty());
+
+    graph.findNode(1)->setSetting(
+        "functionSource", sg::Value::makeString(sg::ValueType::String, "../outside.hlsl"));
+    diagnostics.clear();
+    CHECK_FALSE(sg::detail::validateCustomFunctionIncludes(graph, active, root, diagnostics));
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.front().code == sg::kErrorTemplate);
+    CHECK(diagnostics.front().node == 1);
 }
 
 TEST_CASE("Custom Function rejects an unset function name") {

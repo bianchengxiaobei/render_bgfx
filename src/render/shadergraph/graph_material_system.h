@@ -40,6 +40,8 @@ class GraphMaterialSystem {
     uint32_t applyVirtualTextureFeedback(const uint8_t* pixels, const uint8_t* secondaryPixels,
                                          const uint8_t* tertiaryPixels, uint16_t width,
                                          uint16_t height);
+    uint32_t applyVirtualTextureFeedbackPacked(const uint8_t* pixels, uint16_t width,
+                                               uint16_t height);
     void flushVirtualTextureFeedback();
     bool isUnlit(uint32_t materialIndex) const;
     uint64_t variantKey(uint32_t materialIndex) const;

@@ -14,12 +14,18 @@ namespace hbg::render {
 bool SkyManager::load(gfx::ResourceManager& resources, const std::filesystem::path& path, float intensity,
                       float rotationDegrees, std::string* error) {
     shutdown(resources);
-    m_intensity = std::max(intensity, 0.0f);
 
     asset::ImageAsset source;
     if (!asset::TextureLoader::loadFromFile(path, source, error)) {
         return false;
     }
+    return loadImage(resources, source, intensity, rotationDegrees, path.filename().string(), error);
+}
+
+bool SkyManager::loadImage(gfx::ResourceManager& resources, const asset::ImageAsset& source, float intensity,
+                           float rotationDegrees, const std::string& label, std::string* error) {
+    shutdown(resources);
+    m_intensity = std::max(intensity, 0.0f);
 
     EnvironmentImage environment;
     if (!EnvironmentProcessor::build(source, rotationDegrees, environment, error)) {
@@ -45,9 +51,9 @@ bool SkyManager::load(gfx::ResourceManager& resources, const std::filesystem::pa
     m_uniforms.shBb = environment.sh[5];
     m_uniforms.shCr = environment.sh[6];
 
-    HBG_LOGI("sky: '{}' IBL {}x{} ({} mips), sky {}x{}, intensity={}, rotation={} deg", path.filename().string(),
-             environment.width, environment.height, environment.mipCount, skyEnvironment.width, skyEnvironment.height,
-             m_intensity, rotationDegrees);
+    HBG_LOGI("sky: '{}' IBL {}x{} ({} mips), sky {}x{}, intensity={}, rotation={} deg", label, environment.width,
+             environment.height, environment.mipCount, skyEnvironment.width, skyEnvironment.height, m_intensity,
+             rotationDegrees);
     return true;
 }
 

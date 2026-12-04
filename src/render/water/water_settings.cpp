@@ -40,14 +40,34 @@ bool WaterSettings::surfaceActive() const {
            std::isfinite(surfaceRepetitionSize) && surfaceRepetitionSize > 0.0f &&
            std::isfinite(surfaceLargeOrientation) && std::isfinite(surfaceRipplesOrientation) &&
            std::isfinite(surfaceCurrentSpeed) && surfaceCurrentSpeed >= 0.0f &&
-           finiteVec2(surfaceCurrentDirection) &&
+           std::isfinite(surfaceLargeCurrentSpeed) && surfaceLargeCurrentSpeed >= 0.0f &&
+           std::isfinite(surfaceRipplesCurrentSpeed) && surfaceRipplesCurrentSpeed >= 0.0f &&
+           finiteVec2(surfaceCurrentDirection) && finiteVec2(surfaceLargeCurrentRegionExtent) &&
+           surfaceLargeCurrentRegionExtent.x > 0.0f && surfaceLargeCurrentRegionExtent.y > 0.0f &&
+           finiteVec2(surfaceLargeCurrentRegionOffset) && std::isfinite(surfaceLargeCurrentMapInfluence) &&
+           surfaceLargeCurrentMapInfluence >= 0.0f && surfaceLargeCurrentMapInfluence <= 1.0f &&
+           finiteVec2(surfaceRipplesCurrentRegionExtent) && surfaceRipplesCurrentRegionExtent.x > 0.0f &&
+           surfaceRipplesCurrentRegionExtent.y > 0.0f && finiteVec2(surfaceRipplesCurrentRegionOffset) &&
+           std::isfinite(surfaceRipplesCurrentMapInfluence) && surfaceRipplesCurrentMapInfluence >= 0.0f &&
+           surfaceRipplesCurrentMapInfluence <= 1.0f && finiteVec3(surfaceCurrentDecalPosition) &&
+           finiteVec3(surfaceCurrentDecalRotation) && finiteVec3(surfaceCurrentDecalSize) &&
+           surfaceCurrentDecalSize.x > 0.0f && surfaceCurrentDecalSize.y > 0.0f &&
+           surfaceCurrentDecalSize.z > 0.0f &&
            std::isfinite(surfaceNormalStrength) && surfaceNormalStrength >= 0.0f &&
            std::isfinite(surfaceRefraction) && surfaceRefraction >= 0.0f &&
            std::isfinite(surfaceMaxRefractionDistance) && surfaceMaxRefractionDistance >= 0.0f &&
            std::isfinite(surfaceEndSmoothness) && surfaceEndSmoothness >= 0.0f &&
            surfaceEndSmoothness <= 1.0f && std::isfinite(surfaceSmoothnessFadeStart) &&
            surfaceSmoothnessFadeStart >= 0.0f && std::isfinite(surfaceSmoothnessFadeDistance) &&
-           surfaceSmoothnessFadeDistance >= 0.0f && std::isfinite(surfaceLargeWindSpeed) &&
+           surfaceSmoothnessFadeDistance >= 0.0f && std::isfinite(surfaceLargeBand1Multiplier) &&
+           surfaceLargeBand1Multiplier >= 0.0f && std::isfinite(surfaceLargeBand1SizeRatio) &&
+           surfaceLargeBand1SizeRatio >= 1.0f && std::isfinite(surfaceLargeBand0FadeStart) &&
+           surfaceLargeBand0FadeStart >= 0.0f && std::isfinite(surfaceLargeBand0FadeDistance) &&
+           surfaceLargeBand0FadeDistance >= 0.0f && std::isfinite(surfaceLargeBand1FadeStart) &&
+           surfaceLargeBand1FadeStart >= 0.0f && std::isfinite(surfaceLargeBand1FadeDistance) &&
+           surfaceLargeBand1FadeDistance >= 0.0f && std::isfinite(surfaceRipplesFadeStart) &&
+           surfaceRipplesFadeStart >= 0.0f && std::isfinite(surfaceRipplesFadeDistance) &&
+           surfaceRipplesFadeDistance >= 0.0f && std::isfinite(surfaceLargeWindSpeed) &&
            surfaceLargeWindSpeed >= 0.0f && std::isfinite(surfaceLargeChaos) && surfaceLargeChaos >= 0.0f &&
            surfaceLargeChaos <= 1.0f && std::isfinite(surfaceRipplesWindSpeed) &&
            surfaceRipplesWindSpeed >= 0.0f && std::isfinite(surfaceRipplesChaos) && surfaceRipplesChaos >= 0.0f &&
@@ -94,6 +114,23 @@ float WaterSettings::surfaceLargeWindAmplitude() const {
     }
     const float reference = surfaceType == WaterSurfaceType::River ? 17.5f : 30.0f;
     return std::clamp(surfaceLargeWindSpeed / reference, 0.0f, 4.0f);
+}
+
+float WaterSettings::surfaceLargeCurrentSpeedValue() const {
+    if (surfaceLargeCurrentSpeedSpecified && std::isfinite(surfaceLargeCurrentSpeed)) {
+        return std::clamp(surfaceLargeCurrentSpeed, 0.0f, 1000.0f);
+    }
+    return std::clamp(std::isfinite(surfaceCurrentSpeed) ? surfaceCurrentSpeed : 0.0f, 0.0f, 1000.0f);
+}
+
+float WaterSettings::surfaceRipplesCurrentSpeedValue() const {
+    if (surfaceRipplesOrientationInherit) {
+        return surfaceLargeCurrentSpeedValue();
+    }
+    if (surfaceRipplesCurrentSpeedSpecified && std::isfinite(surfaceRipplesCurrentSpeed)) {
+        return std::clamp(surfaceRipplesCurrentSpeed, 0.0f, 1000.0f);
+    }
+    return std::clamp(std::isfinite(surfaceCurrentSpeed) ? surfaceCurrentSpeed : 0.0f, 0.0f, 1000.0f);
 }
 
 float WaterSettings::surfaceLargeChaosAmount() const {
@@ -178,11 +215,92 @@ void sanitizeWaterSettings(WaterSettings& settings) {
     settings.surfaceRipplesOrientation = normalizeAngleDegrees(settings.surfaceRipplesOrientation);
     settings.surfaceCurrentSpeed =
         std::clamp(std::isfinite(settings.surfaceCurrentSpeed) ? settings.surfaceCurrentSpeed : 0.0f, 0.0f, 1000.0f);
+    settings.surfaceLargeCurrentSpeed =
+        std::clamp(std::isfinite(settings.surfaceLargeCurrentSpeed) ? settings.surfaceLargeCurrentSpeed : 0.0f, 0.0f,
+                   1000.0f);
+    settings.surfaceRipplesCurrentSpeed =
+        std::clamp(std::isfinite(settings.surfaceRipplesCurrentSpeed) ? settings.surfaceRipplesCurrentSpeed : 0.0f, 0.0f,
+                   1000.0f);
     settings.surfaceCurrentDirection =
         Vec2(std::clamp(std::isfinite(settings.surfaceCurrentDirection.x) ? settings.surfaceCurrentDirection.x : 1.0f,
                         -1000.0f, 1000.0f),
              std::clamp(std::isfinite(settings.surfaceCurrentDirection.y) ? settings.surfaceCurrentDirection.y : 0.0f,
                         -1000.0f, 1000.0f));
+    settings.surfaceLargeCurrentRegionExtent =
+        Vec2(std::clamp(std::isfinite(settings.surfaceLargeCurrentRegionExtent.x)
+                            ? settings.surfaceLargeCurrentRegionExtent.x
+                            : 100.0f,
+                        1.0e-3f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceLargeCurrentRegionExtent.y)
+                            ? settings.surfaceLargeCurrentRegionExtent.y
+                            : 100.0f,
+                        1.0e-3f, 100000.0f));
+    settings.surfaceLargeCurrentRegionOffset =
+        Vec2(std::clamp(std::isfinite(settings.surfaceLargeCurrentRegionOffset.x)
+                            ? settings.surfaceLargeCurrentRegionOffset.x
+                            : 0.0f,
+                        -100000.0f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceLargeCurrentRegionOffset.y)
+                            ? settings.surfaceLargeCurrentRegionOffset.y
+                            : 0.0f,
+                        -100000.0f, 100000.0f));
+    settings.surfaceLargeCurrentMapInfluence =
+        std::clamp(std::isfinite(settings.surfaceLargeCurrentMapInfluence) ? settings.surfaceLargeCurrentMapInfluence
+                                                                          : 1.0f,
+                   0.0f, 1.0f);
+    settings.surfaceRipplesCurrentRegionExtent =
+        Vec2(std::clamp(std::isfinite(settings.surfaceRipplesCurrentRegionExtent.x)
+                            ? settings.surfaceRipplesCurrentRegionExtent.x
+                            : 100.0f,
+                        1.0e-3f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceRipplesCurrentRegionExtent.y)
+                            ? settings.surfaceRipplesCurrentRegionExtent.y
+                            : 100.0f,
+                        1.0e-3f, 100000.0f));
+    settings.surfaceRipplesCurrentRegionOffset =
+        Vec2(std::clamp(std::isfinite(settings.surfaceRipplesCurrentRegionOffset.x)
+                            ? settings.surfaceRipplesCurrentRegionOffset.x
+                            : 0.0f,
+                        -100000.0f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceRipplesCurrentRegionOffset.y)
+                            ? settings.surfaceRipplesCurrentRegionOffset.y
+                            : 0.0f,
+                        -100000.0f, 100000.0f));
+    settings.surfaceRipplesCurrentMapInfluence =
+        std::clamp(std::isfinite(settings.surfaceRipplesCurrentMapInfluence)
+                       ? settings.surfaceRipplesCurrentMapInfluence
+                       : 1.0f,
+                   0.0f, 1.0f);
+    settings.surfaceCurrentDecalPosition =
+        Vec3(std::clamp(std::isfinite(settings.surfaceCurrentDecalPosition.x) ? settings.surfaceCurrentDecalPosition.x
+                                                                              : 0.0f,
+                        -100000.0f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceCurrentDecalPosition.y) ? settings.surfaceCurrentDecalPosition.y
+                                                                              : 0.0f,
+                        -100000.0f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceCurrentDecalPosition.z) ? settings.surfaceCurrentDecalPosition.z
+                                                                              : 0.0f,
+                        -100000.0f, 100000.0f));
+    settings.surfaceCurrentDecalRotation =
+        Vec3(std::clamp(std::isfinite(settings.surfaceCurrentDecalRotation.x) ? settings.surfaceCurrentDecalRotation.x
+                                                                              : 0.0f,
+                        -100000.0f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceCurrentDecalRotation.y) ? settings.surfaceCurrentDecalRotation.y
+                                                                              : 0.0f,
+                        -100000.0f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceCurrentDecalRotation.z) ? settings.surfaceCurrentDecalRotation.z
+                                                                              : 0.0f,
+                        -100000.0f, 100000.0f));
+    settings.surfaceCurrentDecalSize =
+        Vec3(std::clamp(std::isfinite(settings.surfaceCurrentDecalSize.x) ? settings.surfaceCurrentDecalSize.x
+                                                                          : 100.0f,
+                        1.0e-3f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceCurrentDecalSize.y) ? settings.surfaceCurrentDecalSize.y
+                                                                          : 1.0f,
+                        1.0e-3f, 100000.0f),
+             std::clamp(std::isfinite(settings.surfaceCurrentDecalSize.z) ? settings.surfaceCurrentDecalSize.z
+                                                                          : 100.0f,
+                        1.0e-3f, 100000.0f));
     settings.surfaceNormalStrength =
         std::clamp(std::isfinite(settings.surfaceNormalStrength) ? settings.surfaceNormalStrength : 0.0f, 0.0f, 4.0f);
     settings.surfaceRefraction =
@@ -199,6 +317,34 @@ void sanitizeWaterSettings(WaterSettings& settings) {
     settings.surfaceSmoothnessFadeDistance =
         std::clamp(std::isfinite(settings.surfaceSmoothnessFadeDistance) ? settings.surfaceSmoothnessFadeDistance
                                                                           : 500.0f,
+                   0.0f, 100000.0f);
+    settings.surfaceLargeBand1Multiplier =
+        std::clamp(std::isfinite(settings.surfaceLargeBand1Multiplier) ? settings.surfaceLargeBand1Multiplier : 1.0f,
+                   0.0f, 4.0f);
+    settings.surfaceLargeBand1SizeRatio =
+        std::clamp(std::isfinite(settings.surfaceLargeBand1SizeRatio) ? settings.surfaceLargeBand1SizeRatio : 5.0f,
+                   1.0f, 50.0f);
+    settings.surfaceLargeBand0FadeStart =
+        std::clamp(std::isfinite(settings.surfaceLargeBand0FadeStart) ? settings.surfaceLargeBand0FadeStart : 1500.0f,
+                   0.0f, 100000.0f);
+    settings.surfaceLargeBand0FadeDistance =
+        std::clamp(std::isfinite(settings.surfaceLargeBand0FadeDistance)
+                       ? settings.surfaceLargeBand0FadeDistance
+                       : 3000.0f,
+                   0.0f, 100000.0f);
+    settings.surfaceLargeBand1FadeStart =
+        std::clamp(std::isfinite(settings.surfaceLargeBand1FadeStart) ? settings.surfaceLargeBand1FadeStart : 300.0f,
+                   0.0f, 100000.0f);
+    settings.surfaceLargeBand1FadeDistance =
+        std::clamp(std::isfinite(settings.surfaceLargeBand1FadeDistance)
+                       ? settings.surfaceLargeBand1FadeDistance
+                       : 800.0f,
+                   0.0f, 100000.0f);
+    settings.surfaceRipplesFadeStart =
+        std::clamp(std::isfinite(settings.surfaceRipplesFadeStart) ? settings.surfaceRipplesFadeStart : 50.0f,
+                   0.0f, 100000.0f);
+    settings.surfaceRipplesFadeDistance =
+        std::clamp(std::isfinite(settings.surfaceRipplesFadeDistance) ? settings.surfaceRipplesFadeDistance : 200.0f,
                    0.0f, 100000.0f);
     settings.surfaceLargeWindSpeed =
         std::clamp(std::isfinite(settings.surfaceLargeWindSpeed) ? settings.surfaceLargeWindSpeed : 30.0f, 0.0f,

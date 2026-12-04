@@ -4,6 +4,7 @@
 #include "gfx/generated/uniforms.h"
 #include "gfx/resource_manager.h"
 #include "gfx/texture.h"
+#include "render/atmosphere/pbr_atmosphere.h"
 #include "render/atmosphere/volumetric_fog_settings.h"
 #include "render/camera/view_state.h"
 #include "render/culling/draw_list.h"
@@ -37,6 +38,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -71,6 +73,30 @@ struct ExternalVideoPassContext {
 };
 
 using ExternalVideoPassCallback = std::function<void(const ExternalVideoPassContext&)>;
+
+struct ExternalDebugPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 viewProjection = Mat4::identity();
+    Vec2 screenSize{};
+};
+
+using ExternalDebugPassCallback = std::function<void(const ExternalDebugPassContext&)>;
+
+struct ExternalDynamicMeshPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 viewProjection = Mat4::identity();
+    Vec2 screenSize{};
+};
+
+using ExternalDynamicMeshPassCallback = std::function<void(const ExternalDynamicMeshPassContext&)>;
 
 class ForwardRenderer {
   public:
@@ -160,6 +186,14 @@ class ForwardRenderer {
         uint32_t gpuSkinningMeshes = 0;
         uint32_t gpuSkinningVertices = 0;
         uint32_t gpuSkinningDispatches = 0;
+        bool gpuMorphRequested = false;
+        bool gpuMorphActive = false;
+        uint32_t gpuMorphMeshes = 0;
+        uint32_t gpuMorphVertices = 0;
+        uint32_t gpuMorphDispatches = 0;
+        bool gpuDeformBoundsPending = false;
+        uint32_t gpuDeformBoundsValidMeshes = 0;
+        uint32_t gpuDeformBoundsHistoryUses = 0;
         bool depthPyramidComputeRequested = false;
         bool depthPyramidComputeActive = false;
         uint16_t depthPyramidMips = 0;
@@ -226,11 +260,15 @@ class ForwardRenderer {
 
     bool init(gfx::ResourceManager& resources, RenderScene& scene, uint16_t width, uint16_t height);
     bool setSky(const std::string& path, float intensity = 1.0f, float rotationDegrees = 0.0f);
+    bool setPbrAtmosphereSky(const PbrAtmosphereSettings& settings, const Vec3& sunDirection,
+                             float intensity = 1.0f, float rotationDegrees = 0.0f);
     void resize(uint16_t width, uint16_t height);
     void shutdown(gfx::ResourceManager& resources);
 
     void render(RenderScene& scene, uint16_t width, uint16_t height, float time);
     void setExternalVideoPassCallback(ExternalVideoPassCallback callback);
+    void setExternalDebugPassCallback(ExternalDebugPassCallback callback);
+    void setExternalDynamicMeshPassCallback(ExternalDynamicMeshPassCallback callback);
     bool valid() const { return m_valid; }
     void setProbeCaptureEnabled(bool enabled) { m_probeCaptureEnabled = enabled; }
     bool probeCaptureEnabled() const { return m_probeCaptureEnabled; }
@@ -300,6 +338,8 @@ class ForwardRenderer {
     void setVolumetricFogSettings(const VolumetricFogSettings& settings);
     const PipelineSettings& pipelineSettings() const { return m_pipelineSettings; }
     const FrameSettings& frameSettings() const { return m_frameSettings; }
+    const FrameSettingsHistory& frameSettingsHistory() const { return m_frameSettingsHistory; }
+    bool frameSettingsHistoryValid() const { return m_frameSettingsInitialized; }
     const PostProcessSettings& postProcessSettings() const { return m_postProcessSettings; }
     const SsrSettings& ssrSettings() const { return m_ssrSettings; }
     const SsgiSettings& ssgiSettings() const { return m_ssgiSettings; }
@@ -564,6 +604,8 @@ class ForwardRenderer {
     void buildDrawLists(const RenderScene& scene);
     const DrawList& forwardDrawList(bool transparent) const;
     void updateCamera(const RenderScene& scene, uint16_t width, uint16_t height);
+    void updateCameraFrameSettings(const Camera& camera);
+    void resetFrameSettingsHistory();
     void updateVolumes();
     struct CameraVolumeState {
         VolumeStack stack;
@@ -593,6 +635,7 @@ class ForwardRenderer {
     bool updateShadowGpuData(const RenderScene& scene);
     void addGpuShadowCullPass(RenderGraph& graph, const FramePassResources& resources);
     void addGpuSkinningPass(RenderGraph& graph);
+    void addGpuDeformBoundsPass(RenderGraph& graph);
     void updateLightList();
     void updateCpuLightList();
     void updateLightListFeatureFlags();
@@ -634,6 +677,10 @@ class ForwardRenderer {
     void releaseWaterFoamMaskTexture(gfx::ResourceManager& resources);
     bool ensureWaterMaskTexture(gfx::ResourceManager& resources, const RenderScene& scene);
     void releaseWaterMaskTexture(gfx::ResourceManager& resources);
+    bool ensureWaterLargeCurrentTexture(gfx::ResourceManager& resources, const RenderScene& scene);
+    void releaseWaterLargeCurrentTexture(gfx::ResourceManager& resources);
+    bool ensureWaterRipplesCurrentTexture(gfx::ResourceManager& resources, const RenderScene& scene);
+    void releaseWaterRipplesCurrentTexture(gfx::ResourceManager& resources);
     bool ensureVolumetricFogHistory(uint16_t fogWidth, uint16_t fogHeight);
     void releaseVolumetricFogHistory();
     bool ensureVolumetricFogVBuffer();
@@ -793,6 +840,9 @@ class ForwardRenderer {
                               const RenderScene& scene);
     void addDebugGBufferPass(RenderGraph& graph, const FramePassResources& resources, DebugDisplayMode debugMode);
     void addExternalVideoPass(RenderGraph& graph, const FramePassResources& resources);
+    void addExternalDebugPass(RenderGraph& graph, const FramePassResources& resources,
+                              RenderGraphTextureHandle presentationColor);
+    void addExternalDynamicMeshPass(RenderGraph& graph, const FramePassResources& resources);
     void addPresentationPass(RenderGraph& graph, const FramePassResources& resources,
                              RenderGraphTextureHandle presentationColor, DebugDisplayMode debugMode,
                              RenderGraphTextureHandle bloomColor = {}, RenderGraphTextureHandle taaHistory = {},
@@ -1002,6 +1052,24 @@ class ForwardRenderer {
     gfx::TextureHandle m_waterMaskFallback;
     int m_waterMaskImageIndex = -1;
     uint64_t m_waterMaskImageRevision = 0;
+    gfx::UniformHandle m_waterLargeCurrentUniform;
+    gfx::UniformHandle m_waterLargeCurrentParamsUniform;
+    gfx::UniformHandle m_waterLargeCurrentSampler;
+    gfx::TextureHandle m_waterLargeCurrentTexture;
+    gfx::TextureHandle m_waterLargeCurrentFallback;
+    int m_waterLargeCurrentImageIndex = -1;
+    uint64_t m_waterLargeCurrentImageRevision = 0;
+    gfx::UniformHandle m_waterRipplesCurrentUniform;
+    gfx::UniformHandle m_waterRipplesCurrentParamsUniform;
+    gfx::UniformHandle m_waterRipplesCurrentSampler;
+    gfx::TextureHandle m_waterRipplesCurrentTexture;
+    int m_waterRipplesCurrentImageIndex = -1;
+    uint64_t m_waterRipplesCurrentImageRevision = 0;
+    gfx::UniformHandle m_waterCurrentUniform;
+    gfx::UniformHandle m_waterCurrentDecalUniform;
+    gfx::UniformHandle m_waterBandsUniform;
+    gfx::UniformHandle m_waterBandFadeUniform;
+    gfx::UniformHandle m_waterBandFade2Uniform;
     gfx::TextureHandle m_bakedIndirectFallback;
     gfx::UniformHandle m_ssgiSampler;
     gfx::UniformHandle m_ssgiRawSampler;
@@ -1066,6 +1134,8 @@ class ForwardRenderer {
     gfx::UniformHandle m_fogVBufferDensitySampler;
     gfx::UniformHandle m_fogVBufferLightCountSampler;
     gfx::UniformHandle m_fogVBufferHistorySampler;
+    gfx::UniformHandle m_fogVBufferSurfaceSampler;
+    gfx::UniformHandle m_fogVBufferSurfaceHistorySampler;
     gfx::UniformHandle m_fogLowResSampler;
     std::array<gfx::UniformHandle, kMaxLocalFogMasks> m_fogMaskSamplers{};
     std::array<gfx::TextureHandle, kMaxLocalFogMasks> m_fogMaskTextures{};
@@ -1111,6 +1181,8 @@ class ForwardRenderer {
     ViewState m_viewState;
     Camera m_camera;
     ExternalVideoPassCallback m_externalVideoPassCallback;
+    ExternalDebugPassCallback m_externalDebugPassCallback;
+    ExternalDynamicMeshPassCallback m_externalDynamicMeshPassCallback;
     Vec3 m_cameraPosition{0.0f, 0.0f, 0.0f};
     Vec3 m_cameraForward{0.0f, 0.0f, -1.0f};
     Vec3 m_sceneHalfExtent{0.0f, 0.0f, 0.0f};
@@ -1157,7 +1229,12 @@ class ForwardRenderer {
     gfx::TextureHandle m_captureColorTexture;
     std::vector<uint16_t> m_probeCaptureHalfData;
     PipelineSettings m_pipelineSettings;
+    FrameSettings m_defaultFrameSettings;
     FrameSettings m_frameSettings;
+    FrameSettingsHistory m_frameSettingsHistory;
+    bool m_frameSettingsInitialized = false;
+    bool m_frameSettingsCameraValid = false;
+    uint32_t m_frameSettingsCameraIndex = 0;
     PostProcessSettings m_postProcessSettings;
     PostProcessChain m_postProcessChain;
     VolumeManager m_volumeManager;
@@ -1189,11 +1266,16 @@ class ForwardRenderer {
     bool m_asyncGpuLightListWarningLogged = false;
     bool m_gpuSkinningEnabled = true;
     bool m_gpuSkinningActive = false;
+    bool m_gpuMorphActive = false;
     bool m_gpuSkinningWarningLogged = false;
     uint32_t m_gpuSkinningMeshes = 0;
     uint32_t m_gpuSkinningVertices = 0;
     uint32_t m_gpuSkinningDispatches = 0;
+    uint32_t m_gpuMorphMeshes = 0;
+    uint32_t m_gpuMorphVertices = 0;
+    uint32_t m_gpuMorphDispatches = 0;
     gfx::UniformHandle m_skinParamsUniform;
+    gfx::UniformHandle m_deformBoundsParamsUniform;
     bool m_lightListCapacityWarningLogged = false;
     uint32_t m_lightListCapacity = kLightListDefaultCapacity;
     uint32_t m_lightListTextureCapacity = kLightListDefaultCapacity;
@@ -1274,6 +1356,9 @@ class ForwardRenderer {
     gfx::TextureHandle m_fogVBufferLightCount{};
     gfx::TextureHandle m_fogVBufferLightingFiltered{};
     gfx::TextureHandle m_fogVBufferLightingFilteredHistory{};
+    gfx::TextureHandle m_fogVBufferSurface{};
+    gfx::TextureHandle m_fogVBufferSurfaceHistory{};
+    gfx::TextureHandle m_fogVBufferNormalFallback{};
     uint32_t m_fogVBufferWidth = 0;
     uint32_t m_fogVBufferHeight = 0;
     uint32_t m_fogVBufferDepth = 0;

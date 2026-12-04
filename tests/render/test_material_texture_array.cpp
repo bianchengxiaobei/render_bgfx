@@ -10,11 +10,15 @@ TEST_CASE("bindless material texture formats include compressed color and normal
     CHECK(render::isBindlessMaterialTextureFormat(gfx::TextureFormat::BC1));
     CHECK(render::isBindlessMaterialTextureFormat(gfx::TextureFormat::BC3));
     CHECK(render::isBindlessMaterialTextureFormat(gfx::TextureFormat::BC5));
+    CHECK(render::isBindlessMaterialTextureFormat(gfx::TextureFormat::BC6H));
+    CHECK(render::isBindlessMaterialTextureFormat(gfx::TextureFormat::BC6HU));
     CHECK(render::isBindlessMaterialTextureFormat(gfx::TextureFormat::BC7));
 
     CHECK_FALSE(render::isBindlessMaterialTextureFormat(gfx::TextureFormat::RGBA16F));
     CHECK_FALSE(render::isBindlessMaterialTextureFormat(gfx::TextureFormat::D32F));
 
+    CHECK(render::isBindlessMaterialTextureCompressed(gfx::TextureFormat::BC6H));
+    CHECK(render::isBindlessMaterialTextureCompressed(gfx::TextureFormat::BC6HU));
     CHECK(render::isBindlessMaterialTextureCompressed(gfx::TextureFormat::BC7));
     CHECK_FALSE(render::isBindlessMaterialTextureCompressed(gfx::TextureFormat::RGBA8));
 }
@@ -29,6 +33,8 @@ TEST_CASE("bindless material texture blocks match compressed block layout") {
 
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC1) == 8);
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC5) == 8);
+    CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC6H) == 16);
+    CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC6HU) == 16);
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC3) == 16);
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC7) == 16);
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::RGBA8) == 0);

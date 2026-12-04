@@ -4,6 +4,8 @@
 IMAGE3D_RO(s_fogVBufferLightingIn, rgba16f, 0);
 IMAGE3D_WO(s_fogVBufferLightingOut, rgba16f, 1);
 SAMPLER3D(s_fogVBufferHistory, 2);
+SAMPLER2D(s_fogVBufferSurface, 3);
+SAMPLER2D(s_fogVBufferSurfaceHistory, 4);
 
 float hbgFogVBufferSliceDistance(float normalized, float depthExtent, float logDistribution)
 {
@@ -46,6 +48,7 @@ void main()
         return;
     }
 
+    const vec2 uv = (vec2(voxel.xy) + vec2(0.5, 0.5)) / vec2(size.xy);
     const vec4 center = imageLoad(s_fogVBufferLightingIn, voxel);
     if (center.a <= 1.0e-6)
     {
@@ -89,8 +92,8 @@ void main()
     {
         const float depthExtent = max(u_fog_vbuffer.x, 0.1);
         const float logDistribution = u_fog_params5.w;
-        const vec2 uv = (vec2(voxel.xy) + vec2(0.5, 0.5)) / vec2(size.xy);
         const float normalized = (float(voxel.z) + 0.5) / float(size.z);
+        const vec4 currentSurface = texture2DLod(s_fogVBufferSurface, uv, 0.0);
         const vec3 worldPosition =
             hbgFogVBufferWorldPosition(uv, normalized, depthExtent, logDistribution);
         vec4 previousClip = mul(u_global_prevViewProj, vec4(worldPosition, 1.0));
@@ -105,11 +108,18 @@ void main()
                     hbgFogVBufferNormalizedDistance(previousDistance, depthExtent, logDistribution);
                 const vec4 history =
                     texture3DLod(s_fogVBufferHistory, vec3(previousUv, previousNormalized), 0.0);
+                const vec4 previousSurface =
+                    texture2DLod(s_fogVBufferSurfaceHistory, previousUv, 0.0);
+                const float surfaceTolerance = max(0.05, 0.02 * max(currentSurface.x, 1.0));
+                const bool surfaceMatches =
+                    dot(previousSurface.yzw, previousSurface.yzw) > 1.0e-6 &&
+                    abs(currentSurface.x - previousSurface.x) <= surfaceTolerance &&
+                    dot(normalize(currentSurface.yzw), normalize(previousSurface.yzw)) >= 0.9;
                 const float densityDelta = abs(history.a - center.a) / max(center.a, 1.0e-4);
                 const float densityTolerance = 0.05 * max(densityMax, 1.0e-4);
                 const bool densityInRange = history.a >= densityMin - densityTolerance &&
                                             history.a <= densityMax + densityTolerance;
-                if (densityDelta < 1.0 && densityInRange)
+                if (surfaceMatches && densityDelta < 1.0 && densityInRange)
                 {
                     const vec3 clampedHistory = clamp(history.rgb, radianceMin, radianceMax);
                     filteredRadiance = mix(filteredRadiance, clampedHistory, historyWeight);

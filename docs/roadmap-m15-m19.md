@@ -9,7 +9,7 @@
 
 ## 1. 现状
 
-- **已完成**：M13 Volume（A08 的 Volume 栈部分）、M14 Reflection Probe v2（A04，含 M14.5 debug + `--dump-probes`）。
+- **已完成**：M13 Volume（A08 的 Volume 栈部分）、M14 Reflection Probe v2（A04，含 M14.5 debug + `--dump-probes`）、M17 FrameSettings（A08 收口）。
 - **进行中/并行**：
   - A06 资产管线 v2：大部分已落（skin/morph/animation、Draco、BasisU、压缩纹理、mask 重打包、GPU skinning），剩余收尾。
   - A07 GPU-driven v2：opaque/透明 culling、bindless、材质纹理数组、透明排序/prepass 已落，剩余透明 refraction/depth copy、lightmap/advanced/bindless 覆盖、D3D11 indirect count 等。
@@ -24,10 +24,10 @@
 | 里程碑 | 对应边界 | 内容 | 依赖 | 规模 | 状态 |
 |---|---|---|---|---|---|
 | **Phase 0** | A10 | 干净 O3 shader build、fixtures、perf baseline、3D gfx 可行性 | 无 | S–M | `in-progress`（3D gfx done；964 O3 cache 基线；fixtures 脚本；--force clean 待跑） |
-| **M15** | A05 核心 | 3D VBuffer/froxel：voxelization、volumetric lighting、filtering/temporal、atmospheric sampling、debug/验收 | Phase 0、M4/M6/M7/M10/M11 | L | `in-progress`（M15.0/1/2/5 done；M15.5 双后端矩阵/A05 核心回填；M15.2 点/聚光 CPU 与 1080p 性能通过；M15.3 filtering + history/reprojection 已接；M15.4 VBuffer sampling + far fallback 已接；剩余 M15.3/M15.4 depth/normal 与逐层透明质量 gap） |
-| **M16** | A05 剩余 | 体积云、PBR atmosphere、局部 VFX fog volume、cloud density hook 完整化 | M15 VBuffer | L | `open` |
-| **M17** | A08 | per-camera FrameSettings、FrameSettingsHistory、Debug 四列（A10 已在 Phase 0 收口） | M13 Volume、M15/M16（建议） | M | `open` |
-| **M18** | A06 | 资产管线 v2 收尾（GPU morph/bounds、HDR/BC6H、真实场景矩阵） | M15/M17 基线稳定 | M | `in-progress`（外部/并行） |
+| **M15** | A05 核心 | 3D VBuffer/froxel：voxelization、volumetric lighting、filtering/temporal、atmospheric sampling、debug/验收 | Phase 0、M4/M6/M7/M10/M11 | L | `done`（M15.0–M15.6 done；M15.5 双后端矩阵/A05 核心回填；M15.2 点/聚光 CPU 与 1080p 性能通过；M15.3 depth/normal history reject 与收敛验收通过；M15.4 VBuffer sampling + far fallback + transparent v1 通过；M15.6 density hook 默认 no-op；逐层透明留 M16） |
+| **M16** | A05 剩余 | 体积云、PBR atmosphere、局部 VFX fog volume、cloud density hook 完整化 | M15 VBuffer | L | `done`（M16.0–M16.5 done：PBR sky v1、clouds v1、VFX fog v1、area light volumetrics v1；off/双后端/1080p 显存性能验收完成，A05 关闭） |
+| **M17** | A08 | per-camera FrameSettings、FrameSettingsHistory、Debug 四列（A10 已在 Phase 0 收口） | M13 Volume、M15/M16（建议） | M | `done`（M17.0–M17.3 done：config/sidecar 相机 override + mask、default→camera→sanitize 聚合、切换/覆盖变化 reset TAA/exposure/SSAO/SSR/SSGI/fog history、Debug 四列；单相机旧行为 0 diff；A08 关闭） |
+| **M18** | A06 | 资产管线 v2 收尾（GPU morph/bounds、HDR/BC6H、真实场景矩阵） | M15/M17 基线稳定 | M | `in-progress`（M18.0 UASTC HDR/BC6H、M18.1 GPU morph-only、M18.2 GPU bounds/readback done；morph+skin、资产矩阵仍 open；外部/并行） |
 | **M19** | A07 + B07 | GPU-driven 剩余覆盖 + debug/tooling（probe debug 已完成，其余项） | M17/M18 | M–L | `in-progress`（外部/并行） |
 
 ---
@@ -82,10 +82,10 @@ M19  A07 GPU-driven closeout + B07 debug/tooling
 - 体积云/PBR atmosphere/局部 VFX fog volume 各自 opt-in、off 0 diff、双后端；与 M15 fog 正确合成。
 - A05 关闭（APV 仍按 C04 冻结）；文档记录 cloud/atmosphere 的显存与性能。
 
-### M17（A08）
+### M17（A08）— done
 
-- per-camera FrameSettings override/override mask/Volume 优先级混合；FrameSettingsHistory；DebugMenu 四列。
-- 单相机/多相机/切换相机/Volume 覆盖矩阵；旧全局设置 0 diff；A08 关闭。
+- per-camera FrameSettings override/override mask；FrameSettingsHistory；DebugMenu 四列。Volume 栈保持 M13 的 per-camera stack/优先级语义。
+- config `cameras[]`、sidecar `cameras[]`、`--camera-cycle`；单相机旧行为 0 diff；D3D11/Vulkan 切换 reset 验证；A08 关闭。
 
 ### M18（A06）
 
@@ -105,7 +105,7 @@ M19  A07 GPU-driven closeout + B07 debug/tooling
 ### M16 A05 剩余
 
 - **体积云**：HDRP `Runtime/Lighting/VolumetricClouds/*`（Map/Lighting/LowResolution/Accumulation/FullResolution/Sky/Shadows）；cloud layer 参数（coverage/density/altitude/thickness/attenuation/ambient/light）、cloud shadow、temporal；先做低分辨率 + 上采样，再补 cloud shadow。
-- **PBR atmosphere**：HDRP `Runtime/Sky/PhysicallyBasedSky/*` 的行星/大气参数、sky 渲染、环境光/IBL 生成；与 M15 的 atmospheric scattering 共用高度雾/深度；先做 sky-only，再接环境探针烘焙。
+- **PBR atmosphere**：HDRP `Runtime/Sky/PhysicallyBasedSky/*`；**M16.1 已做 sky-only v1**（CPU Rayleigh/Mie 单次散射 + 现有 sky/IBL/SH，`--pbr-atmosphere`；无云/多次散射/臭氧/太阳盘）。后续接 M15 大气透视、参数配置与环境探针烘焙。
 - **局部 VFX fog volume**：把 VFX runtime 的粒子/体积密度写入 M15 voxelization（M15.6 hook）；资产/排序/剔除与 VFX 轨道协调。
 - **验收**：每项 opt-in、off 0 diff；cloud/atmosphere 双后端、1080p 性能/显存；A05 关闭（APV 仍冻结）。
 
@@ -118,7 +118,10 @@ M19  A07 GPU-driven closeout + B07 debug/tooling
 
 ### M18 A06
 
-- **候选收尾项（开工前按 A06 关闭条件逐项确认）**：GPU morph target；GPU bounds/readback（当前 CPU exact bounds）；KTX2 HDR/BC6H/UASTC HDR；BC5 normal 语义；真实 Khronos/商业资产矩阵；Draco/BasisU 可选构建开关；压缩纹理/动画/skin/morph 双后端回归。
+- **M18.0 done**：KTX2 UASTC HDR 4×4 → BC6HU、BC6H/BC6HU gfx 格式与 bindless 16 B block、BC6H 线性采样；见 `docs/m18-checklist.md`。
+- **M18.1 done**：morph-only GPU compute（dense delta、previous weights、exact CPU bounds、ForwardRenderer/DebugUI/render-test 诊断）；morph+skin 仍 CPU。
+- **M18.2 done**：每 mesh 64-thread bounds reduce + ordered-key readback + history fallback；D3D11/Vulkan morph/skin 双后端验收 0 diff。
+- **剩余候选（开工前按 A06 关闭条件逐项确认）**：GPU morph+skin 组合；BC5 normal 语义验证；真实 Khronos/商业资产矩阵；Draco/BasisU 可选构建开关；压缩纹理/动画/skin/morph 双后端回归。
 - **不做**：Unity 编辑器/烘焙/AssetBundle/ShaderGraph 资产 authoring（C 类冻结）。
 - **验收**：逐项关闭或冻结记录；A06 关闭。
 
@@ -138,7 +141,8 @@ M19  A07 GPU-driven closeout + B07 debug/tooling
 | M15.1 voxelization | M | local volume 语义与 M4.2 对齐 | 复用 CPU 公式；density slice vs reference |
 | M15.2 lighting | L | compute 采样 shadow atlas/context | 先方向光-only；必要时新增 compute 可读 shadow 入口 |
 | M15.3 filtering | M | history 重投影/depth rejection | 先解析/静态验证；resize/scale reset |
-| M15.4 sampling | M | 透明分层/远处 fallback | v1 沿用 M4 opaque depth 近似并文档标注 |
+| M15.4 sampling | M | 透明 v1/远处 fallback | transparent v1 沿用 M4 opaque depth；逐层透明留 M16 |
+| M15.6 density hook | S | 默认路径回归 | 单一 `fog_density_hook.sc`，默认 no-op |
 | M16 clouds/PBR atmosphere | L | 体量大、性能/显存 | 独立 opt-in，不阻塞 A05 核心 |
 | M17 A08 | M | per-camera 历史与 Volume 优先级 | 复用 M13 Volume 栈；先只读/JSON 资产 |
 | M18 A06 | M | 外部并行改动冲突 | 与 shadergraph/VFX 协调公共文件；分项验收 |
@@ -157,7 +161,7 @@ M19  A07 GPU-driven closeout + B07 debug/tooling
 | 边界 | 现状 | 目标 |
 |---|---|---|
 | A05 Volumetric Fog v2 | M4 已有 screen-space/low-res/local/temporal；无 3D VBuffer | **M15**（核心）+ **M16**（clouds/PBR atmosphere） |
-| A08 FrameSettings per-camera / History | Volume 栈已由 M13 关闭；per-camera FrameSettings/History/Debug 四列仍缺 | **M17** |
+| A08 FrameSettings per-camera / History | Volume 栈由 M13 关闭；per-camera FrameSettings/History/Debug 四列由 **M17 done** 关闭 | **M17** |
 | A10 构建/CI/回归基线 | shader build v1/增量缓存；全量 O3/fixtures 未收口 | **Phase 0 / M15.0a** |
 | A06 资产管线 v2 | 大部分已落；剩余收尾 | **M18** |
 | A07 GPU-driven | v1/v2 大量已落；剩余覆盖/冻结项 | **M19** |

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "asset/texture_loader.h"
 #include "gfx/generated/uniforms.h"
 #include "gfx/resource_manager.h"
 #include "gfx/texture.h"
@@ -19,6 +20,8 @@ class SkyManager {
 
     bool load(gfx::ResourceManager& resources, const std::filesystem::path& path, float intensity,
               float rotationDegrees, std::string* error = nullptr);
+    bool loadImage(gfx::ResourceManager& resources, const asset::ImageAsset& source, float intensity,
+                   float rotationDegrees, const std::string& label, std::string* error = nullptr);
     void shutdown(gfx::ResourceManager& resources);
 
     bool valid() const { return m_texture.valid() && m_skyTexture.valid(); }

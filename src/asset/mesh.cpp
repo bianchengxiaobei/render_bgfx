@@ -196,6 +196,32 @@ void Mesh::applyMorphWeights(const std::vector<float>& weights, std::vector<Mesh
     }
 }
 
+Bounds Mesh::computeMorphedBounds(const std::vector<float>& weights) const {
+    const std::size_t targetCount = std::min(morphTargets.size(), weights.size());
+    std::vector<std::size_t> activeTargets;
+    activeTargets.reserve(targetCount);
+    for (std::size_t targetIndex = 0; targetIndex < targetCount; ++targetIndex) {
+        const float weight = weights[targetIndex];
+        if (std::abs(weight) <= 1.0e-8f) {
+            continue;
+        }
+        if (morphTargets[targetIndex].positionDeltas.size() < vertices.size()) {
+            continue;
+        }
+        activeTargets.push_back(targetIndex);
+    }
+
+    Bounds result;
+    for (std::size_t vertexIndex = 0; vertexIndex < vertices.size(); ++vertexIndex) {
+        Vec3 position = vertices[vertexIndex].position;
+        for (const std::size_t targetIndex : activeTargets) {
+            position = position + morphTargets[targetIndex].positionDeltas[vertexIndex] * weights[targetIndex];
+        }
+        result.expand(position);
+    }
+    return result;
+}
+
 Bounds Mesh::computeSkinnedBounds(const std::vector<Mat4>& jointMatrices) const {
     if (skinVertices.size() != vertices.size()) {
         return computeBounds(vertices);
@@ -228,6 +254,14 @@ Bounds Mesh::computeSkinnedBounds(const std::vector<Mat4>& jointMatrices) const 
         }
     }
     return result;
+}
+
+Bounds Mesh::computeSkinMorphedBounds(const std::vector<float>& weights,
+                                      const std::vector<Mat4>& jointMatrices) const {
+    std::vector<MeshVertex> deformed;
+    applyMorphWeights(weights, deformed);
+    applySkinning(jointMatrices, deformed);
+    return computeBounds(deformed);
 }
 
 void Mesh::applySkinning(const std::vector<Mat4>& jointMatrices, std::vector<MeshVertex>& output) const {

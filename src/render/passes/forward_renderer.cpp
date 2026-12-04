@@ -1069,8 +1069,11 @@ void ForwardRenderer::setSettings(const PipelineSettings& pipelineSettings, cons
     m_objectUniforms.lightLayerMask = Vec4(static_cast<float>(kRenderingLayersMask), 0.0f, 0.0f, 0.0f);
     m_objectUniforms.lightmapST = Vec4(1.0f, 1.0f, 0.0f, 0.0f);
     m_objectUniforms.lightmapParams = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
-    m_frameSettings = frameSettings;
-    m_frameSettings.sanitize(m_pipelineSettings);
+    m_defaultFrameSettings = frameSettings;
+    m_defaultFrameSettings.sanitize(m_pipelineSettings);
+    m_frameSettings = m_defaultFrameSettings;
+    m_frameSettingsInitialized = false;
+    m_frameSettingsCameraValid = false;
     setGpuLightListEnabled(m_pipelineSettings.supportGpuLightList);
     setGpuLightListBufferEnabled(m_pipelineSettings.supportGpuLightListBuffers);
     setGpuSkinningEnabled(m_pipelineSettings.supportGpuSkinning);
@@ -1394,6 +1397,7 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, 
     m_shadowMomentSlotUniform = resources.createUniform({"u_shadowMomentSlot", gfx::UniformType::Vec4, 1});
     m_shadowMomentParamsUniform = resources.createUniform({"u_shadowMomentParams", gfx::UniformType::Vec4, 1});
     m_skinParamsUniform = resources.createUniform({"u_skin_params", gfx::UniformType::Vec4, 1});
+    m_deformBoundsParamsUniform = resources.createUniform({"u_bounds_params", gfx::UniformType::Vec4, 1});
     m_gpuDrivenParamsUniform = resources.createUniform({"u_gpuDrivenParams", gfx::UniformType::Vec4, 1});
     m_gpuDrivenCullModeUniform = resources.createUniform({"u_gpuDrivenCullMode", gfx::UniformType::Vec4, 1});
     m_gpuSortParamsUniform = resources.createUniform({"u_gpuSortParams", gfx::UniformType::Vec4, 1});
@@ -1443,6 +1447,9 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, 
     m_fogVBufferLightCountSampler =
         resources.createUniform({"s_fogVBufferLightCount", gfx::UniformType::Sampler, 1});
     m_fogVBufferHistorySampler = resources.createUniform({"s_fogVBufferHistory", gfx::UniformType::Sampler, 1});
+    m_fogVBufferSurfaceSampler = resources.createUniform({"s_fogVBufferSurface", gfx::UniformType::Sampler, 1});
+    m_fogVBufferSurfaceHistorySampler =
+        resources.createUniform({"s_fogVBufferSurfaceHistory", gfx::UniformType::Sampler, 1});
     m_fogLowResSampler = resources.createUniform({"s_fogLowRes", gfx::UniformType::Sampler, 1});
     constexpr std::array<const char*, kMaxLocalFogMasks> kFogMaskSamplerNames = {
         "s_fogMask0",
@@ -1484,6 +1491,23 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, 
     m_waterMaskUniform = resources.createUniform({"u_waterMask", gfx::UniformType::Vec4, 1});
     m_waterMaskRemapUniform = resources.createUniform({"u_waterMaskRemap", gfx::UniformType::Vec4, 1});
     m_waterMaskSampler = resources.createUniform({"s_waterMaskTexture", gfx::UniformType::Sampler, 1});
+    m_waterLargeCurrentUniform = resources.createUniform({"u_waterLargeCurrent", gfx::UniformType::Vec4, 1});
+    m_waterLargeCurrentParamsUniform =
+        resources.createUniform({"u_waterLargeCurrentParams", gfx::UniformType::Vec4, 1});
+    m_waterLargeCurrentSampler =
+        resources.createUniform({"s_waterLargeCurrentTexture", gfx::UniformType::Sampler, 1});
+    m_waterRipplesCurrentUniform =
+        resources.createUniform({"u_waterRipplesCurrent", gfx::UniformType::Vec4, 1});
+    m_waterRipplesCurrentParamsUniform =
+        resources.createUniform({"u_waterRipplesCurrentParams", gfx::UniformType::Vec4, 1});
+    m_waterRipplesCurrentSampler =
+        resources.createUniform({"s_waterRipplesCurrentTexture", gfx::UniformType::Sampler, 1});
+    m_waterCurrentUniform = resources.createUniform({"u_waterCurrent", gfx::UniformType::Vec4, 1});
+    m_waterCurrentDecalUniform =
+        resources.createUniform({"u_waterCurrentDecal", gfx::UniformType::Mat4, 1});
+    m_waterBandsUniform = resources.createUniform({"u_waterBands", gfx::UniformType::Vec4, 1});
+    m_waterBandFadeUniform = resources.createUniform({"u_waterBandFade", gfx::UniformType::Vec4, 1});
+    m_waterBandFade2Uniform = resources.createUniform({"u_waterBandFade2", gfx::UniformType::Vec4, 1});
     m_ssaoInputSampler = resources.createUniform({"s_ssaoInput", gfx::UniformType::Sampler, 1});
     m_ssaoHistorySampler = resources.createUniform({"s_ssaoHistory", gfx::UniformType::Sampler, 1});
     m_ssrSampler = resources.createUniform({"s_ssr", gfx::UniformType::Sampler, 1});
@@ -1559,13 +1583,16 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, 
     m_waterFoamFallback = createSolidTexture(resources, 255, 255, 255, 255, "water.foamTexture.fallback");
     m_waterFoamMaskFallback = createSolidTexture(resources, 255, 255, 255, 255, "water.foamMask.fallback");
     m_waterMaskFallback = createSolidTexture(resources, 255, 255, 255, 255, "water.mask.fallback");
+    m_waterLargeCurrentFallback =
+        createSolidTexture(resources, 128, 128, 128, 255, "water.largeCurrent.fallback");
 
     if (!m_lightDataTexture.valid() || !m_lightDataSampler.valid() || !m_lightmapSampler.valid() ||
         !m_lightListSampler.valid() || !m_lightScreenBoundsSampler.valid() || !m_lightBigTileSampler.valid() ||
         !m_lightViewRowsSampler.valid() || !m_lightViewRowsTexture.valid() || !m_shadowSampler.valid() ||
         !m_shadowPunctualSampler.valid() || !m_shadowPointSampler.valid() || !m_shadowPointPunctualSampler.valid() ||
         !m_shadowCopySampler.valid() || !m_shadowCopyParamsUniform.valid() || !m_shadowMomentSlotUniform.valid() ||
-        !m_shadowMomentParamsUniform.valid() || !m_skinParamsUniform.valid() || !m_gpuDrivenParamsUniform.valid() ||
+        !m_shadowMomentParamsUniform.valid() || !m_skinParamsUniform.valid() ||
+        !m_deformBoundsParamsUniform.valid() || !m_gpuDrivenParamsUniform.valid() ||
         !m_gpuDrivenCullModeUniform.valid() || !m_gpuSortParamsUniform.valid() || !m_bindlessMaterialUniform.valid() ||
         !m_shadowMomentDepthSampler.valid() || !m_shadowMomentSampler.valid() || !m_shadowMomentSatFallback.valid() ||
         !m_depthSourceSampler.valid() ||
@@ -1575,6 +1602,7 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, 
         !m_depthDebugSampler.valid() || !m_shadowAtlasSampler.valid() || !m_fogSourceSampler.valid() ||
         !m_fogHistorySampler.valid() || !m_fogVBufferSampler.valid() || !m_fogVBufferDensitySampler.valid() ||
         !m_fogVBufferLightCountSampler.valid() || !m_fogVBufferHistorySampler.valid() ||
+        !m_fogVBufferSurfaceSampler.valid() || !m_fogVBufferSurfaceHistorySampler.valid() ||
         !m_fogLowResSampler.valid() ||
         !std::all_of(m_fogMaskSamplers.begin(), m_fogMaskSamplers.end(),
                      [](gfx::UniformHandle uniform) { return uniform.valid(); }) ||
@@ -1591,7 +1619,12 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, 
         !m_waterFoam2Uniform.valid() || !m_waterFoamSampler.valid() || !m_waterFoamFallback.valid() ||
         !m_waterFoamMaskUniform.valid() || !m_waterFoamMaskSampler.valid() || !m_waterFoamMaskFallback.valid() ||
         !m_waterMaskUniform.valid() || !m_waterMaskRemapUniform.valid() || !m_waterMaskSampler.valid() ||
-        !m_waterMaskFallback.valid() ||
+        !m_waterMaskFallback.valid() || !m_waterLargeCurrentUniform.valid() ||
+        !m_waterLargeCurrentParamsUniform.valid() || !m_waterLargeCurrentSampler.valid() ||
+        !m_waterLargeCurrentFallback.valid() || !m_waterRipplesCurrentUniform.valid() ||
+        !m_waterRipplesCurrentParamsUniform.valid() || !m_waterRipplesCurrentSampler.valid() ||
+        !m_waterCurrentUniform.valid() || !m_waterCurrentDecalUniform.valid() ||
+        !m_waterBandsUniform.valid() || !m_waterBandFadeUniform.valid() || !m_waterBandFade2Uniform.valid() ||
         !m_bakedIndirectFallback.valid() || !m_contactShadowFallback.valid() ||
         !m_contactShadowSampler.valid() || !m_ssrSampler.valid() || !m_ssrHistorySampler.valid() ||
         !m_ssgiSampler.valid() || !m_ssgiRawSampler.valid() || !m_ssgiHistorySampler.valid() ||
@@ -1675,6 +1708,27 @@ bool ForwardRenderer::setSky(const std::string& path, float intensity, float rot
     return true;
 }
 
+bool ForwardRenderer::setPbrAtmosphereSky(const PbrAtmosphereSettings& settings, const Vec3& sunDirection,
+                                          float intensity, float rotationDegrees) {
+    if (m_resources == nullptr) {
+        return false;
+    }
+
+    asset::ImageAsset image;
+    std::string error;
+    if (!renderPbrAtmosphereSky(settings, sunDirection, image, &error)) {
+        HBG_LOGE("PBR atmosphere sky generation failed: {}", error);
+        return false;
+    }
+    if (!m_skyManager.loadImage(*m_resources, image, intensity, rotationDegrees, "generated.pbrAtmosphere", &error)) {
+        HBG_LOGE("PBR atmosphere sky upload failed: {}", error);
+        updateEnvironmentUniforms();
+        return false;
+    }
+    updateEnvironmentUniforms();
+    return true;
+}
+
 void ForwardRenderer::resize(uint16_t width, uint16_t height) {
     if (width == 0 || height == 0) {
         return;
@@ -1702,6 +1756,61 @@ void ForwardRenderer::resize(uint16_t width, uint16_t height) {
     m_postProcessChain.resize(width, height);
 }
 
+void ForwardRenderer::updateCameraFrameSettings(const Camera& camera) {
+    FrameSettingsHistory next;
+    resolveFrameSettings(next, m_defaultFrameSettings, camera.frameSettings, camera.frameSettingsMask,
+                         camera.hasCustomFrameSettings, m_pipelineSettings);
+
+    const bool hadHistory = m_frameSettingsInitialized;
+    const bool cameraChanged = !m_frameSettingsCameraValid || m_frameSettingsCameraIndex != m_cameraIndex;
+    const bool settingsChanged =
+        !hadHistory || next.cameraSettings != m_frameSettingsHistory.cameraSettings ||
+        next.finalSettings != m_frameSettingsHistory.finalSettings ||
+        next.cameraMask != m_frameSettingsHistory.cameraMask ||
+        next.hasCameraOverride != m_frameSettingsHistory.hasCameraOverride;
+
+    m_frameSettingsHistory = next;
+    m_frameSettings = next.finalSettings;
+    m_frameSettingsInitialized = true;
+    m_frameSettingsCameraValid = true;
+    m_frameSettingsCameraIndex = m_cameraIndex;
+
+    if (!cameraChanged && !settingsChanged) {
+        return;
+    }
+
+    m_postProcessChain.setSettings(m_postProcessSettings, m_pipelineSettings, m_frameSettings);
+    if (hadHistory) {
+        resetFrameSettingsHistory();
+        HBG_LOGI("frame settings history reset: camera={} cameraChanged={} settingsChanged={}", m_cameraIndex,
+                 cameraChanged ? "true" : "false", settingsChanged ? "true" : "false");
+    }
+    syncTaaJitter();
+    HBG_LOGI("frame settings: camera={} name='{}' custom={} lit={} shadows={} opaque={} transparent={} "
+             "postprocess={} motionVectors={} ssao={} ssr={} ssgi={} volumetrics={}",
+             m_cameraIndex, camera.name, camera.hasCustomFrameSettings ? "true" : "false",
+             m_frameSettings.litShaderMode() == LitShaderMode::Deferred ? "deferred" : "forward",
+             m_frameSettings.isEnabled(FrameSettingsField::ShadowMaps),
+             m_frameSettings.isEnabled(FrameSettingsField::OpaqueObjects),
+             m_frameSettings.isEnabled(FrameSettingsField::TransparentObjects),
+             m_frameSettings.isEnabled(FrameSettingsField::Postprocess),
+             m_frameSettings.isEnabled(FrameSettingsField::MotionVectors),
+             m_frameSettings.isEnabled(FrameSettingsField::SSAO),
+             m_frameSettings.isEnabled(FrameSettingsField::SSR),
+             m_frameSettings.isEnabled(FrameSettingsField::SSGI),
+             m_frameSettings.isEnabled(FrameSettingsField::AtmosphericScattering) &&
+                 m_frameSettings.isEnabled(FrameSettingsField::Volumetrics));
+}
+
+void ForwardRenderer::resetFrameSettingsHistory() {
+    m_viewState.resetHistory();
+    m_postProcessChain.resetHistory();
+    releaseSsaoHistory();
+    releaseSsrHistory();
+    releaseSsgiHistory();
+    releaseVolumetricFogHistory();
+}
+
 void ForwardRenderer::updateCamera(const RenderScene& scene, uint16_t width, uint16_t height) {
     const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.7777778f;
     if (m_captureActive) {
@@ -1720,6 +1829,10 @@ void ForwardRenderer::updateCamera(const RenderScene& scene, uint16_t width, uin
     m_debugUniforms.depthParams = Vec4(m_camera.nearClip, m_camera.farClip, 0.0f, 0.0f);
     m_debugUniforms.clusterParams = Vec4(static_cast<float>(m_debugLightClusterSlice), 0.0f, 0.0f, 0.0f);
     m_debugUniforms.lightmapParams = Vec4(1.0f, 0.0f, 0.0f, 0.0f);
+
+    if (!m_captureActive) {
+        updateCameraFrameSettings(m_camera);
+    }
 
     // Volume blending runs before ViewState so a TAA change from a Volume applies the jitter this frame.
     updateVolumes();
@@ -2074,31 +2187,44 @@ void ForwardRenderer::updateVolumetricFogUniforms(bool enabled, bool historyVali
     m_fogUniforms.vbuffer = Vec4(m_volumetricFogSettings.vBufferDepthExtent, vBufferFlags,
                                  m_volumetricFogSettings.vBufferMultipleScattering ? 1.0f : 0.0f,
                                  static_cast<float>(m_viewState.frameIndex()));
+    m_fogUniforms.clouds = Vec4(m_volumetricFogSettings.cloudCoverage,
+                                m_volumetricFogSettings.cloudExtinction,
+                                m_volumetricFogSettings.cloudBaseHeight,
+                                m_volumetricFogSettings.cloudTopHeight);
+    m_fogUniforms.clouds2 = Vec4(m_volumetricFogSettings.cloudScale,
+                                 m_volumetricFogSettings.cloudSpeed,
+                                 m_volumetricFogSettings.clouds ? 1.0f : 0.0f, 0.0f);
+    m_fogUniforms.cloudColor = Vec4(m_volumetricFogSettings.cloudColor.x,
+                                    m_volumetricFogSettings.cloudColor.y,
+                                    m_volumetricFogSettings.cloudColor.z, 0.0f);
+    m_fogUniforms.lightingOptions = Vec4(m_volumetricFogSettings.areaLights ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 void ForwardRenderer::updateLocalFogUniforms(const RenderScene& scene, uint32_t& localVolumeCount) {
     localVolumeCount = 0;
     m_lastLocalFogVolumes.clear();
-    if (!m_volumetricFogSettings.localVolumes) {
+    const bool sceneVolumesEnabled = m_volumetricFogSettings.localVolumes;
+    const bool vfxVolumesEnabled = m_volumetricFogSettings.vfxFog;
+    if (!sceneVolumesEnabled && !vfxVolumesEnabled) {
         m_fogUniforms.params6 =
             Vec4(0.0f, static_cast<float>(m_localFogMaskCount), 0.0f,
                  static_cast<float>(kMaxLocalFogVolumes));
         return;
     }
 
-    for (std::size_t index = 0; index < scene.localFogVolumes.size(); ++index) {
+    const auto appendVolume = [&](LocalFogVolume volume, int maskSlot) {
+        if (!volume.enabled) {
+            return true;
+        }
         if (localVolumeCount >= kMaxLocalFogVolumes) {
             if (!m_localFogVolumeWarningLogged) {
-                HBG_LOGW("local fog: only the first {} enabled volumes are uploaded", kMaxLocalFogVolumes);
+                HBG_LOGW("local fog: only the first {} enabled scene/VFX volumes are uploaded",
+                         kMaxLocalFogVolumes);
                 m_localFogVolumeWarningLogged = true;
             }
-            break;
+            return false;
         }
 
-        LocalFogVolume volume = scene.localFogVolumes[index];
-        if (!volume.enabled) {
-            continue;
-        }
         sanitizeLocalFogVolume(volume);
         m_lastLocalFogVolumes.push_back(volume);
 
@@ -2106,7 +2232,6 @@ void ForwardRenderer::updateLocalFogUniforms(const RenderScene& scene, uint32_t&
         const Vec3 right(rotation[0], rotation[1], rotation[2]);
         const Vec3 up(rotation[4], rotation[5], rotation[6]);
         const Vec3 halfSize(volume.size.x * 0.5f, volume.size.y * 0.5f, volume.size.z * 0.5f);
-        const int maskSlot = index < m_localFogMaskSlots.size() ? m_localFogMaskSlots[index] : -1;
         const float maskIntensity = maskSlot >= 0 ? volume.maskIntensity : 0.0f;
         const float distanceFadeLength = volume.distanceFadeLength();
 
@@ -2133,10 +2258,52 @@ void ForwardRenderer::updateLocalFogUniforms(const RenderScene& scene, uint32_t&
         m_fogUniforms.localMaskScroll[localVolumeCount] =
             Vec4(volume.maskScroll.x, volume.maskScroll.y, volume.maskInvert ? 1.0f : 0.0f, 0.0f);
         ++localVolumeCount;
+        return true;
+    };
+
+    if (sceneVolumesEnabled) {
+        for (std::size_t index = 0; index < scene.localFogVolumes.size(); ++index) {
+            if (localVolumeCount >= kMaxLocalFogVolumes) {
+                break;
+            }
+            const int maskSlot =
+                index < m_localFogMaskSlots.size() ? m_localFogMaskSlots[index] : -1;
+            if (!appendVolume(scene.localFogVolumes[index], maskSlot)) {
+                break;
+            }
+        }
     }
 
-    m_fogUniforms.params6 = Vec4(static_cast<float>(localVolumeCount), static_cast<float>(m_localFogMaskCount), 1.0f,
-                                 static_cast<float>(kMaxLocalFogVolumes));
+    if (vfxVolumesEnabled) {
+        for (const VfxInstanceRuntime& runtime : m_vfxInstanceRuntimes) {
+            if (localVolumeCount >= kMaxLocalFogVolumes) {
+                break;
+            }
+            if (runtime.effect == nullptr || runtime.instances.empty() || runtime.effect->isCulled()) {
+                continue;
+            }
+            for (std::size_t index = 0; index < runtime.instances.size(); ++index) {
+                if (localVolumeCount >= kMaxLocalFogVolumes) {
+                    break;
+                }
+                const VfxInstance& instance = runtime.instances[index];
+                if (!instance.enabled || !instance.fog.enabled ||
+                    runtime.effect->isInstanceCulled(index)) {
+                    continue;
+                }
+                const ::vfx::Bounds bounds = runtime.effect->instanceBounds(index);
+                LocalFogVolume volume = makeVfxFogVolume(instance.fog, toRenderBounds(bounds));
+                volume.name = instance.name + " fog";
+                if (!appendVolume(std::move(volume), -1)) {
+                    break;
+                }
+            }
+        }
+    }
+
+    m_fogUniforms.params6 =
+        Vec4(static_cast<float>(localVolumeCount), static_cast<float>(m_localFogMaskCount),
+             localVolumeCount > 0 ? 1.0f : 0.0f, static_cast<float>(kMaxLocalFogVolumes));
 }
 
 bool ForwardRenderer::ensureLocalFogMaskTextures(gfx::ResourceManager& resources, const RenderScene& scene) {
@@ -2191,7 +2358,8 @@ bool ForwardRenderer::ensureLocalFogMaskTextures(gfx::ResourceManager& resources
 
     m_localFogMaskCount = maskCount;
     m_fogMaskFallback = createSolidTexture(resources, 255, 255, 255, 255, "localFog.mask.fallback");
-    if (!m_fogMaskFallback.valid()) {
+    m_fogVBufferNormalFallback = createSolidTexture(resources, 255, 255, 7, 255, "volumetricFog.normal.fallback");
+    if (!m_fogMaskFallback.valid() || !m_fogVBufferNormalFallback.valid()) {
         m_localFogMaskSlots.assign(scene.localFogVolumes.size(), -1);
         m_localFogMaskCount = 0;
         return false;
@@ -2336,6 +2504,100 @@ void ForwardRenderer::releaseWaterMaskTexture(gfx::ResourceManager& resources) {
     m_waterMaskImageRevision = 0;
 }
 
+bool ForwardRenderer::ensureWaterLargeCurrentTexture(gfx::ResourceManager& resources, const RenderScene& scene) {
+    const WaterSettings& water = scene.water;
+    if (!water.surfaceActive() || water.surfaceLargeCurrentMapImage < 0 ||
+        water.surfaceLargeCurrentMapInfluence <= 0.0f) {
+        releaseWaterLargeCurrentTexture(resources);
+        return true;
+    }
+
+    const int imageIndex = water.surfaceLargeCurrentMapImage;
+    if (static_cast<std::size_t>(imageIndex) >= scene.images.size()) {
+        if (m_frameIndex == 0) {
+            HBG_LOGW("water large current: texture image index {} is invalid", imageIndex);
+        }
+        releaseWaterLargeCurrentTexture(resources);
+        return false;
+    }
+
+    const std::size_t index = static_cast<std::size_t>(imageIndex);
+    const uint64_t revision = index < scene.imageRevisions.size() ? scene.imageRevisions[index] : 0;
+    if (m_waterLargeCurrentTexture.valid() && m_waterLargeCurrentImageIndex == imageIndex &&
+        m_waterLargeCurrentImageRevision == revision) {
+        return true;
+    }
+
+    releaseWaterLargeCurrentTexture(resources);
+    m_waterLargeCurrentTexture = asset::TextureLoader::createTexture(
+        resources, scene.images[index], false, "water.largeCurrent");
+    if (!m_waterLargeCurrentTexture.valid()) {
+        if (m_frameIndex == 0) {
+            HBG_LOGW("water large current: failed to upload texture '{}'", scene.images[index].name);
+        }
+        return false;
+    }
+    m_waterLargeCurrentImageIndex = imageIndex;
+    m_waterLargeCurrentImageRevision = revision;
+    return true;
+}
+
+void ForwardRenderer::releaseWaterLargeCurrentTexture(gfx::ResourceManager& resources) {
+    if (m_waterLargeCurrentTexture.valid()) {
+        resources.destroyTexture(m_waterLargeCurrentTexture);
+    }
+    m_waterLargeCurrentTexture = {};
+    m_waterLargeCurrentImageIndex = -1;
+    m_waterLargeCurrentImageRevision = 0;
+}
+
+bool ForwardRenderer::ensureWaterRipplesCurrentTexture(gfx::ResourceManager& resources, const RenderScene& scene) {
+    const WaterSettings& water = scene.water;
+    if (!water.surfaceActive() || water.surfaceRipplesCurrentMapImage < 0 ||
+        water.surfaceRipplesCurrentMapInfluence <= 0.0f) {
+        releaseWaterRipplesCurrentTexture(resources);
+        return true;
+    }
+
+    const int imageIndex = water.surfaceRipplesCurrentMapImage;
+    if (static_cast<std::size_t>(imageIndex) >= scene.images.size()) {
+        if (m_frameIndex == 0) {
+            HBG_LOGW("water ripples current: texture image index {} is invalid", imageIndex);
+        }
+        releaseWaterRipplesCurrentTexture(resources);
+        return false;
+    }
+
+    const std::size_t index = static_cast<std::size_t>(imageIndex);
+    const uint64_t revision = index < scene.imageRevisions.size() ? scene.imageRevisions[index] : 0;
+    if (m_waterRipplesCurrentTexture.valid() && m_waterRipplesCurrentImageIndex == imageIndex &&
+        m_waterRipplesCurrentImageRevision == revision) {
+        return true;
+    }
+
+    releaseWaterRipplesCurrentTexture(resources);
+    m_waterRipplesCurrentTexture = asset::TextureLoader::createTexture(
+        resources, scene.images[index], false, "water.ripplesCurrent");
+    if (!m_waterRipplesCurrentTexture.valid()) {
+        if (m_frameIndex == 0) {
+            HBG_LOGW("water ripples current: failed to upload texture '{}'", scene.images[index].name);
+        }
+        return false;
+    }
+    m_waterRipplesCurrentImageIndex = imageIndex;
+    m_waterRipplesCurrentImageRevision = revision;
+    return true;
+}
+
+void ForwardRenderer::releaseWaterRipplesCurrentTexture(gfx::ResourceManager& resources) {
+    if (m_waterRipplesCurrentTexture.valid()) {
+        resources.destroyTexture(m_waterRipplesCurrentTexture);
+    }
+    m_waterRipplesCurrentTexture = {};
+    m_waterRipplesCurrentImageIndex = -1;
+    m_waterRipplesCurrentImageRevision = 0;
+}
+
 void ForwardRenderer::releaseLocalFogMaskTextures(gfx::ResourceManager& resources) {
     for (gfx::TextureHandle& texture : m_fogMaskTextures) {
         if (texture.valid()) {
@@ -2346,6 +2608,10 @@ void ForwardRenderer::releaseLocalFogMaskTextures(gfx::ResourceManager& resource
     if (m_fogMaskFallback.valid()) {
         resources.destroyTexture(m_fogMaskFallback);
         m_fogMaskFallback = {};
+    }
+    if (m_fogVBufferNormalFallback.valid()) {
+        resources.destroyTexture(m_fogVBufferNormalFallback);
+        m_fogVBufferNormalFallback = {};
     }
     m_localFogMaskSlots.clear();
     m_localFogMaskCount = 0;
@@ -2427,7 +2693,8 @@ bool ForwardRenderer::ensureVolumetricFogVBuffer() {
         m_shaderLibrary.program(shader::ProgramKey{shader::PassId::VolumetricLightingFiltering, 0, 0}).valid();
     if (m_fogVBuffer.valid() && m_fogVBufferLighting.valid() && m_fogVBufferLightCount.valid() &&
         m_fogVBufferWidth == width && m_fogVBufferHeight == height && m_fogVBufferDepth == depth &&
-        m_fogVBufferLightingFiltered.valid() && m_fogVBufferLightingFilteredHistory.valid()) {
+        m_fogVBufferLightingFiltered.valid() && m_fogVBufferLightingFilteredHistory.valid() &&
+        m_fogVBufferSurface.valid() && m_fogVBufferSurfaceHistory.valid()) {
         if (m_fogVBufferDepthExtent != depthExtent || m_fogVBufferDepthLog != depthLog ||
             m_fogVBufferTemporalEnabled != m_volumetricFogSettings.vBufferTemporal ||
             m_fogVBufferLightingFilteringActive != filteringActive) {
@@ -2468,10 +2735,12 @@ bool ForwardRenderer::ensureVolumetricFogVBuffer() {
         return false;
     }
 
+    const uint64_t surfaceBytes = 2ull * width * height * 8ull;
     const uint64_t requiredBytes =
         m_volumetricFogSettings.vBufferBytes(m_volumetricFogSettings.vBufferTemporal) +
         m_volumetricFogSettings.vBufferVoxelCount() * 8ull +
-        (m_volumetricFogSettings.vBufferFiltering ? m_volumetricFogSettings.vBufferVoxelCount() * 16ull : 0ull);
+        (m_volumetricFogSettings.vBufferFiltering ? m_volumetricFogSettings.vBufferVoxelCount() * 16ull : 0ull) +
+        surfaceBytes;
     const uint64_t budgetBytes =
         static_cast<uint64_t>(std::max(m_volumetricFogSettings.vBufferBudgetMB, 0.0f) * 1024.0f * 1024.0f);
     if (requiredBytes > budgetBytes) {
@@ -2531,30 +2800,54 @@ bool ForwardRenderer::ensureVolumetricFogVBuffer() {
         m_fogVBufferWarningLogged = true;
         return false;
     }
+
+    desc.depth = 1;
+    desc.is3D = false;
+    desc.name = "atmosphere.volumetricFog.vbuffer.surface";
+    m_fogVBufferSurface = m_resources->createTexture(desc);
+    if (!m_fogVBufferSurface.valid()) {
+        HBG_LOGE("volumetric fog: failed to create VBuffer surface");
+        releaseVolumetricFogVBuffer();
+        m_fogVBufferWarningLogged = true;
+        return false;
+    }
+    desc.name = "atmosphere.volumetricFog.vbuffer.surface.history";
+    m_fogVBufferSurfaceHistory = m_resources->createTexture(desc);
+    if (!m_fogVBufferSurfaceHistory.valid()) {
+        HBG_LOGE("volumetric fog: failed to create VBuffer surface history");
+        releaseVolumetricFogVBuffer();
+        m_fogVBufferWarningLogged = true;
+        return false;
+    }
     m_fogVBufferLightingFilteringActive = filteringActive;
     m_fogVBufferFilteredHistoryValid = false;
     m_fogVBufferDepthExtent = depthExtent;
     m_fogVBufferDepthLog = depthLog;
     m_fogVBufferTemporalEnabled = m_volumetricFogSettings.vBufferTemporal;
 
-const gfx::Texture* texture = m_resources->texture(m_fogVBuffer);
+    const gfx::Texture* texture = m_resources->texture(m_fogVBuffer);
     const gfx::Texture* lightingTexture = m_resources->texture(m_fogVBufferLighting);
     const gfx::Texture* lightCountTexture = m_resources->texture(m_fogVBufferLightCount);
     const gfx::Texture* filteredTexture = m_resources->texture(m_fogVBufferLightingFiltered);
     const gfx::Texture* filteredHistoryTexture = m_resources->texture(m_fogVBufferLightingFilteredHistory);
+    const gfx::Texture* surfaceTexture = m_resources->texture(m_fogVBufferSurface);
+    const gfx::Texture* surfaceHistoryTexture = m_resources->texture(m_fogVBufferSurfaceHistory);
     m_fogVBufferWidth = width;
     m_fogVBufferHeight = height;
     m_fogVBufferDepth = depth;
-m_fogVBufferBytes = (texture != nullptr ? texture->sizeBytes() : requiredBytes / 5u) +
-                        (lightingTexture != nullptr ? lightingTexture->sizeBytes() : requiredBytes / 5u) +
-                        (lightCountTexture != nullptr ? lightCountTexture->sizeBytes() : requiredBytes / 5u) +
-                        (filteredTexture != nullptr ? filteredTexture->sizeBytes() : 0u) +
-                        (filteredHistoryTexture != nullptr ? filteredHistoryTexture->sizeBytes() : 0u);
+    m_fogVBufferBytes =
+        (texture != nullptr ? texture->sizeBytes() : requiredBytes / 8u) +
+        (lightingTexture != nullptr ? lightingTexture->sizeBytes() : requiredBytes / 8u) +
+        (lightCountTexture != nullptr ? lightCountTexture->sizeBytes() : requiredBytes / 8u) +
+        (filteredTexture != nullptr ? filteredTexture->sizeBytes() : 0u) +
+        (filteredHistoryTexture != nullptr ? filteredHistoryTexture->sizeBytes() : 0u) +
+        (surfaceTexture != nullptr ? surfaceTexture->sizeBytes() : 0u) +
+        (surfaceHistoryTexture != nullptr ? surfaceHistoryTexture->sizeBytes() : 0u);
     m_fogVBufferActive = true;
     m_fogVBufferWarningLogged = false;
     HBG_LOGI("volumetric fog: VBuffer ready {}x{}x{} RGBA16F (storage={:.2f} MiB, required={:.2f} MiB, "
              "budget={:.2f} MiB, distribution={} max_lights={} filtering={} multiple_scattering={}, "
-             "buffers=density+lighting+light-count+filtered+history)",
+             "buffers=density+lighting+light-count+filtered+history+surface)",
              width, height, depth, static_cast<double>(m_fogVBufferBytes) / (1024.0 * 1024.0),
              static_cast<double>(requiredBytes) / (1024.0 * 1024.0),
              static_cast<double>(budgetBytes) / (1024.0 * 1024.0),
@@ -2581,6 +2874,12 @@ void ForwardRenderer::releaseVolumetricFogVBuffer() {
     if (m_resources != nullptr && m_fogVBufferLightingFilteredHistory.valid()) {
         m_resources->destroyTexture(m_fogVBufferLightingFilteredHistory);
     }
+    if (m_resources != nullptr && m_fogVBufferSurface.valid()) {
+        m_resources->destroyTexture(m_fogVBufferSurface);
+    }
+    if (m_resources != nullptr && m_fogVBufferSurfaceHistory.valid()) {
+        m_resources->destroyTexture(m_fogVBufferSurfaceHistory);
+    }
     if (m_resources != nullptr && m_fogVBufferReadbackTexture.valid()) {
         m_resources->destroyTexture(m_fogVBufferReadbackTexture);
     }
@@ -2592,6 +2891,8 @@ void ForwardRenderer::releaseVolumetricFogVBuffer() {
     m_fogVBufferLightCount = {};
     m_fogVBufferLightingFiltered = {};
     m_fogVBufferLightingFilteredHistory = {};
+    m_fogVBufferSurface = {};
+    m_fogVBufferSurfaceHistory = {};
     m_fogVBufferReadbackTexture = {};
     m_fogVBufferLightingReadbackTexture = {};
     m_fogVBufferReadbackData.clear();
@@ -2726,8 +3027,12 @@ void ForwardRenderer::submitFogVBufferReadback(const RenderScene& scene) {
 
     const GpuLightData& lightData = m_lightBuilder.data();
     if (m_volumetricFogSettings.punctualLights) {
+        const uint32_t localCount =
+            lightData.lightCount > lightData.directionalCount
+                ? lightData.lightCount - lightData.directionalCount
+                : 0u;
         const uint32_t punctualCount =
-            std::min(lightData.punctualCount, m_volumetricFogSettings.maxPunctualLights);
+            std::min(localCount, m_volumetricFogSettings.maxPunctualLights);
         for (uint32_t offset = 0; offset < punctualCount; ++offset) {
             const std::size_t base =
                 static_cast<std::size_t>(lightData.directionalCount + offset) * kGpuLightTexels;
@@ -2736,6 +3041,27 @@ void ForwardRenderer::submitFogVBufferReadback(const RenderScene& scene) {
             const Vec4 directionCone = lightData.texels[base + 2];
             const Vec4 shadowFlags = lightData.texels[base + 3];
             const int lightType = static_cast<int>(shadowFlags.w + 0.5f) & 7;
+            if (lightType == 3 || lightType == 4) {
+                if (!m_volumetricFogSettings.areaLights) {
+                    continue;
+                }
+
+                const Vec4 rightHalfWidth = lightData.texels[base + 8];
+                const Vec4 upHalfHeight = lightData.texels[base + 9];
+                const FogAreaLightSample area = sampleFogAreaLight(
+                    Vec3(positionRange.x, positionRange.y, positionRange.z),
+                    Vec3(rightHalfWidth.x, rightHalfWidth.y, rightHalfWidth.z), rightHalfWidth.w,
+                    Vec3(upHalfHeight.x, upHalfHeight.y, upHalfHeight.z), upHalfHeight.w,
+                    lightType == 4, positionRange.w, worldPosition);
+                if (area.attenuation <= 0.0f) {
+                    continue;
+                }
+
+                const float areaPhase = evaluateFogLightingPhase(anisotropy, dot(area.direction, rayDirection));
+                radiance = radiance + Vec3(colorIntensity.x, colorIntensity.y, colorIntensity.z) *
+                                          (colorIntensity.w * area.attenuation * areaPhase);
+                continue;
+            }
             if (lightType != 1 && lightType != 2) {
                 continue;
             }
@@ -4185,16 +4511,18 @@ void ForwardRenderer::addGpuShadowCullPass(RenderGraph& graph, const FramePassRe
 }
 
 void ForwardRenderer::addGpuSkinningPass(RenderGraph& graph) {
-    if (!m_gpuSkinningActive || m_resources == nullptr || m_materialSystem.gpuSkinMeshes().empty()) {
+    if ((!m_gpuSkinningActive && !m_gpuMorphActive) || m_resources == nullptr ||
+        (m_materialSystem.gpuSkinMeshes().empty() && m_materialSystem.gpuMorphMeshes().empty())) {
         return;
     }
     const gfx::ProgramHandle program = m_shaderLibrary.program(shader::ProgramKey{shader::PassId::Skinning, 0, 0});
     if (!program.valid() || !m_skinParamsUniform.valid()) {
         if (!m_gpuSkinningWarningLogged) {
-            HBG_LOGW("gpu skinning: compute program unavailable; using the CPU path");
+            HBG_LOGW("gpu deformation: compute program unavailable; using the CPU path");
             m_gpuSkinningWarningLogged = true;
         }
         m_gpuSkinningActive = false;
+        m_gpuMorphActive = false;
         m_materialSystem.setGpuSkinningEnabled(false);
         return;
     }
@@ -4209,15 +4537,19 @@ void ForwardRenderer::addGpuSkinningPass(RenderGraph& graph) {
 
             const std::vector<GpuMesh>& meshes = m_materialSystem.meshes();
             m_gpuSkinningDispatches = 0;
+            m_gpuSkinningVertices = 0;
+            m_gpuMorphDispatches = 0;
+            m_gpuMorphVertices = 0;
+
             for (uint32_t meshIndex : m_materialSystem.gpuSkinMeshes()) {
                 if (meshIndex >= meshes.size()) {
                     continue;
                 }
                 const GpuMesh& mesh = meshes[meshIndex];
-                const gfx::Buffer* output = m_resources->buffer(mesh.skinOutputBuffer);
-                if (output == nullptr || !output->valid() || output->count() == 0 || !mesh.skinBaseBuffer.valid() ||
-                    !mesh.skinInfoBuffer.valid() || !mesh.skinInfluenceBuffer.valid() ||
-                    !mesh.skinJointBuffer.valid()) {
+                const gfx::Buffer* output = m_resources->buffer(mesh.deformOutputBuffer);
+                if (output == nullptr || !output->valid() || output->count() == 0 ||
+                    !mesh.deformBaseBuffer.valid() || !mesh.skinInfoBuffer.valid() ||
+                    !mesh.skinInfluenceBuffer.valid() || !mesh.skinJointBuffer.valid()) {
                     continue;
                 }
                 const uint32_t vertexCount = output->count();
@@ -4225,18 +4557,120 @@ void ForwardRenderer::addGpuSkinningPass(RenderGraph& graph) {
                 if (jointCount == 0) {
                     continue;
                 }
+                const bool hasMorph = mesh.morphTargetCount > 0 && mesh.morphDeltasBuffer.valid() &&
+                                      mesh.morphWeightsBuffer.valid();
 
-                const Vec4 params(static_cast<float>(vertexCount), static_cast<float>(jointCount), 0.0f, 0.0f);
+                const Vec4 params(static_cast<float>(vertexCount), static_cast<float>(jointCount),
+                                  hasMorph ? static_cast<float>(mesh.morphTargetCount) : 0.0f, 0.0f);
                 encoder.setUniform(m_skinParamsUniform, &params.x, 1);
-                encoder.setStorageBuffer(0, mesh.skinBaseBuffer, bgfx::Access::Read);
+                encoder.setStorageBuffer(0, mesh.deformBaseBuffer, bgfx::Access::Read);
                 encoder.setStorageBuffer(1, mesh.skinInfoBuffer, bgfx::Access::Read);
                 encoder.setStorageBuffer(2, mesh.skinInfluenceBuffer, bgfx::Access::Read);
                 encoder.setStorageBuffer(3, mesh.skinJointBuffer, bgfx::Access::Read);
-                encoder.setStorageBuffer(4, mesh.skinOutputBuffer, bgfx::Access::Write);
+                encoder.setStorageBuffer(4, mesh.deformOutputBuffer, bgfx::Access::Write);
+                encoder.setStorageBuffer(5, hasMorph ? mesh.morphDeltasBuffer : mesh.deformBaseBuffer,
+                                         bgfx::Access::Read);
+                encoder.setStorageBuffer(6, hasMorph ? mesh.morphWeightsBuffer : mesh.deformBaseBuffer,
+                                         bgfx::Access::Read);
                 const uint32_t groups = (vertexCount + 63u) / 64u;
                 encoder.dispatch(view, program, groups, 1, 1);
                 ++m_gpuSkinningDispatches;
                 m_gpuSkinningVertices += vertexCount;
+                if (hasMorph) {
+                    ++m_gpuMorphDispatches;
+                    m_gpuMorphVertices += vertexCount;
+                }
+            }
+
+            for (uint32_t meshIndex : m_materialSystem.gpuMorphMeshes()) {
+                if (meshIndex >= meshes.size()) {
+                    continue;
+                }
+                const GpuMesh& mesh = meshes[meshIndex];
+                const gfx::Buffer* output = m_resources->buffer(mesh.deformOutputBuffer);
+                if (output == nullptr || !output->valid() || output->count() == 0 ||
+                    !mesh.deformBaseBuffer.valid() || !mesh.morphDeltasBuffer.valid() ||
+                    !mesh.morphWeightsBuffer.valid() || mesh.morphTargetCount == 0) {
+                    continue;
+                }
+                const uint32_t vertexCount = output->count();
+                const Vec4 params(static_cast<float>(vertexCount), 0.0f,
+                                  static_cast<float>(mesh.morphTargetCount), 0.0f);
+                encoder.setUniform(m_skinParamsUniform, &params.x, 1);
+                encoder.setStorageBuffer(0, mesh.deformBaseBuffer, bgfx::Access::Read);
+                encoder.setStorageBuffer(1, mesh.deformBaseBuffer, bgfx::Access::Read);
+                encoder.setStorageBuffer(2, mesh.deformBaseBuffer, bgfx::Access::Read);
+                encoder.setStorageBuffer(3, mesh.deformBaseBuffer, bgfx::Access::Read);
+                encoder.setStorageBuffer(4, mesh.deformOutputBuffer, bgfx::Access::Write);
+                encoder.setStorageBuffer(5, mesh.morphDeltasBuffer, bgfx::Access::Read);
+                encoder.setStorageBuffer(6, mesh.morphWeightsBuffer, bgfx::Access::Read);
+                const uint32_t groups = (vertexCount + 63u) / 64u;
+                encoder.dispatch(view, program, groups, 1, 1);
+                ++m_gpuMorphDispatches;
+                m_gpuMorphVertices += vertexCount;
+            }
+            encoder.touch(view);
+        });
+}
+
+void ForwardRenderer::addGpuDeformBoundsPass(RenderGraph& graph) {
+    if ((!m_gpuSkinningActive && !m_gpuMorphActive) || m_resources == nullptr) {
+        return;
+    }
+    const gfx::ProgramHandle program =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::DeformBounds, 0, 0});
+    const gfx::BufferHandle boundsBuffer = m_materialSystem.deformBoundsBuffer();
+    if (!program.valid() || !m_deformBoundsParamsUniform.valid() || !boundsBuffer.valid()) {
+        if (!m_gpuSkinningWarningLogged) {
+            HBG_LOGW("gpu deform bounds: compute program or buffer unavailable; using the CPU path");
+            m_gpuSkinningWarningLogged = true;
+        }
+        m_gpuSkinningActive = false;
+        m_gpuMorphActive = false;
+        m_materialSystem.setGpuSkinningEnabled(false);
+        return;
+    }
+
+    graph.addComputePass("GPU Deform Bounds")
+        .allowCulling(false)
+        .setRenderFunc([this, program, boundsBuffer](RenderGraphContext& context) {
+            gfx::Encoder& encoder = context.encoder();
+            const bgfx::ViewId view = context.viewId();
+            encoder.setViewRect(view, 0, 0, 1, 1);
+            encoder.setViewFrameBuffer(view, {});
+
+            const std::vector<GpuMesh>& meshes = m_materialSystem.meshes();
+            for (uint32_t meshIndex : m_materialSystem.gpuSkinMeshes()) {
+                if (meshIndex >= meshes.size()) {
+                    continue;
+                }
+                const GpuMesh& mesh = meshes[meshIndex];
+                const gfx::Buffer* output = m_resources->buffer(mesh.deformOutputBuffer);
+                if (output == nullptr || !output->valid() || output->count() == 0) {
+                    continue;
+                }
+                const Vec4 params(static_cast<float>(output->count()), static_cast<float>(meshIndex * 8u), 0.0f,
+                                  0.0f);
+                encoder.setUniform(m_deformBoundsParamsUniform, &params.x, 1);
+                encoder.setStorageBuffer(0, mesh.deformOutputBuffer, bgfx::Access::Read);
+                encoder.setStorageBuffer(1, boundsBuffer, bgfx::Access::Write);
+                encoder.dispatch(view, program, 1, 1, 1);
+            }
+            for (uint32_t meshIndex : m_materialSystem.gpuMorphMeshes()) {
+                if (meshIndex >= meshes.size()) {
+                    continue;
+                }
+                const GpuMesh& mesh = meshes[meshIndex];
+                const gfx::Buffer* output = m_resources->buffer(mesh.deformOutputBuffer);
+                if (output == nullptr || !output->valid() || output->count() == 0) {
+                    continue;
+                }
+                const Vec4 params(static_cast<float>(output->count()), static_cast<float>(meshIndex * 8u), 0.0f,
+                                  0.0f);
+                encoder.setUniform(m_deformBoundsParamsUniform, &params.x, 1);
+                encoder.setStorageBuffer(0, mesh.deformOutputBuffer, bgfx::Access::Read);
+                encoder.setStorageBuffer(1, boundsBuffer, bgfx::Access::Write);
+                encoder.dispatch(view, program, 1, 1, 1);
             }
             encoder.touch(view);
         });
@@ -4837,6 +5271,14 @@ ForwardRenderer::FrameDiagnostics ForwardRenderer::frameDiagnostics() const {
     diagnostics.gpuSkinningMeshes = m_gpuSkinningMeshes;
     diagnostics.gpuSkinningVertices = m_gpuSkinningVertices;
     diagnostics.gpuSkinningDispatches = m_gpuSkinningDispatches;
+    diagnostics.gpuMorphRequested = m_gpuSkinningEnabled;
+    diagnostics.gpuMorphActive = m_gpuMorphActive;
+    diagnostics.gpuMorphMeshes = m_gpuMorphMeshes;
+    diagnostics.gpuMorphVertices = m_gpuMorphVertices;
+    diagnostics.gpuMorphDispatches = m_gpuMorphDispatches;
+    diagnostics.gpuDeformBoundsPending = m_materialSystem.gpuDeformBoundsPending();
+    diagnostics.gpuDeformBoundsValidMeshes = m_materialSystem.gpuDeformBoundsValidMeshes();
+    diagnostics.gpuDeformBoundsHistoryUses = m_materialSystem.gpuDeformBoundsHistoryUses();
     diagnostics.depthPyramidComputeRequested = m_pipelineSettings.supportDepthPyramidCompute;
     diagnostics.depthPyramidComputeActive = m_depthPyramidComputeActive;
     diagnostics.depthPyramidMips = m_depthPyramidMipCount;
@@ -6829,8 +7271,12 @@ RenderGraphTextureHandle ForwardRenderer::addVolumetricFogPass(RenderGraph& grap
     }
 
     const GpuLightData& lightData = m_lightBuilder.data();
+    const uint32_t localLightCount =
+        lightData.lightCount > lightData.directionalCount ? lightData.lightCount - lightData.directionalCount : 0u;
+    const bool hasFogLocalLights =
+        lightData.punctualCount > 0 || (m_volumetricFogSettings.areaLights && lightData.areaCount > 0);
     const bool punctualLights =
-        m_volumetricFogSettings.punctualLights && m_lightDataTexture.valid() && lightData.punctualCount > 0;
+        m_volumetricFogSettings.punctualLights && m_lightDataTexture.valid() && hasFogLocalLights;
     const bool useCluster = punctualLights && m_lightClusterEnabled && m_clusterUniforms.depthParams.w > 0.5f;
     const bool fogTexturePath = !m_gpuLightListBufferActive;
     const gfx::ProgramHandle raymarchProgram = lightListProgram(shader::PassId::VolumetricFog, 0);
@@ -6853,7 +7299,7 @@ RenderGraphTextureHandle ForwardRenderer::addVolumetricFogPass(RenderGraph& grap
     m_volumetricFogHeight = fogHeight;
     m_volumetricFogTemporalActive = temporalActive;
     m_volumetricFogPunctualLights =
-        punctualLights ? std::min(lightData.punctualCount, m_volumetricFogSettings.maxPunctualLights) : 0;
+        punctualLights ? std::min(localLightCount, m_volumetricFogSettings.maxPunctualLights) : 0;
     updateVolumetricFogUniforms(true, temporalActive, temporalActive, punctualLights, fogWidth, fogHeight);
     uint32_t localVolumeCount = 0;
     updateLocalFogUniforms(scene, localVolumeCount);
@@ -6892,11 +7338,14 @@ RenderGraphTextureHandle ForwardRenderer::addVolumetricFogPass(RenderGraph& grap
         const uint32_t groupsZ = (voxelDepth + 3u) / 4u;
         const RenderGraphTextureHandle vbuffer =
             graph.importTexture(m_fogVBuffer, "Volumetric Fog VBuffer");
+        const RenderGraphTextureHandle surface =
+            graph.importTexture(m_fogVBufferSurface, "Volumetric Fog VBuffer Surface");
         graph.addComputePass("Volumetric Fog Voxelization")
             .writeTexture(vbuffer)
+            .writeTexture(surface)
             .allowCulling(false)
-            .setRenderFunc([this, vbuffer, voxelizationProgram, groupsX, groupsY, groupsZ, voxelWidth, voxelHeight,
-                            localVolumeCount](RenderGraphContext& context) {
+            .setRenderFunc([this, vbuffer, surface, resources, voxelizationProgram, groupsX, groupsY, groupsZ,
+                            voxelWidth, voxelHeight, localVolumeCount](RenderGraphContext& context) {
                 gfx::Encoder& encoder = context.encoder();
                 const bgfx::ViewId view = context.viewId();
                 encoder.setViewRect(view, 0, 0, static_cast<uint16_t>(voxelWidth),
@@ -6907,6 +7356,18 @@ RenderGraphTextureHandle ForwardRenderer::addVolumetricFogPass(RenderGraph& grap
                 m_fogBinder.upload(m_fogUniforms);
                 encoder.setImage(0, context.texture(vbuffer), 0, bgfx::Access::Write,
                                  gfx::TextureFormat::RGBA16F);
+                encoder.setImage(1, context.texture(surface), 0, bgfx::Access::Write,
+                                 gfx::TextureFormat::RGBA16F);
+                if (resources.depth.valid() && m_depthSourceSampler.valid()) {
+                    encoder.setTexture(5, m_depthSourceSampler, context.texture(resources.depth),
+                                       BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
+                }
+                const gfx::TextureHandle normalTexture =
+                    resources.normal.valid() ? context.texture(resources.normal) : m_fogVBufferNormalFallback;
+                if (normalTexture.valid() && m_normalSampler.valid()) {
+                    encoder.setTexture(6, m_normalSampler, normalTexture,
+                                       BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
+                }
                 if (localVolumeCount > 0) {
                     for (std::size_t index = 0; index < m_fogMaskSamplers.size(); ++index) {
                         if (!m_fogMaskSamplers[index].valid()) {
@@ -7005,13 +7466,20 @@ RenderGraphTextureHandle ForwardRenderer::addVolumetricFogPass(RenderGraph& grap
             graph.importTexture(m_fogVBufferLightingFiltered, "Volumetric Fog Lighting Filtered");
         const RenderGraphTextureHandle lightingHistory =
             graph.importTexture(m_fogVBufferLightingFilteredHistory, "Volumetric Fog Lighting History");
+        const RenderGraphTextureHandle surface =
+            graph.importTexture(m_fogVBufferSurface, "Volumetric Fog VBuffer Surface");
+        const RenderGraphTextureHandle surfaceHistory =
+            graph.importTexture(m_fogVBufferSurfaceHistory, "Volumetric Fog VBuffer Surface History");
         graph.addComputePass("Volumetric Fog Lighting Filtering")
             .readTexture(lightingSource)
             .readTexture(lightingHistory)
+            .readTexture(surface)
+            .readTexture(surfaceHistory)
             .writeTexture(lightingFiltered)
             .allowCulling(false)
-            .setRenderFunc([this, lightingSource, lightingHistory, lightingFiltered, filteringProgram, groupsX,
-                            groupsY, groupsZ, voxelWidth, voxelHeight](RenderGraphContext& context) {
+            .setRenderFunc([this, lightingSource, lightingHistory, lightingFiltered, surface, surfaceHistory,
+                            filteringProgram, groupsX, groupsY, groupsZ, voxelWidth, voxelHeight](
+                               RenderGraphContext& context) {
                 gfx::Encoder& encoder = context.encoder();
                 const bgfx::ViewId view = context.viewId();
                 encoder.setViewRect(view, 0, 0, static_cast<uint16_t>(voxelWidth),
@@ -7025,6 +7493,14 @@ RenderGraphTextureHandle ForwardRenderer::addVolumetricFogPass(RenderGraph& grap
                                  gfx::TextureFormat::RGBA16F);
                 if (m_fogVBufferHistorySampler.valid()) {
                     encoder.setTexture(2, m_fogVBufferHistorySampler, context.texture(lightingHistory),
+                                       BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
+                }
+                if (m_fogVBufferSurfaceSampler.valid()) {
+                    encoder.setTexture(3, m_fogVBufferSurfaceSampler, context.texture(surface),
+                                       BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
+                }
+                if (m_fogVBufferSurfaceHistorySampler.valid()) {
+                    encoder.setTexture(4, m_fogVBufferSurfaceHistorySampler, context.texture(surfaceHistory),
                                        BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
                 }
                 encoder.dispatch(view, filteringProgram, groupsX, groupsY, groupsZ);
@@ -7189,6 +7665,7 @@ RenderGraphTextureHandle ForwardRenderer::addVolumetricFogPass(RenderGraph& grap
     ++m_fogHistoryFrame;
     if (m_fogVBufferActive && m_fogVBufferLightingFilteringActive) {
         std::swap(m_fogVBufferLightingFiltered, m_fogVBufferLightingFilteredHistory);
+        std::swap(m_fogVBufferSurface, m_fogVBufferSurfaceHistory);
         m_fogVBufferFilteredHistoryValid = true;
     }
     return output;
@@ -7206,7 +7683,13 @@ RenderGraphTextureHandle ForwardRenderer::addWaterAbsorptionPass(RenderGraph& gr
         !m_waterFoamUniform.valid() || !m_waterFoamColorUniform.valid() || !m_waterFoam2Uniform.valid() ||
         !m_waterFoamSampler.valid() || !m_waterFoamFallback.valid() || !m_waterFoamMaskUniform.valid() ||
         !m_waterFoamMaskSampler.valid() || !m_waterFoamMaskFallback.valid() || !m_waterMaskUniform.valid() ||
-        !m_waterMaskRemapUniform.valid() || !m_waterMaskSampler.valid() || !m_waterMaskFallback.valid()) {
+        !m_waterMaskRemapUniform.valid() || !m_waterMaskSampler.valid() || !m_waterMaskFallback.valid() ||
+        !m_waterLargeCurrentUniform.valid() || !m_waterLargeCurrentParamsUniform.valid() ||
+        !m_waterLargeCurrentSampler.valid() || !m_waterLargeCurrentFallback.valid() ||
+        !m_waterRipplesCurrentUniform.valid() || !m_waterRipplesCurrentParamsUniform.valid() ||
+        !m_waterRipplesCurrentSampler.valid() || !m_waterCurrentUniform.valid() ||
+        !m_waterCurrentDecalUniform.valid() || !m_waterBandsUniform.valid() ||
+        !m_waterBandFadeUniform.valid() || !m_waterBandFade2Uniform.valid()) {
         return {};
     }
 
@@ -7254,6 +7737,26 @@ RenderGraphTextureHandle ForwardRenderer::addWaterAbsorptionPass(RenderGraph& gr
                                 scene.water.surfaceEnvPerceptualRoughness());
     const Vec4 waterWind(scene.water.surfaceRipplesWindSpeed, scene.water.surfaceLargeWindAmplitude(),
                          scene.water.surfaceLargeChaosAmount(), scene.water.surfaceRipplesChaosAmount());
+    const Vec4 waterCurrent(scene.water.surfaceLargeCurrentSpeedValue(),
+                            scene.water.surfaceRipplesCurrentSpeedValue(),
+                            scene.water.surfaceLargeCurrentSpeedSpecified ? 1.0f : 0.0f,
+                            scene.water.surfaceRipplesCurrentSpeedSpecified ? 1.0f : 0.0f);
+    const bool currentDecalEnabled = scene.water.surfaceCurrentDecalEnabled;
+    Decal currentDecal;
+    currentDecal.position = scene.water.surfaceCurrentDecalPosition;
+    currentDecal.rotation = scene.water.surfaceCurrentDecalRotation;
+    currentDecal.size = scene.water.surfaceCurrentDecalSize;
+    const Mat4 currentDecalWorldToDecal =
+        currentDecalEnabled ? decalWorldToDecal(currentDecal) : Mat4::identity();
+    const Vec4 waterBands(scene.water.surfaceLargeBand1Multiplier,
+                          scene.water.surfaceOceanThreeBand ? 1.0f : 0.0f,
+                          scene.water.surfaceLargeBand1SizeRatio, 0.0f);
+    const Vec4 waterBandFade(scene.water.surfaceLargeBand0FadeStart,
+                             scene.water.surfaceLargeBand0FadeDistance,
+                             scene.water.surfaceLargeBand1FadeStart,
+                             scene.water.surfaceLargeBand1FadeDistance);
+    const Vec4 waterBandFade2(scene.water.surfaceRipplesFadeStart,
+                              scene.water.surfaceRipplesFadeDistance, 0.0f, 0.0f);
     const Vec4 waterCaustics(scene.water.causticsEnabled ? 1.0f : 0.0f, scene.water.causticsIntensity,
                              scene.water.causticsTilingFactor, scene.water.surfaceCurrentDirection.y);
     const bool foamActive = scene.water.surfaceFoamActive();
@@ -7282,6 +7785,26 @@ RenderGraphTextureHandle ForwardRenderer::addWaterAbsorptionPass(RenderGraph& gr
     const Vec4 waterMaskRemap(scene.water.surfaceWaterMaskRemap.x,
                               scene.water.surfaceWaterMaskRemap.y - scene.water.surfaceWaterMaskRemap.x,
                               waterMaskEnabled ? 1.0f : 0.0f, 0.0f);
+    const bool largeCurrentEnabled =
+        scene.water.surfaceActive() && m_waterLargeCurrentTexture.valid() &&
+        scene.water.surfaceLargeCurrentMapInfluence > 0.0f;
+    const Vec4 waterLargeCurrent(
+        largeCurrentEnabled ? 1.0f / scene.water.surfaceLargeCurrentRegionExtent.x : 0.0f,
+        largeCurrentEnabled ? 1.0f / scene.water.surfaceLargeCurrentRegionExtent.y : 0.0f,
+        scene.water.surfaceLargeCurrentRegionOffset.x, scene.water.surfaceLargeCurrentRegionOffset.y);
+    const Vec4 waterLargeCurrentParams(scene.water.surfaceLargeCurrentMapInfluence,
+                                       largeCurrentEnabled ? 1.0f : 0.0f,
+                                       currentDecalEnabled ? 1.0f : 0.0f, 0.0f);
+    const bool ripplesCurrentEnabled =
+        scene.water.surfaceActive() && scene.water.surfaceType != WaterSurfaceType::Pool &&
+        m_waterRipplesCurrentTexture.valid() && scene.water.surfaceRipplesCurrentMapInfluence > 0.0f;
+    const Vec4 waterRipplesCurrent(
+        ripplesCurrentEnabled ? 1.0f / scene.water.surfaceRipplesCurrentRegionExtent.x : 0.0f,
+        ripplesCurrentEnabled ? 1.0f / scene.water.surfaceRipplesCurrentRegionExtent.y : 0.0f,
+        scene.water.surfaceRipplesCurrentRegionOffset.x, scene.water.surfaceRipplesCurrentRegionOffset.y);
+    const Vec4 waterRipplesCurrentParams(scene.water.surfaceRipplesCurrentMapInfluence,
+                                         ripplesCurrentEnabled ? 1.0f : 0.0f,
+                                         currentDecalEnabled ? 1.0f : 0.0f, 0.0f);
 
     gfx::TextureDesc desc;
     desc.width = renderWidth;
@@ -7305,8 +7828,12 @@ RenderGraphTextureHandle ForwardRenderer::addWaterAbsorptionPass(RenderGraph& gr
     pass.setRenderFunc([this, color, depth = resources.depth, environment = resources.environment,
                         fullscreen = resources.fullscreen, program, waterParams, waterExtinction, waterScattering,
                         waterSurface, waterSurfaceColor, waterSurfaceWave, waterSurfaceRefraction, waterSurfaceFade,
-                        waterWind, waterCaustics, waterFoam, waterFoamColor, waterFoam2, waterFoamMask, waterMask,
-                        waterMaskRemap, renderWidth, renderHeight](RenderGraphContext& context) {
+                        waterWind, waterCurrent, currentDecalWorldToDecal, waterBands, waterBandFade,
+                        waterBandFade2, waterCaustics, waterFoam, waterFoamColor,
+                        waterFoam2, waterFoamMask, waterMask,
+                        waterMaskRemap, waterLargeCurrent, waterLargeCurrentParams, waterRipplesCurrent,
+                        waterRipplesCurrentParams, renderWidth,
+                        renderHeight](RenderGraphContext& context) {
         gfx::Encoder& encoder = context.encoder();
         const bgfx::ViewId view = context.viewId();
         encoder.setViewRect(view, 0, 0, renderWidth, renderHeight);
@@ -7326,6 +7853,11 @@ RenderGraphTextureHandle ForwardRenderer::addWaterAbsorptionPass(RenderGraph& gr
         encoder.setUniform(m_waterSurfaceRefractionUniform, &waterSurfaceRefraction, 1);
         encoder.setUniform(m_waterSurfaceFadeUniform, &waterSurfaceFade, 1);
         encoder.setUniform(m_waterWindUniform, &waterWind, 1);
+        encoder.setUniform(m_waterCurrentUniform, &waterCurrent, 1);
+        encoder.setUniform(m_waterCurrentDecalUniform, &currentDecalWorldToDecal, 1);
+        encoder.setUniform(m_waterBandsUniform, &waterBands, 1);
+        encoder.setUniform(m_waterBandFadeUniform, &waterBandFade, 1);
+        encoder.setUniform(m_waterBandFade2Uniform, &waterBandFade2, 1);
         encoder.setUniform(m_waterCausticsUniform, &waterCaustics, 1);
         encoder.setUniform(m_waterFoamUniform, &waterFoam, 1);
         encoder.setUniform(m_waterFoamColorUniform, &waterFoamColor, 1);
@@ -7333,6 +7865,10 @@ RenderGraphTextureHandle ForwardRenderer::addWaterAbsorptionPass(RenderGraph& gr
         encoder.setUniform(m_waterFoamMaskUniform, &waterFoamMask, 1);
         encoder.setUniform(m_waterMaskUniform, &waterMask, 1);
         encoder.setUniform(m_waterMaskRemapUniform, &waterMaskRemap, 1);
+        encoder.setUniform(m_waterLargeCurrentUniform, &waterLargeCurrent, 1);
+        encoder.setUniform(m_waterLargeCurrentParamsUniform, &waterLargeCurrentParams, 1);
+        encoder.setUniform(m_waterRipplesCurrentUniform, &waterRipplesCurrent, 1);
+        encoder.setUniform(m_waterRipplesCurrentParamsUniform, &waterRipplesCurrentParams, 1);
         m_environmentBinder.upload(m_environmentUniforms);
         m_probeBinder.upload(m_probeUniforms);
         const gfx::TextureHandle environmentTexture =
@@ -7349,6 +7885,14 @@ RenderGraphTextureHandle ForwardRenderer::addWaterAbsorptionPass(RenderGraph& gr
                            BGFX_SAMPLER_UVW_CLAMP);
         encoder.setTexture(3, m_waterMaskSampler,
                            m_waterMaskTexture.valid() ? m_waterMaskTexture : m_waterMaskFallback,
+                           BGFX_SAMPLER_UVW_CLAMP);
+        encoder.setTexture(4, m_waterLargeCurrentSampler,
+                           m_waterLargeCurrentTexture.valid() ? m_waterLargeCurrentTexture
+                                                              : m_waterLargeCurrentFallback,
+                           BGFX_SAMPLER_UVW_CLAMP);
+        encoder.setTexture(5, m_waterRipplesCurrentSampler,
+                           m_waterRipplesCurrentTexture.valid() ? m_waterRipplesCurrentTexture
+                                                               : m_waterLargeCurrentFallback,
                            BGFX_SAMPLER_UVW_CLAMP);
         encoder.setVertexBuffer(0, context.buffer(fullscreen));
         encoder.submit(view, program);
@@ -7441,12 +7985,6 @@ void ForwardRenderer::addGBufferPass(RenderGraph& graph, const FramePassResource
     }
     if (resources.vtFeedback.valid()) {
         pass.setColorAttachment(resources.vtFeedback, 5);
-    }
-    if (resources.vtFeedbackSecondary.valid()) {
-        pass.setColorAttachment(resources.vtFeedbackSecondary, 6);
-    }
-    if (resources.vtFeedbackTertiary.valid()) {
-        pass.setColorAttachment(resources.vtFeedbackTertiary, 7);
     }
     pass.readTexture(resources.depth);
     pass.setDepthAttachment(resources.depth);
@@ -8233,7 +8771,8 @@ bool ForwardRenderer::createVfxInstance(const VfxInstance& instance, VfxInstance
             const VfxInstance& first = group.instances.front();
             if (equivalentPath(first.asset, instance.asset) && first.randomSeed == instance.randomSeed &&
                 std::abs(first.playRate - instance.playRate) <= 1.0e-6f && first.playOnAwake == instance.playOnAwake &&
-                first.enabled == instance.enabled && sameVfxProperties(first, instance)) {
+                first.enabled == instance.enabled && sameVfxProperties(first, instance) &&
+                sameVfxFogSettings(first.fog, instance.fog)) {
                 group.instances.push_back(instance);
                 group.handles.push_back(nextHandle);
                 handle = nextHandle;
@@ -9197,8 +9736,6 @@ void ForwardRenderer::recordForwardFrame(RenderGraph& graph, FramePassResources&
     m_bakedGIActive = false;
     m_passUniforms.lightmapParams2.w = 0.0f;
     addVirtualTextureFeedbackClearPass(graph, resources.vtFeedback);
-    addVirtualTextureFeedbackClearPass(graph, resources.vtFeedbackSecondary);
-    addVirtualTextureFeedbackClearPass(graph, resources.vtFeedbackTertiary);
     if (debugMode == DebugDisplayMode::Lightmap) {
         addDebugLightmapPass(graph, resources.color, resources.depth, scene);
         return;
@@ -9232,8 +9769,6 @@ void ForwardRenderer::recordDeferredFrame(RenderGraph& graph, FramePassResources
     m_bakedGIActive = false;
     m_passUniforms.lightmapParams2.w = 0.0f;
     addVirtualTextureFeedbackClearPass(graph, resources.vtFeedback);
-    addVirtualTextureFeedbackClearPass(graph, resources.vtFeedbackSecondary);
-    addVirtualTextureFeedbackClearPass(graph, resources.vtFeedbackTertiary);
     if (debugMode == DebugDisplayMode::Lightmap) {
         addDebugLightmapPass(graph, resources.color, resources.depth, scene);
         return;
@@ -9518,7 +10053,6 @@ bool ForwardRenderer::ensureVirtualTextureFeedback(uint16_t width, uint16_t heig
         return false;
     }
     if (m_vtFeedbackWidth == width && m_vtFeedbackHeight == height && m_vtFeedback.valid() &&
-        m_vtFeedbackSecondary.valid() && m_vtFeedbackTertiary.valid() &&
         m_vtFeedbackReadback.valid()) {
         return true;
     }
@@ -9531,7 +10065,7 @@ bool ForwardRenderer::ensureVirtualTextureFeedback(uint16_t width, uint16_t heig
         gfx::TextureDesc feedbackDesc;
         feedbackDesc.width = width;
         feedbackDesc.height = height;
-        feedbackDesc.format = gfx::TextureFormat::RGBA8;
+        feedbackDesc.format = gfx::TextureFormat::RGBA32F;
         feedbackDesc.renderTarget = true;
         feedbackDesc.flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
         feedbackDesc.name = targetName;
@@ -9542,17 +10076,15 @@ bool ForwardRenderer::ensureVirtualTextureFeedback(uint16_t width, uint16_t heig
         }
         return true;
     };
-    if (!createFeedbackTarget("graph.virtualTexture.feedback", m_vtFeedback) ||
-        !createFeedbackTarget("graph.virtualTexture.feedbackSecondary", m_vtFeedbackSecondary) ||
-        !createFeedbackTarget("graph.virtualTexture.feedbackTertiary", m_vtFeedbackTertiary)) {
+    if (!createFeedbackTarget("graph.virtualTexture.feedback", m_vtFeedback)) {
         releaseVirtualTextureFeedback();
         return false;
     }
 
     gfx::TextureDesc readbackDesc;
     readbackDesc.width = width;
-    readbackDesc.height = static_cast<uint16_t>(height * 3u);
-    readbackDesc.format = gfx::TextureFormat::RGBA8;
+    readbackDesc.height = height;
+    readbackDesc.format = gfx::TextureFormat::RGBA32F;
     readbackDesc.flags =
         BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK | BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
     readbackDesc.name = "graph.virtualTexture.feedbackReadback";
@@ -9562,7 +10094,7 @@ bool ForwardRenderer::ensureVirtualTextureFeedback(uint16_t width, uint16_t heig
         HBG_LOGW("virtual texture feedback: failed to create the readback target");
         return false;
     }
-    m_vtFeedbackReadbackData.assign(static_cast<std::size_t>(width) * height * 3u * 4u, 0u);
+    m_vtFeedbackReadbackData.assign(static_cast<std::size_t>(width) * height * 16u, 0u);
     m_vtFeedbackWidth = width;
     m_vtFeedbackHeight = height;
     m_vtFeedbackLogged = false;
@@ -9625,8 +10157,7 @@ void ForwardRenderer::addVirtualTextureFeedbackClearPass(RenderGraph& graph, Ren
 }
 
 void ForwardRenderer::submitVirtualTextureFeedbackReadback(uint16_t width, uint16_t height) {
-    if (m_resources == nullptr || !m_vtFeedback.valid() || !m_vtFeedbackSecondary.valid() ||
-        !m_vtFeedbackTertiary.valid() || !m_vtFeedbackReadback.valid() ||
+    if (m_resources == nullptr || !m_vtFeedback.valid() || !m_vtFeedbackReadback.valid() ||
         m_vtFeedbackReadbackPending || width == 0 || height == 0) {
         return;
     }
@@ -9636,29 +10167,17 @@ void ForwardRenderer::submitVirtualTextureFeedbackReadback(uint16_t width, uint1
     if (m_frameIndex < m_vtFeedbackLastSubmitFrame + kVtFeedbackInterval) {
         return;
     }
-    const uint16_t readbackHeight = static_cast<uint16_t>(height * 3u);
     bgfx::TextureRegion primaryDst;
     primaryDst.init(m_resources->native(m_vtFeedbackReadback), 0, 0, width, height);
     bgfx::TextureRegion primarySrc;
     primarySrc.init(m_resources->native(m_vtFeedback), 0, 0, width, height);
-    bgfx::TextureRegion secondaryDst;
-    secondaryDst.init(m_resources->native(m_vtFeedbackReadback), 0, height, width, height);
-    bgfx::TextureRegion secondarySrc;
-    secondarySrc.init(m_resources->native(m_vtFeedbackSecondary), 0, 0, width, height);
-    bgfx::TextureRegion tertiaryDst;
-    tertiaryDst.init(m_resources->native(m_vtFeedbackReadback), 0, static_cast<uint16_t>(height * 2u),
-                     width, height);
-    bgfx::TextureRegion tertiarySrc;
-    tertiarySrc.init(m_resources->native(m_vtFeedbackTertiary), 0, 0, width, height);
-    bgfx::setViewRect(kVtFeedbackBlitView, 0, 0, width, readbackHeight);
+    bgfx::setViewRect(kVtFeedbackBlitView, 0, 0, width, height);
     bgfx::blit(kVtFeedbackBlitView, primaryDst, primarySrc);
-    bgfx::blit(kVtFeedbackBlitView, secondaryDst, secondarySrc);
-    bgfx::blit(kVtFeedbackBlitView, tertiaryDst, tertiarySrc);
     bgfx::touch(kVtFeedbackBlitView);
 
     std::fill(m_vtFeedbackReadbackData.begin(), m_vtFeedbackReadbackData.end(), static_cast<uint8_t>(0xcdu));
     const uint32_t expectedFrame =
-        bgfx::read({.handle = m_resources->native(m_vtFeedbackReadback), .width = width, .height = readbackHeight},
+        bgfx::read({.handle = m_resources->native(m_vtFeedbackReadback), .width = width, .height = height},
                    m_vtFeedbackReadbackData.data());
     if (expectedFrame == 0) {
         HBG_LOGW("virtual texture feedback: readback request failed");
@@ -9684,12 +10203,8 @@ void ForwardRenderer::pollVirtualTextureFeedbackReadback() {
         }
         return;
     }
-    const std::size_t feedbackLayerBytes =
-        static_cast<std::size_t>(m_vtFeedbackWidth) * m_vtFeedbackHeight * 4u;
-    const uint32_t requests = m_graphMaterialSystem.applyVirtualTextureFeedback(
-        m_vtFeedbackReadbackData.data(), m_vtFeedbackReadbackData.data() + feedbackLayerBytes,
-        m_vtFeedbackReadbackData.data() + feedbackLayerBytes * 2u, m_vtFeedbackWidth,
-        m_vtFeedbackHeight);
+    const uint32_t requests = m_graphMaterialSystem.applyVirtualTextureFeedbackPacked(
+        m_vtFeedbackReadbackData.data(), m_vtFeedbackWidth, m_vtFeedbackHeight);
     m_graphMaterialSystem.flushVirtualTextureFeedback();
     m_vtFeedbackReadbackPending = false;
     if (!m_vtFeedbackLogged || requests != 0u) {
@@ -9739,12 +10254,6 @@ void ForwardRenderer::addForwardPass(RenderGraph& graph, const FramePassResource
         listOverride == &m_transparentPreRefractionDrawList || transparentRoute != TransparentPassRoute::None;
     if (resources.vtFeedback.valid() && !preRefractionFeedback) {
         pass.setColorAttachment(resources.vtFeedback, 1);
-    }
-    if (resources.vtFeedbackSecondary.valid() && !preRefractionFeedback) {
-        pass.setColorAttachment(resources.vtFeedbackSecondary, 2);
-    }
-    if (resources.vtFeedbackTertiary.valid() && !preRefractionFeedback) {
-        pass.setColorAttachment(resources.vtFeedbackTertiary, 3);
     }
     pass.readTexture(depth);
     pass.setDepthAttachment(depthOverride.valid() ? depthOverride : depth);
@@ -10876,6 +11385,58 @@ void ForwardRenderer::addExternalVideoPass(RenderGraph& graph, const FramePassRe
             Vec2{static_cast<float>(m_viewState.renderWidth()), static_cast<float>(m_viewState.renderHeight())},
         };
         m_externalVideoPassCallback(video);
+    });
+}
+
+void ForwardRenderer::addExternalDebugPass(RenderGraph& graph, const FramePassResources& resources,
+                                           RenderGraphTextureHandle presentationColor) {
+    if (!m_externalDebugPassCallback || !presentationColor.valid() || !resources.depth.valid()) {
+        return;
+    }
+    RenderGraphBuilder pass = graph.addRasterPass("External Debug");
+    pass.setColorAttachment(presentationColor);
+    pass.readTexture(resources.depth);
+    pass.setDepthAttachment(resources.depth, 0, true);
+    pass.allowCulling(false);
+    pass.setRenderFunc([this, resources, presentationColor](RenderGraphContext& context) {
+        context.encoder().setViewRect(context.viewId(), 0, 0, m_viewState.renderWidth(), m_viewState.renderHeight());
+        context.encoder().setViewFrameBuffer(context.viewId(), context.frameBuffer());
+        ExternalDebugPassContext debug{
+            context.encoder(),
+            context.viewId(),
+            context.frameBuffer(),
+            context.texture(presentationColor),
+            context.texture(resources.depth),
+            m_viewState.constants().viewProj,
+            Vec2{static_cast<float>(m_viewState.renderWidth()), static_cast<float>(m_viewState.renderHeight())},
+        };
+        m_externalDebugPassCallback(debug);
+    });
+}
+
+void ForwardRenderer::addExternalDynamicMeshPass(RenderGraph& graph,
+                                                 const FramePassResources& resources) {
+    if (!m_externalDynamicMeshPassCallback || !resources.color.valid() || !resources.depth.valid()) {
+        return;
+    }
+    RenderGraphBuilder pass = graph.addRasterPass("External Dynamic Mesh");
+    pass.setColorAttachment(resources.color);
+    pass.readTexture(resources.depth);
+    pass.setDepthAttachment(resources.depth, 0, true);
+    pass.allowCulling(false);
+    pass.setRenderFunc([this, resources](RenderGraphContext& context) {
+        context.encoder().setViewRect(context.viewId(), 0, 0, m_viewState.renderWidth(), m_viewState.renderHeight());
+        context.encoder().setViewFrameBuffer(context.viewId(), context.frameBuffer());
+        ExternalDynamicMeshPassContext dynamicMesh{
+            context.encoder(),
+            context.viewId(),
+            context.frameBuffer(),
+            context.texture(resources.color),
+            context.texture(resources.depth),
+            m_viewState.constants().viewProj,
+            Vec2{static_cast<float>(m_viewState.renderWidth()), static_cast<float>(m_viewState.renderHeight())},
+        };
+        m_externalDynamicMeshPassCallback(dynamicMesh);
     });
 }
 
@@ -13925,6 +14486,14 @@ void ForwardRenderer::setExternalVideoPassCallback(ExternalVideoPassCallback cal
     m_externalVideoPassCallback = std::move(callback);
 }
 
+void ForwardRenderer::setExternalDebugPassCallback(ExternalDebugPassCallback callback) {
+    m_externalDebugPassCallback = std::move(callback);
+}
+
+void ForwardRenderer::setExternalDynamicMeshPassCallback(ExternalDynamicMeshPassCallback callback) {
+    m_externalDynamicMeshPassCallback = std::move(callback);
+}
+
 void ForwardRenderer::render(RenderScene& scene, uint16_t width, uint16_t height, float time) {
     if (!m_valid || width == 0 || height == 0) {
         return;
@@ -13965,6 +14534,11 @@ void ForwardRenderer::renderFrame(RenderScene& scene, uint16_t width, uint16_t h
     m_gpuSkinningMeshes = 0;
     m_gpuSkinningVertices = 0;
     m_gpuSkinningDispatches = 0;
+    m_gpuMorphActive = false;
+    m_gpuMorphMeshes = 0;
+    m_gpuMorphVertices = 0;
+    m_gpuMorphDispatches = 0;
+    m_materialSystem.pollGpuDeformBounds(m_frameIndex);
     const bgfx::Caps* caps = bgfx::getCaps();
     const bool gpuSkinningUsable =
         m_gpuSkinningEnabled && caps != nullptr && (caps->supported & BGFX_CAPS_COMPUTE) != 0 &&
@@ -13987,11 +14561,15 @@ void ForwardRenderer::renderFrame(RenderScene& scene, uint16_t width, uint16_t h
     if (gpuSkinningUsable) {
         m_gpuSkinningMeshes = static_cast<uint32_t>(m_materialSystem.gpuSkinMeshes().size());
         m_gpuSkinningActive = m_gpuSkinningMeshes != 0;
+        m_gpuMorphMeshes = m_materialSystem.gpuMorphMeshCount();
+        m_gpuMorphActive = m_gpuMorphMeshes != 0;
     }
     if (m_resources != nullptr) {
         ensureWaterFoamTexture(*m_resources, scene);
         ensureWaterFoamMaskTexture(*m_resources, scene);
         ensureWaterMaskTexture(*m_resources, scene);
+        ensureWaterLargeCurrentTexture(*m_resources, scene);
+        ensureWaterRipplesCurrentTexture(*m_resources, scene);
       }
       updateCamera(scene, width, height);
     ensureLightListTexture(m_viewState.renderWidth(), m_viewState.renderHeight());
@@ -14904,6 +15482,7 @@ void ForwardRenderer::renderFrame(RenderScene& scene, uint16_t width, uint16_t h
     }
     const bool clearShadowAtlases = m_frameIndex == 0;
     addGpuSkinningPass(m_renderGraph);
+    addGpuDeformBoundsPass(m_renderGraph);
     addShadowAtlasClearPass(m_renderGraph, directionalShadow, m_shadowManager.directionalAtlasSize(),
                             clearShadowAtlases);
     addShadowAtlasClearPass(m_renderGraph, punctualShadow, m_shadowManager.punctualAtlasSize(), clearShadowAtlases);
@@ -14956,6 +15535,7 @@ void ForwardRenderer::renderFrame(RenderScene& scene, uint16_t width, uint16_t h
         recordForwardFrame(m_renderGraph, resources, scene, debugMode, materialDebug);
     }
     addExternalVideoPass(m_renderGraph, resources);
+    addExternalDynamicMeshPass(m_renderGraph, resources);
     if ((debugMode == DebugDisplayMode::SSAOHistory && !resources.ssaoHistoryPrevious.valid()) ||
         (debugMode == DebugDisplayMode::SSRHistory && !resources.ssrHistoryPrevious.valid()) ||
         (debugMode == DebugDisplayMode::SSGIHistory && !resources.ssgiHistoryPrevious.valid()) ||
@@ -15088,6 +15668,7 @@ fogRequested && (debugMode == DebugDisplayMode::None || isVolumetricFogDebug(deb
         debugMode = DebugDisplayMode::None;
     }
 
+    addExternalDebugPass(m_renderGraph, resources, presentationColor);
     if (debugMode == DebugDisplayMode::None && (postProcessOutput.usedUber || postProcessOutput.requiresFinalCopy)) {
         if (!m_postProcessChain.addFinalPass(m_renderGraph, presentationColor, resources.fullscreen, width, height)) {
             HBG_LOGE("forward renderer: failed to add the Uber final pass");
@@ -15194,6 +15775,7 @@ fogRequested && (debugMode == DebugDisplayMode::None || isVolumetricFogDebug(deb
     }
 
     if (graphExecuted) {
+        m_materialSystem.submitGpuDeformBoundsReadback();
         submitClusterStatsReadback();
         submitFogVBufferReadback(scene);
         submitVirtualTextureFeedbackReadback(renderWidth, renderHeight);
@@ -15231,6 +15813,7 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     releaseWaterFoamTexture(resources);
     releaseWaterFoamMaskTexture(resources);
     releaseWaterMaskTexture(resources);
+    releaseWaterLargeCurrentTexture(resources);
     if (m_vtFeedbackReadbackPending) {
         for (uint32_t attempt = 0; attempt < 4 && m_vtFeedbackReadbackPending; ++attempt) {
             bgfx::frame();
@@ -15428,6 +16011,55 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
         resources.destroyTexture(m_waterMaskFallback);
         m_waterMaskFallback = {};
     }
+    if (m_waterLargeCurrentUniform.valid()) {
+        resources.destroyUniform(m_waterLargeCurrentUniform);
+        m_waterLargeCurrentUniform = {};
+    }
+    if (m_waterLargeCurrentParamsUniform.valid()) {
+        resources.destroyUniform(m_waterLargeCurrentParamsUniform);
+        m_waterLargeCurrentParamsUniform = {};
+    }
+    if (m_waterLargeCurrentSampler.valid()) {
+        resources.destroyUniform(m_waterLargeCurrentSampler);
+        m_waterLargeCurrentSampler = {};
+    }
+    if (m_waterLargeCurrentFallback.valid()) {
+        resources.destroyTexture(m_waterLargeCurrentFallback);
+        m_waterLargeCurrentFallback = {};
+    }
+    if (m_waterRipplesCurrentUniform.valid()) {
+        resources.destroyUniform(m_waterRipplesCurrentUniform);
+        m_waterRipplesCurrentUniform = {};
+    }
+    if (m_waterRipplesCurrentParamsUniform.valid()) {
+        resources.destroyUniform(m_waterRipplesCurrentParamsUniform);
+        m_waterRipplesCurrentParamsUniform = {};
+    }
+    if (m_waterRipplesCurrentSampler.valid()) {
+        resources.destroyUniform(m_waterRipplesCurrentSampler);
+        m_waterRipplesCurrentSampler = {};
+    }
+    releaseWaterRipplesCurrentTexture(resources);
+    if (m_waterCurrentUniform.valid()) {
+        resources.destroyUniform(m_waterCurrentUniform);
+        m_waterCurrentUniform = {};
+    }
+    if (m_waterCurrentDecalUniform.valid()) {
+        resources.destroyUniform(m_waterCurrentDecalUniform);
+        m_waterCurrentDecalUniform = {};
+    }
+    if (m_waterBandsUniform.valid()) {
+        resources.destroyUniform(m_waterBandsUniform);
+        m_waterBandsUniform = {};
+    }
+    if (m_waterBandFadeUniform.valid()) {
+        resources.destroyUniform(m_waterBandFadeUniform);
+        m_waterBandFadeUniform = {};
+    }
+    if (m_waterBandFade2Uniform.valid()) {
+        resources.destroyUniform(m_waterBandFade2Uniform);
+        m_waterBandFade2Uniform = {};
+    }
     if (m_contactShadowSampler.valid()) {
         resources.destroyUniform(m_contactShadowSampler);
         m_contactShadowSampler = {};
@@ -15545,6 +16177,10 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
         resources.destroyUniform(m_skinParamsUniform);
         m_skinParamsUniform = {};
     }
+    if (m_deformBoundsParamsUniform.valid()) {
+        resources.destroyUniform(m_deformBoundsParamsUniform);
+        m_deformBoundsParamsUniform = {};
+    }
     if (m_gpuDrivenParamsUniform.valid()) {
         resources.destroyUniform(m_gpuDrivenParamsUniform);
         m_gpuDrivenParamsUniform = {};
@@ -15626,6 +16262,14 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     if (m_fogVBufferHistorySampler.valid()) {
         resources.destroyUniform(m_fogVBufferHistorySampler);
         m_fogVBufferHistorySampler = {};
+    }
+    if (m_fogVBufferSurfaceSampler.valid()) {
+        resources.destroyUniform(m_fogVBufferSurfaceSampler);
+        m_fogVBufferSurfaceSampler = {};
+    }
+    if (m_fogVBufferSurfaceHistorySampler.valid()) {
+        resources.destroyUniform(m_fogVBufferSurfaceHistorySampler);
+        m_fogVBufferSurfaceHistorySampler = {};
     }
     if (m_fogLowResSampler.valid()) {
         resources.destroyUniform(m_fogLowResSampler);

@@ -150,12 +150,30 @@ class Document {
     bool setOutputUVMode(std::uint32_t system, std::uint32_t output, UVMode mode);
     bool setOutputUVScale(std::uint32_t system, std::uint32_t output, Vec2 scale);
     bool setOutputUVBias(std::uint32_t system, std::uint32_t output, Vec2 bias);
+    bool setOutputUVScaleProperty(std::uint32_t system, std::uint32_t output,
+                                  std::string_view property);
+    bool setOutputUVBiasProperty(std::uint32_t system, std::uint32_t output,
+                                 std::string_view property);
     bool setOutputFlipbookSize(std::uint32_t system, std::uint32_t output, Vec2 size);
+    bool setOutputFlipbookSizeProperty(std::uint32_t system, std::uint32_t output,
+                                       std::string_view property);
     bool setOutputFlipbookBlend(std::uint32_t system, std::uint32_t output, bool enabled);
+    bool setOutputMotionVectorMap(std::uint32_t system, std::uint32_t output,
+                                  std::string_view property);
+    bool setOutputMotionVectorScale(std::uint32_t system, std::uint32_t output, float scale);
+    bool setOutputMotionVectorScaleProperty(std::uint32_t system, std::uint32_t output,
+                                            std::string_view property);
+    bool setOutputRibbonTiling(std::uint32_t system, std::uint32_t output, RibbonTilingMode mode);
+    bool setOutputRibbonSwapUV(std::uint32_t system, std::uint32_t output, bool enabled);
+    bool setOutputRibbonSegments(std::uint32_t system, std::uint32_t output,
+                                 std::uint32_t segments);
+    bool setOutputRibbonTexCoord(std::uint32_t system, std::uint32_t output, float texCoord);
+    bool setOutputRibbonTexCoordProperty(std::uint32_t system, std::uint32_t output,
+                                         std::string_view property);
     bool setFlipbookClampBlending(std::uint32_t system, bool enabled);
     bool setPropertyNumber(std::string_view property, std::uint32_t component, double value);
     bool setPropertyTexture(std::string_view property, std::string_view path);
-    bool setPropertyCurveKey(std::string_view property, std::uint32_t key, float time, float value);
+        bool setPropertyCurveWrapMode(std::string_view property, bool preWrap, CurveWrapMode mode);bool setPropertyCurveKey(std::string_view property, std::uint32_t key, float time, float value);
     bool addPropertyCurveKey(std::string_view property);
     bool removePropertyCurveKey(std::string_view property, std::uint32_t key);
     bool setPropertyGradientKey(std::string_view property, std::uint32_t key, float time, Vec4 color);

@@ -2,13 +2,16 @@
 
 #include "asset/texture_loader.h"
 #include "core/log.h"
+#include "render/material/deform_bounds.h"
 #include "render/material/material_texture_array.h"
 #include "shader/shader_key.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace hbg::render {
 namespace {
@@ -179,6 +182,7 @@ bool MaterialSystem::init(gfx::ResourceManager& resources, const RenderScene& sc
     if (!buildMaterials(resources, scene)) {
         return false;
     }
+    ensureDeformBoundsBuffer(resources);
 
     m_imageIds.reserve(scene.images.size());
     m_imageRevisions.assign(scene.images.size(), 0);
@@ -215,23 +219,9 @@ bool MaterialSystem::createMesh(gfx::ResourceManager& resources, const asset::Me
         gpuMesh.cpuVertexBuffer = resources.createBuffer(vertexDesc);
         gpuMesh.vertexBuffer = gpuMesh.cpuVertexBuffer;
 
-        if (mesh.skinVertices.size() == mesh.vertices.size() && mesh.morphTargets.empty()) {
-            std::vector<uint32_t> skinInfo;
-            skinInfo.reserve(mesh.vertices.size() * 2u);
-            for (const asset::SkinVertex& skin : mesh.skinVertices) {
-                skinInfo.push_back(skin.influenceOffset);
-                skinInfo.push_back(skin.influenceCount);
-            }
-
-            std::vector<uint32_t> skinInfluences;
-            skinInfluences.reserve(mesh.skinInfluences.size() * 2u);
-            for (const asset::SkinInfluence& influence : mesh.skinInfluences) {
-                uint32_t weightBits = 0;
-                std::memcpy(&weightBits, &influence.weight, sizeof(weightBits));
-                skinInfluences.push_back(static_cast<uint32_t>(influence.joint));
-                skinInfluences.push_back(weightBits);
-            }
-
+        const bool hasGpuSkin = mesh.skinVertices.size() == mesh.vertices.size();
+        const bool hasGpuMorph = !mesh.morphTargets.empty();
+        if (hasGpuSkin || hasGpuMorph) {
             gfx::BufferDesc baseDesc;
             baseDesc.type = gfx::BufferType::StorageVertex;
             baseDesc.data = initialVertices.data();
@@ -239,41 +229,144 @@ bool MaterialSystem::createMesh(gfx::ResourceManager& resources, const asset::Me
             baseDesc.count = static_cast<uint32_t>(initialVertices.size());
             baseDesc.layout = &layout;
             baseDesc.flags = BGFX_BUFFER_COMPUTE_READ;
-            baseDesc.name = mesh.name + ".skinBase.vb";
-            gpuMesh.skinBaseBuffer = resources.createBuffer(baseDesc);
-
-            gfx::BufferDesc infoDesc;
-            infoDesc.type = gfx::BufferType::Storage;
-            infoDesc.data = skinInfo.data();
-            infoDesc.size = static_cast<uint32_t>(skinInfo.size() * sizeof(uint32_t));
-            infoDesc.count = static_cast<uint32_t>(skinInfo.size());
-            infoDesc.flags = BGFX_BUFFER_COMPUTE_READ;
-            infoDesc.name = mesh.name + ".skinInfo";
-            gpuMesh.skinInfoBuffer = resources.createBuffer(infoDesc);
-
-            gfx::BufferDesc influenceDesc;
-            influenceDesc.type = gfx::BufferType::Storage;
-            influenceDesc.data = skinInfluences.data();
-            influenceDesc.size = static_cast<uint32_t>(skinInfluences.size() * sizeof(uint32_t));
-            influenceDesc.count = static_cast<uint32_t>(skinInfluences.size());
-            influenceDesc.flags = BGFX_BUFFER_COMPUTE_READ;
-            influenceDesc.name = mesh.name + ".skinInfluences";
-            gpuMesh.skinInfluenceBuffer = resources.createBuffer(influenceDesc);
+            baseDesc.name = mesh.name + ".deformBase.vb";
+            gpuMesh.deformBaseBuffer = resources.createBuffer(baseDesc);
 
             gfx::BufferDesc outputDesc;
             outputDesc.type = gfx::BufferType::StorageVertex;
             outputDesc.count = static_cast<uint32_t>(mesh.vertices.size());
             outputDesc.layout = &layout;
-            outputDesc.flags = BGFX_BUFFER_COMPUTE_WRITE;
-            outputDesc.name = mesh.name + ".skinOutput.vb";
-            gpuMesh.skinOutputBuffer = resources.createBuffer(outputDesc);
+            outputDesc.flags = BGFX_BUFFER_COMPUTE_READ | BGFX_BUFFER_COMPUTE_WRITE;
+            outputDesc.name = mesh.name + ".deformOutput.vb";
+            gpuMesh.deformOutputBuffer = resources.createBuffer(outputDesc);
 
-            gpuMesh.gpuSkinCapable = gpuMesh.skinBaseBuffer.valid() &&
-                                      gpuMesh.skinInfoBuffer.valid() &&
-                                      gpuMesh.skinInfluenceBuffer.valid() &&
-                                      gpuMesh.skinOutputBuffer.valid();
-            if (!gpuMesh.gpuSkinCapable) {
-                HBG_LOGW("material system: GPU skin buffers unavailable for mesh '{}'", mesh.name);
+            const bool deformBuffers = gpuMesh.deformBaseBuffer.valid() && gpuMesh.deformOutputBuffer.valid();
+            if (hasGpuSkin) {
+                std::vector<uint32_t> skinInfo;
+                skinInfo.reserve(mesh.vertices.size() * 2u);
+                for (const asset::SkinVertex& skin : mesh.skinVertices) {
+                    skinInfo.push_back(skin.influenceOffset);
+                    skinInfo.push_back(skin.influenceCount);
+                }
+
+                std::vector<uint32_t> skinInfluences;
+                skinInfluences.reserve(mesh.skinInfluences.size() * 2u);
+                for (const asset::SkinInfluence& influence : mesh.skinInfluences) {
+                    uint32_t weightBits = 0;
+                    std::memcpy(&weightBits, &influence.weight, sizeof(weightBits));
+                    skinInfluences.push_back(static_cast<uint32_t>(influence.joint));
+                    skinInfluences.push_back(weightBits);
+                }
+
+                gfx::BufferDesc infoDesc;
+                infoDesc.type = gfx::BufferType::Storage;
+                infoDesc.data = skinInfo.data();
+                infoDesc.size = static_cast<uint32_t>(skinInfo.size() * sizeof(uint32_t));
+                infoDesc.count = static_cast<uint32_t>(skinInfo.size());
+                infoDesc.flags = BGFX_BUFFER_COMPUTE_READ;
+                infoDesc.name = mesh.name + ".skinInfo";
+                gpuMesh.skinInfoBuffer = resources.createBuffer(infoDesc);
+
+                gfx::BufferDesc influenceDesc;
+                influenceDesc.type = gfx::BufferType::Storage;
+                influenceDesc.data = skinInfluences.data();
+                influenceDesc.size = static_cast<uint32_t>(skinInfluences.size() * sizeof(uint32_t));
+                influenceDesc.count = static_cast<uint32_t>(skinInfluences.size());
+                influenceDesc.flags = BGFX_BUFFER_COMPUTE_READ;
+                influenceDesc.name = mesh.name + ".skinInfluences";
+                gpuMesh.skinInfluenceBuffer = resources.createBuffer(influenceDesc);
+
+                gpuMesh.gpuSkinCapable = deformBuffers && gpuMesh.skinInfoBuffer.valid() &&
+                                         gpuMesh.skinInfluenceBuffer.valid();
+                if (!gpuMesh.gpuSkinCapable) {
+                    HBG_LOGW("material system: GPU skin buffers unavailable for mesh '{}'", mesh.name);
+                }
+            }
+
+            if (hasGpuMorph) {
+                const std::size_t targetCount = mesh.morphTargets.size();
+                bool morphDataValid = targetCount != 0 && mesh.vertices.size() != 0;
+                for (const asset::MorphTarget& target : mesh.morphTargets) {
+                    if (target.positionDeltas.size() != mesh.vertices.size()) {
+                        morphDataValid = false;
+                        break;
+                    }
+                    if (target.hasNormals && target.normalDeltas.size() != mesh.vertices.size()) {
+                        morphDataValid = false;
+                        break;
+                    }
+                    if (target.hasTangents && target.tangentDeltas.size() != mesh.vertices.size()) {
+                        morphDataValid = false;
+                        break;
+                    }
+                }
+
+                constexpr std::size_t kMorphDeltaFloats = 9;
+                constexpr std::size_t kMorphWeightFloats = 4;
+                const std::uint64_t deltaFloatCount = static_cast<std::uint64_t>(mesh.vertices.size()) *
+                                                      static_cast<std::uint64_t>(targetCount) * kMorphDeltaFloats;
+                if (morphDataValid && deltaFloatCount <= std::numeric_limits<uint32_t>::max()) {
+                    std::vector<float> deltas(static_cast<std::size_t>(deltaFloatCount), 0.0f);
+                    for (std::size_t targetIndex = 0; targetIndex < targetCount; ++targetIndex) {
+                        const asset::MorphTarget& target = mesh.morphTargets[targetIndex];
+                        for (std::size_t vertexIndex = 0; vertexIndex < mesh.vertices.size(); ++vertexIndex) {
+                            const std::size_t base =
+                                (vertexIndex * targetCount + targetIndex) * kMorphDeltaFloats;
+                            const Vec3& position = target.positionDeltas[vertexIndex];
+                            deltas[base + 0u] = position.x;
+                            deltas[base + 1u] = position.y;
+                            deltas[base + 2u] = position.z;
+                            if (target.hasNormals) {
+                                const Vec3& normal = target.normalDeltas[vertexIndex];
+                                deltas[base + 3u] = normal.x;
+                                deltas[base + 4u] = normal.y;
+                                deltas[base + 5u] = normal.z;
+                            }
+                            if (target.hasTangents) {
+                                const Vec4& tangent = target.tangentDeltas[vertexIndex];
+                                deltas[base + 6u] = tangent.x;
+                                deltas[base + 7u] = tangent.y;
+                                deltas[base + 8u] = tangent.z;
+                            }
+                        }
+                    }
+
+                    std::vector<float> weights(targetCount * kMorphWeightFloats, 0.0f);
+                    for (std::size_t targetIndex = 0; targetIndex < targetCount; ++targetIndex) {
+                        const float weight =
+                            targetIndex < mesh.morphWeights.size() ? mesh.morphWeights[targetIndex] : 0.0f;
+                        const asset::MorphTarget& target = mesh.morphTargets[targetIndex];
+                        weights[targetIndex * kMorphWeightFloats + 0u] = weight;
+                        weights[targetIndex * kMorphWeightFloats + 1u] = weight;
+                        weights[targetIndex * kMorphWeightFloats + 2u] = target.hasNormals ? 1.0f : 0.0f;
+                        weights[targetIndex * kMorphWeightFloats + 3u] = target.hasTangents ? 1.0f : 0.0f;
+                    }
+
+                    gfx::BufferDesc deltaDesc;
+                    deltaDesc.type = gfx::BufferType::Storage;
+                    deltaDesc.data = deltas.data();
+                    deltaDesc.size = static_cast<uint32_t>(deltas.size() * sizeof(float));
+                    deltaDesc.count = static_cast<uint32_t>(deltas.size());
+                    deltaDesc.flags = BGFX_BUFFER_COMPUTE_READ;
+                    deltaDesc.name = mesh.name + ".morphDeltas";
+                    gpuMesh.morphDeltasBuffer = resources.createBuffer(deltaDesc);
+
+                    gfx::BufferDesc weightDesc;
+                    weightDesc.type = gfx::BufferType::Storage;
+                    weightDesc.data = weights.data();
+                    weightDesc.size = static_cast<uint32_t>(weights.size() * sizeof(float));
+                    weightDesc.count = static_cast<uint32_t>(weights.size());
+                    weightDesc.flags = BGFX_BUFFER_COMPUTE_READ;
+                    weightDesc.name = mesh.name + ".morphWeights";
+                    gpuMesh.morphWeightsBuffer = resources.createBuffer(weightDesc);
+
+                    gpuMesh.morphTargetCount = static_cast<uint32_t>(targetCount);
+                    gpuMesh.gpuMorphCapable =
+                        deformBuffers && gpuMesh.morphDeltasBuffer.valid() && gpuMesh.morphWeightsBuffer.valid();
+                }
+                if (!gpuMesh.gpuMorphCapable) {
+                    HBG_LOGW("material system: GPU morph buffers unavailable for mesh '{}'", mesh.name);
+                }
             }
         }
     }
@@ -297,12 +390,13 @@ bool MaterialSystem::createMesh(gfx::ResourceManager& resources, const asset::Me
 }
 
 void MaterialSystem::destroyMesh(gfx::ResourceManager& resources, GpuMesh& gpuMesh) {
-    const std::array<gfx::BufferHandle, 8> buffers = {
-        gpuMesh.cpuVertexBuffer,     gpuMesh.vertexBuffer,      gpuMesh.indexBuffer,
-        gpuMesh.wireframeIndexBuffer, gpuMesh.skinBaseBuffer,   gpuMesh.skinInfoBuffer,
-        gpuMesh.skinInfluenceBuffer, gpuMesh.skinOutputBuffer,
+    const std::array<gfx::BufferHandle, 11> buffers = {
+        gpuMesh.cpuVertexBuffer,       gpuMesh.vertexBuffer,         gpuMesh.indexBuffer,
+        gpuMesh.wireframeIndexBuffer,  gpuMesh.deformBaseBuffer,     gpuMesh.deformOutputBuffer,
+        gpuMesh.skinInfoBuffer,        gpuMesh.skinInfluenceBuffer,  gpuMesh.skinJointBuffer,
+        gpuMesh.morphDeltasBuffer,     gpuMesh.morphWeightsBuffer,
     };
-    std::array<gfx::BufferHandle, 8> destroyed{};
+    std::array<gfx::BufferHandle, 11> destroyed{};
     std::size_t destroyedCount = 0;
     bool released = false;
     for (gfx::BufferHandle buffer : buffers) {
@@ -401,6 +495,10 @@ bool MaterialSystem::syncMeshes(gfx::ResourceManager& resources, const RenderSce
     }
     m_meshes = std::move(newMeshes);
     m_meshIds = std::move(newMeshIds);
+    m_gpuDeformBounds.assign(m_meshes.size(), Bounds{});
+    m_deformBoundsPending = false;
+    m_deformBoundsReadbackFrame = 0;
+    m_deformBoundsLogged = false;
     releaseBindlessResources(resources, true);
     return true;
 }
@@ -595,7 +693,11 @@ bool MaterialSystem::sync(gfx::ResourceManager& resources, const RenderScene& sc
         }
         releaseBindlessResources(resources, true);
     }
-    return syncMeshes(resources, scene);
+    if (!syncMeshes(resources, scene)) {
+        return false;
+    }
+    ensureDeformBoundsBuffer(resources);
+    return true;
 }
 
 bool MaterialSystem::bindlessReady() const {
@@ -1037,8 +1139,8 @@ bool MaterialSystem::updateGpuSkinMesh(uint32_t meshIndex, const asset::Mesh& me
     }
 
     GpuMesh& gpuMesh = m_meshes[meshIndex];
-    if (!gpuMesh.gpuSkinCapable || !gpuMesh.skinBaseBuffer.valid() || !gpuMesh.skinInfoBuffer.valid() ||
-        !gpuMesh.skinInfluenceBuffer.valid() || !gpuMesh.skinOutputBuffer.valid()) {
+    if (!gpuMesh.gpuSkinCapable || !gpuMesh.deformBaseBuffer.valid() || !gpuMesh.skinInfoBuffer.valid() ||
+        !gpuMesh.skinInfluenceBuffer.valid() || !gpuMesh.deformOutputBuffer.valid()) {
         return false;
     }
 
@@ -1076,8 +1178,184 @@ bool MaterialSystem::updateGpuSkinMesh(uint32_t meshIndex, const asset::Mesh& me
     }
 
     gpuMesh.previousJointMatrices = jointMatrices;
-    gpuMesh.vertexBuffer = gpuMesh.skinOutputBuffer;
+    gpuMesh.vertexBuffer = gpuMesh.deformOutputBuffer;
     return true;
+}
+
+bool MaterialSystem::updateGpuMorphMesh(uint32_t meshIndex, const asset::Mesh& mesh,
+                                        const std::vector<float>& weights) {
+    if (m_resources == nullptr || meshIndex >= m_meshes.size() || mesh.morphTargets.empty()) {
+        return false;
+    }
+
+    GpuMesh& gpuMesh = m_meshes[meshIndex];
+    if (!gpuMesh.gpuMorphCapable || !gpuMesh.deformBaseBuffer.valid() || !gpuMesh.morphDeltasBuffer.valid() ||
+        !gpuMesh.morphWeightsBuffer.valid() || !gpuMesh.deformOutputBuffer.valid() ||
+        gpuMesh.morphTargetCount == 0) {
+        return false;
+    }
+
+    constexpr std::size_t kMorphWeightFloats = 4;
+    const std::size_t targetCount = gpuMesh.morphTargetCount;
+    std::vector<float> currentWeights(targetCount, 0.0f);
+    for (std::size_t targetIndex = 0; targetIndex < targetCount; ++targetIndex) {
+        if (targetIndex < weights.size()) {
+            currentWeights[targetIndex] = weights[targetIndex];
+        }
+    }
+    if (gpuMesh.previousMorphWeights.size() != targetCount) {
+        gpuMesh.previousMorphWeights = currentWeights;
+    }
+
+    std::vector<float> data(targetCount * kMorphWeightFloats, 0.0f);
+    for (std::size_t targetIndex = 0; targetIndex < targetCount; ++targetIndex) {
+        const asset::MorphTarget& target = mesh.morphTargets[targetIndex];
+        data[targetIndex * kMorphWeightFloats + 0u] = currentWeights[targetIndex];
+        data[targetIndex * kMorphWeightFloats + 1u] = gpuMesh.previousMorphWeights[targetIndex];
+        data[targetIndex * kMorphWeightFloats + 2u] = target.hasNormals ? 1.0f : 0.0f;
+        data[targetIndex * kMorphWeightFloats + 3u] = target.hasTangents ? 1.0f : 0.0f;
+    }
+    if (!m_resources->updateBuffer(gpuMesh.morphWeightsBuffer, data.data(),
+                                   static_cast<uint32_t>(data.size() * sizeof(float)))) {
+        HBG_LOGE("material system: failed to upload GPU morph weights for '{}'", mesh.name);
+        return false;
+    }
+
+    gpuMesh.previousMorphWeights = currentWeights;
+    gpuMesh.vertexBuffer = gpuMesh.deformOutputBuffer;
+    return true;
+}
+
+bool MaterialSystem::ensureDeformBoundsBuffer(gfx::ResourceManager& resources) {
+    const std::size_t meshCount = m_meshes.size();
+    const std::size_t wordCount = meshCount * 8u;
+    if (wordCount == 0) {
+        releaseDeformBounds();
+        m_gpuDeformBounds.clear();
+        return true;
+    }
+    if (wordCount > std::numeric_limits<uint32_t>::max()) {
+        releaseDeformBounds();
+        return false;
+    }
+
+    const gfx::Buffer* current = resources.buffer(m_deformBoundsBuffer);
+    if (current != nullptr && current->valid() &&
+        current->size() >= static_cast<uint32_t>(wordCount * sizeof(uint32_t))) {
+        if (m_gpuDeformBounds.size() != meshCount) {
+            m_gpuDeformBounds.assign(meshCount, Bounds{});
+            m_deformBoundsPending = false;
+            m_deformBoundsReadbackFrame = 0;
+            m_deformBoundsLogged = false;
+        }
+        return true;
+    }
+
+    releaseDeformBounds();
+    gfx::BufferDesc desc;
+    desc.type = gfx::BufferType::Storage;
+    desc.count = static_cast<uint32_t>(wordCount);
+    desc.flags = BGFX_BUFFER_COMPUTE_READ_WRITE;
+    desc.name = "deform.bounds";
+    m_deformBoundsBuffer = resources.createBuffer(desc);
+    if (!m_deformBoundsBuffer.valid()) {
+        HBG_LOGW("material system: GPU deform bounds buffer unavailable; using CPU bounds");
+        return false;
+    }
+
+    m_deformBoundsReadbackData.assign(wordCount, 0u);
+    m_gpuDeformBounds.assign(meshCount, Bounds{});
+    m_deformBoundsReadbackFrame = 0;
+    m_deformBoundsPending = false;
+    m_deformBoundsLogged = false;
+    return true;
+}
+
+void MaterialSystem::releaseDeformBounds() {
+    if (m_resources != nullptr && m_deformBoundsBuffer.valid()) {
+        m_resources->destroyBuffer(m_deformBoundsBuffer);
+    }
+    m_deformBoundsBuffer = {};
+    m_deformBoundsReadbackData.clear();
+    m_deformBoundsReadbackFrame = 0;
+    m_deformBoundsPending = false;
+    m_deformBoundsLogged = false;
+}
+
+void MaterialSystem::pollGpuDeformBounds(uint32_t frameIndex) {
+    if (!m_deformBoundsPending || frameIndex < m_deformBoundsReadbackFrame) {
+        return;
+    }
+    m_deformBoundsPending = false;
+    m_deformBoundsReadbackFrame = 0;
+
+    const std::size_t wordCount = m_gpuDeformBounds.size() * 8u;
+    if (wordCount == 0 || m_deformBoundsReadbackData.size() != wordCount) {
+        return;
+    }
+
+    uint32_t validCount = 0;
+    for (std::size_t meshIndex = 0; meshIndex < m_gpuDeformBounds.size(); ++meshIndex) {
+        const std::size_t base = meshIndex * 8u;
+        Bounds bounds;
+        bounds.min = Vec3(orderedFloatValue(m_deformBoundsReadbackData[base + 0u]),
+                          orderedFloatValue(m_deformBoundsReadbackData[base + 1u]),
+                          orderedFloatValue(m_deformBoundsReadbackData[base + 2u]));
+        bounds.max = Vec3(orderedFloatValue(m_deformBoundsReadbackData[base + 4u]),
+                          orderedFloatValue(m_deformBoundsReadbackData[base + 5u]),
+                          orderedFloatValue(m_deformBoundsReadbackData[base + 6u]));
+        m_gpuDeformBounds[meshIndex] = bounds.valid() ? bounds : Bounds{};
+        if (bounds.valid()) {
+            ++validCount;
+        }
+    }
+
+    if (!m_deformBoundsLogged) {
+        std::size_t firstValid = m_gpuDeformBounds.size();
+        for (std::size_t meshIndex = 0; meshIndex < m_gpuDeformBounds.size(); ++meshIndex) {
+            if (m_gpuDeformBounds[meshIndex].valid()) {
+                firstValid = meshIndex;
+                break;
+            }
+        }
+        if (firstValid < m_gpuDeformBounds.size()) {
+            const Bounds& bounds = m_gpuDeformBounds[firstValid];
+            HBG_LOGI("deform bounds readback: meshes={} valid={} mesh={} min=({:.3f},{:.3f},{:.3f}) "
+                     "max=({:.3f},{:.3f},{:.3f})",
+                     m_gpuDeformBounds.size(), validCount, firstValid, bounds.min.x, bounds.min.y, bounds.min.z,
+                     bounds.max.x, bounds.max.y, bounds.max.z);
+        } else {
+            HBG_LOGI("deform bounds readback: meshes={} valid={}", m_gpuDeformBounds.size(), validCount);
+        }
+        m_deformBoundsLogged = true;
+    }
+}
+
+void MaterialSystem::submitGpuDeformBoundsReadback() {
+    if (m_resources == nullptr || !m_deformBoundsBuffer.valid() || m_deformBoundsPending ||
+        (m_gpuSkinMeshes.empty() && m_gpuMorphMeshes.empty())) {
+        return;
+    }
+    const std::size_t wordCount = m_meshes.size() * 8u;
+    if (wordCount == 0 || m_deformBoundsReadbackData.size() != wordCount) {
+        return;
+    }
+    m_deformBoundsReadbackFrame =
+        bgfx::read({.handle = m_resources->native(m_deformBoundsBuffer),
+                    .offset = 0,
+                    .size = static_cast<uint32_t>(wordCount * sizeof(uint32_t))},
+                   m_deformBoundsReadbackData.data());
+    m_deformBoundsPending = m_deformBoundsReadbackFrame != 0;
+}
+
+uint32_t MaterialSystem::gpuDeformBoundsValidMeshes() const {
+    uint32_t validCount = 0;
+    for (const Bounds& bounds : m_gpuDeformBounds) {
+        if (bounds.valid()) {
+            ++validCount;
+        }
+    }
+    return validCount;
 }
 
 bool MaterialSystem::updateDeformedMeshes(RenderScene& scene) {
@@ -1086,6 +1364,10 @@ bool MaterialSystem::updateDeformedMeshes(RenderScene& scene) {
     }
 
     m_gpuSkinMeshes.clear();
+    m_gpuMorphMeshes.clear();
+    m_gpuCombinedMeshes.clear();
+    m_gpuDeformBoundsHistoryUses = 0;
+    const bool boundsReady = m_deformBoundsBuffer.valid();
     const std::vector<Mat4> nodeWorlds =
         scene.skins.empty() ? std::vector<Mat4>{} : asset::evaluateNodeWorlds(scene);
     std::vector<uint8_t> updated(m_meshes.size(), 0);
@@ -1132,19 +1414,70 @@ bool MaterialSystem::updateDeformedMeshes(RenderScene& scene) {
         }
 
         gpuMesh.vertexBuffer = gpuMesh.cpuVertexBuffer;
-        if (hasSkin && !hasMorph && m_gpuSkinningEnabled && gpuMesh.gpuSkinCapable) {
+        const bool gpuSkinReady = boundsReady && m_gpuSkinningEnabled && hasSkin && gpuMesh.gpuSkinCapable;
+        const bool gpuMorphReady = boundsReady && m_gpuSkinningEnabled && hasMorph && gpuMesh.gpuMorphCapable;
+        if (gpuSkinReady && gpuMorphReady) {
+            const asset::Skin& skin = scene.skins[static_cast<std::size_t>(object.skinIndex)];
+            computeJointMatrices(object, skin, jointMatrices);
+            if (!jointMatrices.empty() && updateGpuSkinMesh(object.meshIndex, mesh, jointMatrices) &&
+                updateGpuMorphMesh(object.meshIndex, mesh, object.morphWeights)) {
+                const Bounds* gpuBounds =
+                    object.meshIndex < m_gpuDeformBounds.size() ? &m_gpuDeformBounds[object.meshIndex] : nullptr;
+                if (gpuBounds != nullptr && gpuBounds->valid()) {
+                    object.worldBounds = transformBounds(object.world, *gpuBounds);
+                    ++m_gpuDeformBoundsHistoryUses;
+                } else {
+                    const Bounds localBounds = mesh.computeSkinMorphedBounds(object.morphWeights, jointMatrices);
+                    if (localBounds.valid()) {
+                        object.worldBounds = transformBounds(object.world, localBounds);
+                    }
+                }
+                updated[object.meshIndex] = 1;
+                m_gpuSkinMeshes.push_back(object.meshIndex);
+                m_gpuCombinedMeshes.push_back(object.meshIndex);
+                continue;
+            }
+        }
+        if (gpuSkinReady && !hasMorph) {
             const asset::Skin& skin = scene.skins[static_cast<std::size_t>(object.skinIndex)];
             computeJointMatrices(object, skin, jointMatrices);
             if (!jointMatrices.empty() && updateGpuSkinMesh(object.meshIndex, mesh, jointMatrices)) {
-                const Bounds localBounds = mesh.computeSkinnedBounds(jointMatrices);
-                if (localBounds.valid()) {
-                    object.worldBounds = transformBounds(object.world, localBounds);
+                const Bounds* gpuBounds =
+                    object.meshIndex < m_gpuDeformBounds.size() ? &m_gpuDeformBounds[object.meshIndex] : nullptr;
+                if (gpuBounds != nullptr && gpuBounds->valid()) {
+                    object.worldBounds = transformBounds(object.world, *gpuBounds);
+                    ++m_gpuDeformBoundsHistoryUses;
+                } else {
+                    const Bounds localBounds = mesh.computeSkinnedBounds(jointMatrices);
+                    if (localBounds.valid()) {
+                        object.worldBounds = transformBounds(object.world, localBounds);
+                    }
                 }
                 updated[object.meshIndex] = 1;
                 m_gpuSkinMeshes.push_back(object.meshIndex);
                 continue;
             }
         }
+        if (gpuMorphReady && !hasSkin) {
+            if (updateGpuMorphMesh(object.meshIndex, mesh, object.morphWeights)) {
+                const Bounds* gpuBounds =
+                    object.meshIndex < m_gpuDeformBounds.size() ? &m_gpuDeformBounds[object.meshIndex] : nullptr;
+                if (gpuBounds != nullptr && gpuBounds->valid()) {
+                    object.worldBounds = transformBounds(object.world, *gpuBounds);
+                    ++m_gpuDeformBoundsHistoryUses;
+                } else {
+                    const Bounds localBounds = mesh.computeMorphedBounds(object.morphWeights);
+                    if (localBounds.valid()) {
+                        object.worldBounds = transformBounds(object.world, localBounds);
+                    }
+                }
+                updated[object.meshIndex] = 1;
+                m_gpuMorphMeshes.push_back(object.meshIndex);
+                continue;
+            }
+        }
+
+        gpuMesh.vertexBuffer = gpuMesh.cpuVertexBuffer;
 
         if (hasMorph) {
             mesh.applyMorphWeights(object.morphWeights, deformed);
@@ -1308,6 +1641,8 @@ gfx::TextureHandle MaterialSystem::textureForImage(gfx::ResourceManager& resourc
 }
 
 void MaterialSystem::shutdown(gfx::ResourceManager& resources) {
+    releaseDeformBounds();
+    m_gpuDeformBounds.clear();
     if (m_bindlessVertexBuffer.valid()) {
         resources.destroyBuffer(m_bindlessVertexBuffer);
     }
@@ -1365,11 +1700,12 @@ void MaterialSystem::shutdown(gfx::ResourceManager& resources) {
             resources.destroyBuffer(mesh.indexBuffer);
         }
 
-        const std::array<gfx::BufferHandle, 6> buffers = {
-            mesh.cpuVertexBuffer,      mesh.skinBaseBuffer, mesh.skinInfoBuffer,
-            mesh.skinInfluenceBuffer,  mesh.skinJointBuffer, mesh.skinOutputBuffer,
+        const std::array<gfx::BufferHandle, 8> buffers = {
+            mesh.cpuVertexBuffer,      mesh.deformBaseBuffer,     mesh.deformOutputBuffer,
+            mesh.skinInfoBuffer,       mesh.skinInfluenceBuffer,  mesh.skinJointBuffer,
+            mesh.morphDeltasBuffer,    mesh.morphWeightsBuffer,
         };
-        std::array<gfx::BufferHandle, 6> destroyed{};
+        std::array<gfx::BufferHandle, 8> destroyed{};
         for (std::size_t index = 0; index < buffers.size(); ++index) {
             const gfx::BufferHandle buffer = buffers[index];
             if (!buffer.valid()) {

@@ -386,11 +386,12 @@ TEST_CASE("parseCommandLine parses final output settings") {
 }
 
 TEST_CASE("parseCommandLine parses prepass debug views and camera orbit") {
-    const char* argv[] = {"hbg", "--debug-view=normal", "--camera-orbit"};
-    const CommandLineResult result = parseCommandLine(3, argv);
+    const char* argv[] = {"hbg", "--debug-view=normal", "--camera-orbit", "--camera-cycle"};
+    const CommandLineResult result = parseCommandLine(4, argv);
     CHECK(result.ok);
     CHECK(result.options.debugDisplayMode == render::DebugDisplayMode::Normal);
     CHECK(result.options.cameraOrbit);
+    CHECK(result.options.cameraCycle);
 
     const char* lightmapMask[] = {"hbg", "--debug-lightmap-mask"};
     const auto lightmapMaskResult = parseCommandLine(2, lightmapMask);
@@ -1386,6 +1387,68 @@ TEST_CASE("parseCommandLine parses volumetric fog options") {
     CHECK_FALSE(parseCommandLine(2, tooFewSteps).ok);
     const char* invalidAnisotropy[] = {"hbg", "--fog-anisotropy=2"};
     CHECK_FALSE(parseCommandLine(2, invalidAnisotropy).ok);
+}
+
+TEST_CASE("parseCommandLine parses volumetric clouds options") {
+    const char* argv[] = {"hbg",
+                          "--volumetric-clouds",
+                          "--cloud-coverage=0.4",
+                          "--cloud-extinction=0.2",
+                          "--cloud-base-height=8",
+                          "--cloud-top-height=20",
+                          "--cloud-scale=0.05",
+                          "--cloud-speed=1.5"};
+    const CommandLineResult result = parseCommandLine(8, argv);
+    REQUIRE(result.ok);
+    REQUIRE(result.options.volumetricFogOverrides.clouds.has_value());
+    CHECK(*result.options.volumetricFogOverrides.clouds);
+    REQUIRE(result.options.volumetricFogOverrides.cloudCoverage.has_value());
+    CHECK(*result.options.volumetricFogOverrides.cloudCoverage == doctest::Approx(0.4f));
+    REQUIRE(result.options.volumetricFogOverrides.cloudExtinction.has_value());
+    CHECK(*result.options.volumetricFogOverrides.cloudExtinction == doctest::Approx(0.2f));
+    REQUIRE(result.options.volumetricFogOverrides.cloudBaseHeight.has_value());
+    CHECK(*result.options.volumetricFogOverrides.cloudBaseHeight == doctest::Approx(8.0f));
+    REQUIRE(result.options.volumetricFogOverrides.cloudTopHeight.has_value());
+    CHECK(*result.options.volumetricFogOverrides.cloudTopHeight == doctest::Approx(20.0f));
+    REQUIRE(result.options.volumetricFogOverrides.cloudScale.has_value());
+    CHECK(*result.options.volumetricFogOverrides.cloudScale == doctest::Approx(0.05f));
+    REQUIRE(result.options.volumetricFogOverrides.cloudSpeed.has_value());
+    CHECK(*result.options.volumetricFogOverrides.cloudSpeed == doctest::Approx(1.5f));
+
+    const char* disabled[] = {"hbg", "--no-volumetric-clouds"};
+    const CommandLineResult disabledResult = parseCommandLine(2, disabled);
+    REQUIRE(disabledResult.ok);
+    REQUIRE(disabledResult.options.volumetricFogOverrides.clouds.has_value());
+    CHECK_FALSE(*disabledResult.options.volumetricFogOverrides.clouds);
+
+    const char* invalidCoverage[] = {"hbg", "--cloud-coverage=2"};
+    CHECK_FALSE(parseCommandLine(2, invalidCoverage).ok);
+    const char* invalidExtinction[] = {"hbg", "--cloud-extinction=-1"};
+    CHECK_FALSE(parseCommandLine(2, invalidExtinction).ok);
+    const char* invalidScale[] = {"hbg", "--cloud-scale=0"};
+    CHECK_FALSE(parseCommandLine(2, invalidScale).ok);
+
+    const char* areaLights[] = {"hbg", "--fog-area-lights"};
+    const CommandLineResult areaResult = parseCommandLine(2, areaLights);
+    REQUIRE(areaResult.ok);
+    REQUIRE(areaResult.options.volumetricFogOverrides.areaLights.has_value());
+    CHECK(*areaResult.options.volumetricFogOverrides.areaLights);
+    const char* noAreaLights[] = {"hbg", "--no-fog-area-lights"};
+    const CommandLineResult noAreaResult = parseCommandLine(2, noAreaLights);
+    REQUIRE(noAreaResult.ok);
+    REQUIRE(noAreaResult.options.volumetricFogOverrides.areaLights.has_value());
+    CHECK_FALSE(*noAreaResult.options.volumetricFogOverrides.areaLights);
+
+    const char* vfxFog[] = {"hbg", "--fog-vfx-volumes"};
+    const CommandLineResult vfxFogResult = parseCommandLine(2, vfxFog);
+    REQUIRE(vfxFogResult.ok);
+    REQUIRE(vfxFogResult.options.volumetricFogOverrides.vfxFog.has_value());
+    CHECK(*vfxFogResult.options.volumetricFogOverrides.vfxFog);
+    const char* noVfxFog[] = {"hbg", "--no-fog-vfx-volumes"};
+    const CommandLineResult noVfxFogResult = parseCommandLine(2, noVfxFog);
+    REQUIRE(noVfxFogResult.ok);
+    REQUIRE(noVfxFogResult.options.volumetricFogOverrides.vfxFog.has_value());
+    CHECK_FALSE(*noVfxFogResult.options.volumetricFogOverrides.vfxFog);
 }
 
 TEST_CASE("parseCommandLine parses volumetric fog vbuffer options") {

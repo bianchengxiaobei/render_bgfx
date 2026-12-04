@@ -68,44 +68,77 @@ struct HbgFogPunctualSample
 HbgFogPunctualSample hbgFogLightingPunctualSample(HbgLightData light, vec3 samplePosition, vec3 rayDirection,
                                                    float anisotropy, float multiScatterWeight)
 {
-    HbgFogPunctualSample result;
-    result.radiance = vec3(0.0, 0.0, 0.0);
-    result.attenuation = 0.0;
-
+    HbgFogPunctualSample result = {vec3(0.0, 0.0, 0.0), 0.0};
     const int lightType = hbgLightType(light.shadowFlags);
-    if (lightType != 1 && lightType != 2)
-    {
-        return result;
-    }
 
-    const vec3 toLight = light.positionRange.xyz - samplePosition;
-    const float distanceSq = max(dot(toLight, toLight), 1.0e-4);
-    const vec3 lightDirection = toLight * inversesqrt(distanceSq);
-    float attenuation = hbgDistanceAttenuation(distanceSq, light.positionRange.w);
-    if (lightType == 2)
+    if (lightType == 3 || lightType == 4)
     {
-        const float cosTheta = dot(normalize(light.directionCone.xyz), -lightDirection);
-        attenuation *= hbgSpotAttenuation(cosTheta, light.directionCone.w, light.shadowFlags.y);
-    }
-    result.attenuation = attenuation;
+        if (u_fog_lightingOptions.x >= 0.5)
+        {
+            const vec3 right = normalize(light.rightHalfWidth.xyz);
+            const vec3 up = normalize(light.upHalfHeight.xyz);
+            const float halfWidth = max(light.rightHalfWidth.w, 0.0);
+            const float halfHeight = max(light.upHalfHeight.w, 0.0);
+            if (halfWidth > 1.0e-6 && (lightType != 3 || halfHeight > 1.0e-6))
+            {
+                const vec3 offset = samplePosition - light.positionRange.xyz;
+                vec3 closest = light.positionRange.xyz +
+                               right * clamp(dot(offset, right), -halfWidth, halfWidth);
+                if (lightType == 3)
+                {
+                    closest += up * clamp(dot(offset, up), -halfHeight, halfHeight);
+                }
 
-    float visibility = 1.0;
-    if (u_fog_params3.w > 0.5 && hbgLightCastShadow(light.shadowFlags) && light.shadowFlags.x >= 0.0)
-    {
-        visibility = hbgSamplePunctualShadow(int(light.shadowFlags.x + 0.5), lightType,
-                                             light.positionRange.xyz, light.directionCone.xyz,
-                                             samplePosition, -rayDirection);
-    }
+                const vec3 toLight = closest - samplePosition;
+                const float distanceSq = max(dot(toLight, toLight), 1.0e-4);
+                const vec3 lightDirection = toLight * inversesqrt(distanceSq);
+                const float area = lightType == 3 ? 4.0 * halfWidth * halfHeight : 2.0 * halfWidth;
+                const float areaFactor = clamp(area / max(area + distanceSq, 1.0e-6), 0.0, 1.0);
+                result.attenuation =
+                    hbgDistanceAttenuation(distanceSq, light.positionRange.w) * areaFactor;
 
-    const float cosLight = dot(lightDirection, rayDirection);
-    float phase = hbgFogLightingPhase(anisotropy, cosLight);
-    if (multiScatterWeight > 0.0)
-    {
-        const float phaseWide = hbgFogLightingPhase(-anisotropy * 0.5, cosLight);
-        phase += phaseWide * multiScatterWeight;
+                const float cosLight = dot(lightDirection, rayDirection);
+                float phase = hbgFogLightingPhase(anisotropy, cosLight);
+                if (multiScatterWeight > 0.0)
+                {
+                    phase += hbgFogLightingPhase(-anisotropy * 0.5, cosLight) * multiScatterWeight;
+                }
+                result.radiance = max(light.colorIntensity.rgb, vec3(0.0, 0.0, 0.0)) *
+                                  light.colorIntensity.w * result.attenuation * phase;
+            }
+        }
     }
-    result.radiance = max(light.colorIntensity.rgb, vec3(0.0, 0.0, 0.0)) * light.colorIntensity.w * attenuation *
-                      visibility * phase;
+    else if (lightType == 1 || lightType == 2)
+    {
+        const vec3 toLight = light.positionRange.xyz - samplePosition;
+        const float distanceSq = max(dot(toLight, toLight), 1.0e-4);
+        const vec3 lightDirection = toLight * inversesqrt(distanceSq);
+        float attenuation = hbgDistanceAttenuation(distanceSq, light.positionRange.w);
+        if (lightType == 2)
+        {
+            const float cosTheta = dot(normalize(light.directionCone.xyz), -lightDirection);
+            attenuation *= hbgSpotAttenuation(cosTheta, light.directionCone.w, light.shadowFlags.y);
+        }
+        result.attenuation = attenuation;
+
+        float visibility = 1.0;
+        if (u_fog_params3.w > 0.5 && hbgLightCastShadow(light.shadowFlags) && light.shadowFlags.x >= 0.0)
+        {
+            visibility = hbgSamplePunctualShadow(int(light.shadowFlags.x + 0.5), lightType,
+                                                 light.positionRange.xyz, light.directionCone.xyz,
+                                                 samplePosition, -rayDirection);
+        }
+
+        const float cosLight = dot(lightDirection, rayDirection);
+        float phase = hbgFogLightingPhase(anisotropy, cosLight);
+        if (multiScatterWeight > 0.0)
+        {
+            const float phaseWide = hbgFogLightingPhase(-anisotropy * 0.5, cosLight);
+            phase += phaseWide * multiScatterWeight;
+        }
+        result.radiance = max(light.colorIntensity.rgb, vec3(0.0, 0.0, 0.0)) * light.colorIntensity.w *
+                          attenuation * visibility * phase;
+    }
     return result;
 }
 

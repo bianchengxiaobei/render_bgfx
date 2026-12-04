@@ -176,11 +176,13 @@ TEST_CASE("Property node emits gradient property outputs") {
     const sg::detail::EmittedGraph emitted = emitPrepared(graph, registry);
     REQUIRE(emitted.ok);
     CHECK(emitted.source.find("HbgSGGradient n1_s0;") != std::string::npos);
+    CHECK(emitted.source.find("uniform vec4 u_sg__Gradient_LUT;") != std::string::npos);
     CHECK(emitted.source.find(
               "n1_s0 = hbgSGNewGradient(0, 2, 2, vec4(1.0, 0.0, 0.0, 0.0), "
               "vec4(0.0, 0.0, 1.0, 1.0),") != std::string::npos);
-    CHECK(emitted.source.find("n2_s2 = hbgSGSampleGradient(n1_s0, n3_s0);") !=
-          std::string::npos);
+    CHECK(emitted.source.find(
+              "n2_s2 = hbgSGSampleGradientRuntime(n1_s0, s_sg__Gradient, "
+              "u_sg__Gradient_LUT, n3_s0);") != std::string::npos);
 }
 
 TEST_CASE("Property node emits the checked-in property_gradient graph") {
@@ -192,8 +194,10 @@ TEST_CASE("Property node emits the checked-in property_gradient graph") {
     const sg::detail::EmittedGraph emitted = emitPrepared(loaded.graph, registry);
     REQUIRE(emitted.ok);
     CHECK(emitted.source.find("HbgSGGradient n1_s0;") != std::string::npos);
-    CHECK(emitted.source.find("n2_s2 = hbgSGSampleGradient(n1_s0, n3_s0);") !=
-          std::string::npos);
+    CHECK(emitted.source.find("uniform vec4 u_sg__Gradient_LUT;") != std::string::npos);
+    CHECK(emitted.source.find(
+              "n2_s2 = hbgSGSampleGradientRuntime(n1_s0, s_sg__Gradient, "
+              "u_sg__Gradient_LUT, n3_s0);") != std::string::npos);
 }
 
 TEST_CASE("Property node outputs Texture2D for Sample Texture 2D") {

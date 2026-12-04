@@ -606,6 +606,33 @@ void applyVolumetricFogOverrides(const VolumetricFogOverrides& overrides,
     if (overrides.vBufferBudgetMB) {
         settings.vBufferBudgetMB = *overrides.vBufferBudgetMB;
     }
+    if (overrides.clouds) {
+        settings.clouds = *overrides.clouds;
+    }
+    if (overrides.cloudCoverage) {
+        settings.cloudCoverage = *overrides.cloudCoverage;
+    }
+    if (overrides.cloudExtinction) {
+        settings.cloudExtinction = *overrides.cloudExtinction;
+    }
+    if (overrides.cloudBaseHeight) {
+        settings.cloudBaseHeight = *overrides.cloudBaseHeight;
+    }
+    if (overrides.cloudTopHeight) {
+        settings.cloudTopHeight = *overrides.cloudTopHeight;
+    }
+    if (overrides.cloudScale) {
+        settings.cloudScale = *overrides.cloudScale;
+    }
+    if (overrides.cloudSpeed) {
+        settings.cloudSpeed = *overrides.cloudSpeed;
+    }
+    if (overrides.areaLights) {
+        settings.areaLights = *overrides.areaLights;
+    }
+    if (overrides.vfxFog) {
+        settings.vfxFog = *overrides.vfxFog;
+    }
 }
 
 void applyShadowOverrides(const ShadowOverrides& overrides, render::ShadowSettings& settings) {
@@ -1262,6 +1289,90 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             } else {
                 result.options.volumetricFogOverrides.vBufferBudgetMB = budget;
             }
+            continue;
+        }
+        if (arg == "--volumetric-clouds" || arg == "--clouds") {
+            result.options.volumetricFogOverrides.clouds = true;
+            continue;
+        }
+        if (arg == "--no-volumetric-clouds" || arg == "--no-clouds") {
+            result.options.volumetricFogOverrides.clouds = false;
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--cloud-coverage")) {
+            float coverage = 0.0f;
+            if (!parseFloat(*value, coverage) || coverage < 0.0f || coverage > 1.0f) {
+                HBG_LOGE("invalid --cloud-coverage value '{}' (expected 0..1)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.cloudCoverage = coverage;
+            }
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--cloud-extinction")) {
+            float extinction = 0.0f;
+            if (!parseFloat(*value, extinction) || extinction < 0.0f || extinction > 8.0f) {
+                HBG_LOGE("invalid --cloud-extinction value '{}' (expected 0..8)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.cloudExtinction = extinction;
+            }
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--cloud-base-height")) {
+            float baseHeight = 0.0f;
+            if (!parseFloat(*value, baseHeight)) {
+                HBG_LOGE("invalid --cloud-base-height value '{}'", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.cloudBaseHeight = baseHeight;
+            }
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--cloud-top-height")) {
+            float topHeight = 0.0f;
+            if (!parseFloat(*value, topHeight)) {
+                HBG_LOGE("invalid --cloud-top-height value '{}'", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.cloudTopHeight = topHeight;
+            }
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--cloud-scale")) {
+            float scale = 0.0f;
+            if (!parseFloat(*value, scale) || scale < 0.001f || scale > 10.0f) {
+                HBG_LOGE("invalid --cloud-scale value '{}' (expected 0.001..10)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.cloudScale = scale;
+            }
+            continue;
+        }
+        if (const auto value = optionValue(arg, "--cloud-speed")) {
+            float speed = 0.0f;
+            if (!parseFloat(*value, speed) || speed < -100.0f || speed > 100.0f) {
+                HBG_LOGE("invalid --cloud-speed value '{}' (expected -100..100)", *value);
+                result.ok = false;
+            } else {
+                result.options.volumetricFogOverrides.cloudSpeed = speed;
+            }
+            continue;
+        }
+        if (arg == "--fog-area-lights") {
+            result.options.volumetricFogOverrides.areaLights = true;
+            continue;
+        }
+        if (arg == "--no-fog-area-lights") {
+            result.options.volumetricFogOverrides.areaLights = false;
+            continue;
+        }
+        if (arg == "--fog-vfx-volumes") {
+            result.options.volumetricFogOverrides.vfxFog = true;
+            continue;
+        }
+        if (arg == "--no-fog-vfx-volumes") {
+            result.options.volumetricFogOverrides.vfxFog = false;
             continue;
         }
         if (const auto value = optionValue(arg, "--fog-profile")) {
@@ -2343,6 +2454,10 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             result.options.cameraOrbit = true;
             continue;
         }
+        if (arg == "--camera-cycle") {
+            result.options.cameraCycle = true;
+            continue;
+        }
 
         if (const auto value = optionValue(arg, "--asset-test")) {
             if (value->empty()) {
@@ -2614,6 +2729,11 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             continue;
         }
 
+        if (arg == "--pbr-atmosphere") {
+            result.options.pbrAtmosphere = true;
+            continue;
+        }
+
         if (const auto value = optionValue(arg, "--exposure-mode")) {
             const auto mode = parseExposureMode(*value);
             if (!mode) {
@@ -2767,6 +2887,7 @@ const char* usage() {
            "  --debug-wireframe                                 Start with the wireframe overlay enabled\n"
            "  --camera-orbit                                   Orbit the render-test camera to exercise motion "
            "vectors\n"
+           "  --camera-cycle                                   Cycle scene cameras every render-test frame\n"
            "  --no-shadows                                      Start with shadow sampling disabled\n"
            "  --directional-shadow-cache / --no-directional-shadow-cache  Enable/disable cached static directional shadows\n"
            "  --directional-shadow-cache-mixed / --no-directional-shadow-cache-mixed\n"
@@ -2811,7 +2932,7 @@ const char* usage() {
             "  --gpu-light-list-path=<texture|buffer>            Select the GPU light-list storage path (default: buffer)\n"
             "  --gpu-light-list-buffers / --no-gpu-light-list-buffers  Enable/disable buffer storage (default: enabled)\n"
             "  --gpu-light-list-indirect / --no-gpu-light-list-indirect  Enable/disable indirect light-list dispatch\n"
-           "  --gpu-skinning / --no-gpu-skinning                Enable/disable compute GPU skinning (default: enabled)\n"
+           "  --gpu-skinning / --no-gpu-skinning                Enable/disable compute GPU skinning and morph (default: enabled)\n"
            "  --depth-pyramid-compute / --no-depth-pyramid-compute  Enable/disable compute depth pyramid (default: enabled)\n"
            "  --gpu-driven / --no-gpu-driven                    Enable/disable GPU-driven opaque culling and Hi-Z (default: disabled)\n"
            "  --transparent-backface / --no-transparent-backface  Enable/disable transparent backface passes (default: disabled)\n"
@@ -2890,11 +3011,20 @@ const char* usage() {
            "  --fog-vbuffer-multiple-scattering / --no-fog-vbuffer-multiple-scattering  Enable/disable multiple scattering\n"
            "  --fog-vbuffer-fallback-screen-space / --no-fog-vbuffer-fallback-screen-space  Fall back to screen-space fog when unsupported\n"
            "  --fog-vbuffer-budget-mb=<8..256>                  VBuffer memory budget in MB (default 64)\n"
+           "  --volumetric-clouds / --no-volumetric-clouds      Enable/disable procedural cloud density in VBuffer\n"
+           "  --cloud-coverage=<0..1>                           Cloud coverage threshold (default 0.55)\n"
+           "  --cloud-extinction=<0..8>                         Cloud extinction density (default 0.08)\n"
+           "  --cloud-base-height=<meters>                      Cloud layer base (default 6)\n"
+           "  --cloud-top-height=<meters>                       Cloud layer top (default 24)\n"
+           "  --cloud-scale=<0.001..10>                         Cloud noise frequency (default 0.08)\n"
+           "  --cloud-speed=<meters/sec>                        Cloud wind speed at 60 fps (default 0.5)\n"
+           "  --fog-area-lights / --no-fog-area-lights          Include rectangle/tube area lights in VBuffer (default: disabled)\n"
+           "  --fog-vfx-volumes / --no-fog-vfx-volumes          Include VFX effect-bound fog volumes (default: disabled)\n"
            "  --fog-vbuffer-debug-readback                      Read back a VBuffer slice and compare with CPU\n"
            "  --fog-vbuffer-debug-slice=<0..127>                VBuffer slice for debug readback (default: middle)\n"
            "  --screenshot=<path>                               Write the last frame to a PNG file\n"
            "  --pipeline-settings=<path>                        Load PipelineSettings JSON\n"
-           "  --frame-settings=<path>                           Load FrameSettings JSON\n"
+           "  --frame-settings=<path>                           Load FrameSettings JSON (optional cameras[] per-camera overrides)\n"
            "  --postprocess-profile=<path>                      Load a PostProcessProfile JSON\n"
            "  --no-volumes                                      Ignore scene Volume blends (use the default profile)\n"
            "  --volume-layer-mask=<uint>                        Layer mask used to filter scene Volumes (default 0xffffffff)\n"
@@ -2945,6 +3075,7 @@ const char* usage() {
            "  --sky=<path>                                      Load an HDR equirectangular sky\n"
            "  --sky-intensity=<value>                           Sky/IBL intensity (default: 1.0)\n"
            "  --sky-rotation=<degrees>                          Rotate the sky around Y (default: 0)\n"
+           "  --pbr-atmosphere                                  Generate a single-scattering PBR sky from the primary directional light\n"
            "  --exposure-mode=<fixed|auto|histogram>            Exposure mode (default: fixed)\n"
            "  --exposure-ev100=<value>                          Fixed exposure EV100 (default: -1.263)\n"
            "  --exposure-compensation=<ev>                      Exposure compensation in EV\n"

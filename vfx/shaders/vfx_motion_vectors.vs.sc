@@ -1,4 +1,4 @@
-$output v_uv, v_currentClip, v_prevClip
+$output v_uv, v_currentClip, v_prevClip, v_uv2, v_frameBlend
 
 #include "bgfx_shader.sh"
 #include "bgfx_compute.sh"
@@ -18,7 +18,9 @@ uniform mat4 u_vfx_world;
 uniform mat4 u_vfx_prevWorld;
 uniform vec4 u_vfxInstanceParams;
 uniform vec4 u_vfxGeometryParams;
+uniform vec4 u_vfxRibbonUV;
 uniform vec4 u_vfxFlipbookParams;
+uniform vec4 u_vfxUVParams;
 
 #define VFX_RIBBON_HISTORY_OFFSET 27u
 #define VFX_RIBBON_HISTORY_1_OFFSET 30u
@@ -111,14 +113,27 @@ vec3 vfxMotionRibbonSide(vec3 worldPoint, vec3 ribbonAxis)
     return dot(side, side) > 1e-10 ? normalize(side) : u_global_invView[0].xyz;
 }
 
-vec2 vfxFlipbookUV(vec2 baseUV, uint base)
+vec2 vfxFlipbookUVForIndex(vec2 baseUV, float index)
 {
     const vec2 dims = max(u_vfxFlipbookParams.yz, vec2(1.0, 1.0));
     const float frames = dims.x * dims.y;
-    const float rawIndex = max(rawLoadFloat(s_vfxAttributes, base + uint(u_vfxFlipbookParams.x + 0.5)), 0.0);
-    const float frame = mod(floor(rawIndex), frames);
+    const float frame = mod(floor(max(index, 0.0)), frames);
     const vec2 tile = vec2(mod(frame, dims.x), dims.y - 1.0 - floor(frame / dims.x));
     return (tile + baseUV) / dims;
+}
+
+vec2 vfxFlipbookUV(vec2 baseUV, uint base)
+{
+    return vfxFlipbookUVForIndex(baseUV,
+        rawLoadFloat(s_vfxAttributes, base + uint(u_vfxFlipbookParams.x + 0.5)));
+}
+
+vec2 vfxFlipbookNextUV(vec2 baseUV, uint base)
+{
+    const float rawIndex = max(rawLoadFloat(s_vfxAttributes, base + uint(u_vfxFlipbookParams.x + 0.5)), 0.0);
+    const float nextIndex = floor(rawIndex) +
+        rawLoadFloat(s_vfxAttributes, base + uint(u_vfxFlipbookParams.x + 0.5) + 1u);
+    return vfxFlipbookUVForIndex(baseUV, nextIndex);
 }
 
 vec2 vfxMotionCorner(uint localVertex, bool ribbon)
@@ -235,6 +250,8 @@ void main()
     }
     gl_Position = vec4(0.0, 0.0, 0.0, 0.0);
     v_uv = vec2(0.0, 0.0);
+    v_uv2 = vec2(0.0, 0.0);
+    v_frameBlend = 0.0;
     v_currentClip = vec4(0.0, 0.0, 0.0, 0.0);
     v_prevClip = vec4(0.0, 0.0, 0.0, 0.0);
     if (linearParticle < renderCount && instanceActive)
@@ -321,13 +338,22 @@ void main()
             previousWorldPosition = mix(qA, qB, corner.x) +
                 mix(previousSideA, previousSideB, corner.x) * ((corner.y - 0.5) * width);
             ribbonUV = vec2((float(ribbonSegment) + corner.x) / float(ribbonSegments), corner.y);
-            if (uint(u_vfxGeometryParams.z + 0.5) == 1u)
+            if (uint(u_vfxGeometryParams.z + 0.5) == 2u)
             {
-                ribbonUV.x = corner.x;
+                ribbonUV = u_vfxGeometryParams.w > 0.5
+                    ? vec2(1.0 - corner.y, u_vfxRibbonUV.x)
+                    : vec2(u_vfxRibbonUV.x, corner.y);
             }
-            if (u_vfxGeometryParams.w > 0.5)
+            else
             {
-                ribbonUV = vec2(1.0 - ribbonUV.y, ribbonUV.x);
+                if (uint(u_vfxGeometryParams.z + 0.5) == 1u)
+                {
+                    ribbonUV.x = corner.x;
+                }
+                if (u_vfxGeometryParams.w > 0.5)
+                {
+                    ribbonUV = vec2(1.0 - ribbonUV.y, ribbonUV.x);
+                }
             }
         }
         else if (geometryMode == 4u)
@@ -355,10 +381,26 @@ void main()
             previousWorldPosition =
                 vfxMotionTransform(oldPosition + rotated, true, effectInstance, instanceActive);
         }
-        v_uv = geometryMode == 3u ? ribbonUV : corner;
-        if (u_vfxFlipbookParams.w > 0.5)
+        const vec2 baseUV = geometryMode == 3u ? ribbonUV : corner;
+        v_uv = baseUV;
+        v_uv2 = baseUV;
+        if (u_vfxFlipbookParams.w > 2.5)
         {
-            v_uv = vfxFlipbookUV(v_uv, base);
+            v_uv = vfxFlipbookUV(baseUV, base);
+            v_uv2 = vfxFlipbookNextUV(baseUV, base);
+            const float rawIndex = max(
+                rawLoadFloat(s_vfxAttributes, base + uint(u_vfxFlipbookParams.x + 0.5)), 0.0);
+            v_frameBlend = frac(rawIndex);
+        }
+        else if (u_vfxFlipbookParams.w > 1.5)
+        {
+            v_uv = baseUV * u_vfxUVParams.xy + u_vfxUVParams.zw;
+            v_uv2 = v_uv;
+        }
+        else if (u_vfxFlipbookParams.w > 0.5)
+        {
+            v_uv = vfxFlipbookUV(baseUV, base);
+            v_uv2 = v_uv;
         }
         v_currentClip = mul(u_global_nonJitteredViewProj, vec4(worldPosition, 1.0));
         v_prevClip = mul(u_global_prevViewProj, vec4(previousWorldPosition, 1.0));

@@ -87,12 +87,14 @@ class GraphBinding {
         gfx::UniformHandle texelSize;
         gfx::UniformHandle scaleTranslate;
         gfx::UniformHandle hdrDecode;
+        gfx::UniformHandle lutParams;
         gfx::TextureHandle texture;
         uint8_t stage = 0;
         uint32_t samplerFlags = 0;
         Vec4 texelSizeValue{1.0f, 1.0f, 1.0f, 1.0f};
         Vec4 scaleTranslateValue{1.0f, 1.0f, 0.0f, 0.0f};
         Vec4 hdrDecodeValue{1.0f, 1.0f, 0.0f, 0.0f};
+        Vec4 lutParamsValue{0.0f, 0.0f, 0.0f, 0.0f};
     };
 
     gfx::ResourceManager* m_resources = nullptr;
@@ -102,6 +104,7 @@ class GraphBinding {
     gfx::UniformHandle m_vtPageTableSizeUniform;
     gfx::UniformHandle m_vtCacheSizeUniform;
     gfx::UniformHandle m_vtLayerPageSizesUniform;
+    gfx::UniformHandle m_vtLayerStacksUniform;
     gfx::UniformHandle m_vtFeedbackIdUniform;
     float m_globalMipBias = 0.0f;
     uint32_t m_virtualTextureFeedbackId = 0;

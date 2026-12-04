@@ -1901,6 +1901,21 @@ void registerBuiltinNodes(NodeRegistry& registry) {
     {
         std::vector<SlotSpec> slots;
         for (SlotId id = 0; id < 16; ++id) {
+            SlotSpec slot = input(id, "Output " + std::to_string(id + 1),
+                                  ValueType::DynamicVector, std::nullopt);
+            slot.hidden = true;
+            slots.push_back(std::move(slot));
+        }
+        NodeDef definition =
+            node("SubGraphOutput", "SubGraph Output", "Utility", std::move(slots), "");
+        definition.allowInMainGraph = false;
+        definition.hasPreview = false;
+        definition.synonyms = {"subgraph output", "output"};
+        add(registry, std::move(definition));
+    }
+    {
+        std::vector<SlotSpec> slots;
+        for (SlotId id = 0; id < 16; ++id) {
             SlotSpec slot = input(id, "Input " + std::to_string(id + 1),
                                   ValueType::DynamicVector, std::nullopt);
             slot.hidden = true;

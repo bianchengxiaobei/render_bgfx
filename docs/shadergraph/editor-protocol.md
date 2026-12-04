@@ -139,10 +139,13 @@
 | `setNote` | `id,field,value` | 文本/位置/大小 |
 | `setTargetSetting` | `name,value` | Target 设置 |
 | `setLayout` | `view/nodes/groups/notes` | 布局批量更新（不入 undo 结构） |
-| `createSubgraph` | `name,selection?` | 由选中节点创建子图（SG-6） |
-| `createCustomFunction` | `name,hlsl` | 自定义函数资产（SG-6） |
+| `createSubgraph` | `name,selection?` | 由选中节点创建子图资产并替换为 Sub-graph 节点 |
+| `createCustomFunction` | `name,hlsl` | 写入 `shaders/custom-functions/<name>.hlsl` 并插入 Custom Function 节点 |
+| `refreshSubGraphs` | 无 | 重新加载所有 Sub-graph 节点引用的子图资产并刷新动态槽 |
 
-暂不支持：跨文档复制粘贴、批量替换属性、节点对齐/自动布局（可作为客户端本地工具）。
+`createSubgraph` v1：在当前图旁创建 `subgraphs/<name>.ssubgraph.json`；选中节点复制到 subgraph，外部输入转为 Property 输入、外部输出转为单个 SubGraphOutput 节点（各输入槽对应一个输出），并复制选中 Keyword 节点引用的 keyword 定义，边界最多各 16 个；主图用新的 Sub-graph 节点连接边界并移除原节点，Sub-graph 节点按新资产重建动态槽。未提供 `selection` 时使用当前图全部非 Block 节点；Block/SubGraphOutput 不能被选中。`createCustomFunction` v1 从当前图向上查找仓库 `shaders/` 根，写入 `custom-functions/<name>.hlsl`，并在当前图插入 Custom Function 文件节点；节点从 HLSL 签名推导 `float/vector/integer/boolean/matrix/sampler` 输入与 `out` 输出槽，无法推导时回退 `Out|vector4`，可用可选 `position` 指定位置，返回 `path/functionSource/node`；已存在/非法名称/空 HLSL 报错。
+
+`refreshSubGraphs`：重新加载已打开文档中所有 `Sub-graph` 节点引用的 `subgraphs/*.ssubgraph.json`；按槽位名称保留已有槽 ID 与连接，新增/删除边界槽后同步布局；有变化进入 undo，无变化不增加 revision。暂不支持：跨文档复制粘贴、批量替换属性、节点对齐/自动布局（可作为客户端本地工具）。
 
 ## 6. Undo / Redo / Layout
 

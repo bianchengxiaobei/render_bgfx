@@ -1,0 +1,13 @@
+{
+  "materials": {
+    "GraphMat": {
+      "shader": "vt_stack_pressure_isolation.sgb",
+      "textureOverrides": {
+        "_A_Base": "../vt_stack_pressure/vt_pressure_base.bmp",
+        "_A_Mask": "../vt_golden/vt1.bmp",
+        "_B_Base": "../vt_golden/vt2.bmp"
+      },
+      "materialType": "lit"
+    }
+  }
+}

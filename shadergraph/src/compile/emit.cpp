@@ -246,12 +246,14 @@ class Emitter {
             source << "uniform vec4 u_sg_vtCacheSize;\n";
             source << "uniform vec4 u_sg_vtLayerPageSizes[" << kMaxVirtualTextureCacheLayers
                    << "];\n";
+            source << "uniform vec4 u_sg_vtLayerStacks[" << kMaxVirtualTextureCacheLayers
+                   << "];\n";
             source << "uniform vec4 u_sg_vtFeedbackId;\n";
             source << "static vec4 g_sg_vtFeedback = vec4(0.0, 0.0, 0.0, 0.0);\n";
             source << "static vec4 g_sg_vtFeedbackSecondary = vec4(0.0, 0.0, 0.0, 0.0);\n";
             source << "static vec4 g_sg_vtFeedbackTertiary = vec4(0.0, 0.0, 0.0, 0.0);\n";
             source << "#if BGFX_SHADER_TYPE_FRAGMENT && defined(HBG_SG_VT_FEEDBACK)\n";
-            source << "#define gl_FragColor gl_FragData[1] = g_sg_vtFeedback, gl_FragData[2] = g_sg_vtFeedbackSecondary, gl_FragData[3] = g_sg_vtFeedbackTertiary, gl_FragData[0]\n";
+            source << "#define gl_FragColor gl_FragData[1] = hbgSGVirtualTexturePackFeedback(), gl_FragData[0]\n";
             source << "#endif\n";
         }
         source << "\n";
@@ -986,6 +988,16 @@ class Emitter {
             "        alpha = lerp(alpha, gradient.alphas[a].x, lerp(alphaPos, step(0.01, alphaPos), fixed));\n"
             "    }\n"
             "    return vec4(color, alpha);\n"
+            "}\n"
+            "vec4 hbgSGSampleGradientRuntime(HbgSGGradient gradient, sampler2D lut, vec4 lutParams, float time)\n"
+            "{\n"
+            "    vec4 baked = hbgSGSampleGradient(gradient, time);\n"
+            "#if BGFX_SHADER_TYPE_FRAGMENT\n"
+            "    vec4 runtime = texture2DLod(lut, vec2(clamp(time, 0.0, 1.0), 0.5), 0.0);\n"
+            "    return mix(baked, runtime, saturate(lutParams.x));\n"
+            "#else\n"
+            "    return baked;\n"
+            "#endif\n"
             "}\n");
     }
 
@@ -1429,6 +1441,7 @@ class Emitter {
             return;
         }
         std::string gradient;
+        const PropertyInfo* gradientProperty = nullptr;
         if (const Edge* edge = m_graph.incomingEdge(node.id, 0)) {
             const NodeInstance* source = m_graph.findNode(edge->fromNode);
             const SlotInstance* sourceSlot =
@@ -1436,10 +1449,24 @@ class Emitter {
             if (sourceSlot != nullptr &&
                 sourceSlot->concreteType == ConcreteValueType::Gradient) {
                 gradient = outputExpression(*source, edge->fromSlot);
+                const std::string propertyRef = settingString(*source, "property");
+                if (!propertyRef.empty()) {
+                    const PropertyInfo* property = m_properties.find(propertyRef);
+                    if (property != nullptr && property->type == ValueType::Gradient) {
+                        gradientProperty = property;
+                    }
+                }
             }
         }
         if (gradient.empty()) {
             gradient = gradientCall(gradientKeys(node, true), 0);
+        }
+        if (gradientProperty != nullptr) {
+            body << "    " << output->second.begin()->second
+                 << " = hbgSGSampleGradientRuntime(" << gradient << ", s_sg_"
+                 << gradientProperty->refName << ", u_sg_" << gradientProperty->refName
+                 << "_LUT, " << inputs.at(1) << ");\n";
+            return;
         }
         body << "    " << output->second.begin()->second << " = hbgSGSampleGradient(" << gradient
              << ", " << inputs.at(1) << ");\n";
@@ -1542,15 +1569,6 @@ class Emitter {
                                 const std::map<SlotId, std::string>& inputs,
                                 std::ostringstream& body) {
         const auto outputs = m_outputs.find(node.id);
-        if (outputs == m_outputs.end() || outputs->second.empty()) {
-            Diagnostic diagnostic;
-            diagnostic.severity = Severity::Error;
-            diagnostic.code = kErrorMissingInput;
-            diagnostic.message = "Custom Function must have at least one output";
-            diagnostic.node = node.id;
-            m_diagnostics.push_back(std::move(diagnostic));
-            return;
-        }
 
         const std::string functionName = settingString(node, "functionName");
         if (functionName.empty() || functionName == "Enter function name here..." ||
@@ -1616,6 +1634,60 @@ class Emitter {
             return;
         }
 
+        const auto isTextureSlot = [](ConcreteValueType type) {
+            return type == ConcreteValueType::Texture2D ||
+                   type == ConcreteValueType::Texture2DArray ||
+                   type == ConcreteValueType::Texture3D || type == ConcreteValueType::Cubemap;
+        };
+        for (const SlotInstance* slot : inputSlots) {
+            if (slot->concreteType == ConcreteValueType::SamplerState) {
+                Diagnostic diagnostic;
+                diagnostic.severity = Severity::Error;
+                diagnostic.code = kErrorInvalidValue;
+                diagnostic.message = "Custom Function does not support SamplerState input slots";
+                diagnostic.node = node.id;
+                diagnostic.slot = slot->spec.id;
+                m_diagnostics.push_back(std::move(diagnostic));
+                return;
+            }
+        }
+        for (const SlotInstance* slot : outputSlots) {
+            if (isTextureSlot(slot->concreteType) ||
+                slot->concreteType == ConcreteValueType::SamplerState) {
+                Diagnostic diagnostic;
+                diagnostic.severity = Severity::Error;
+                diagnostic.code = kErrorInvalidValue;
+                diagnostic.message =
+                    "Custom Function does not support texture and sampler outputs";
+                diagnostic.node = node.id;
+                diagnostic.slot = slot->spec.id;
+                m_diagnostics.push_back(std::move(diagnostic));
+                return;
+            }
+        }
+        for (const SlotInstance* slot : inputSlots) {
+            if (isTextureSlot(slot->concreteType) &&
+                !hasExplicitInput(node, slot->spec.id)) {
+                Diagnostic diagnostic;
+                diagnostic.severity = Severity::Error;
+                diagnostic.code = kErrorMissingInput;
+                diagnostic.message = "Custom Function texture inputs must be connected";
+                diagnostic.node = node.id;
+                diagnostic.slot = slot->spec.id;
+                m_diagnostics.push_back(std::move(diagnostic));
+                return;
+            }
+        }
+        if (outputs == m_outputs.end() || outputs->second.empty()) {
+            Diagnostic diagnostic;
+            diagnostic.severity = Severity::Error;
+            diagnostic.code = kErrorMissingInput;
+            diagnostic.message = "Custom Function must have at least one output";
+            diagnostic.node = node.id;
+            m_diagnostics.push_back(std::move(diagnostic));
+            return;
+        }
+
         if (fileSource) {
             std::string source = functionSource;
             std::transform(source.begin(), source.end(), source.begin(),
@@ -1656,6 +1728,20 @@ class Emitter {
                 return;
             }
 
+            const auto parameterType = [&](const SlotInstance* slot) {
+                switch (slot->concreteType) {
+                case ConcreteValueType::Texture2D:
+                    return std::string("sampler2D");
+                case ConcreteValueType::Texture2DArray:
+                    return std::string("sampler2DArray");
+                case ConcreteValueType::Texture3D:
+                    return std::string("sampler3D");
+                case ConcreteValueType::Cubemap:
+                    return std::string("samplerCube");
+                default:
+                    return typeName(slot->concreteType, node.concretePrecision);
+                }
+            };
             std::ostringstream function;
             function << "void " << functionName << "(";
             bool first = true;
@@ -1664,16 +1750,14 @@ class Emitter {
                     function << ", ";
                 }
                 first = false;
-                function << typeName(slot->concreteType, node.concretePrecision) << " "
-                         << slot->spec.name;
+                function << parameterType(slot) << " " << slot->spec.name;
             }
             for (const SlotInstance* slot : outputSlots) {
                 if (!first) {
                     function << ", ";
                 }
                 first = false;
-                function << "out " << typeName(slot->concreteType, node.concretePrecision) << " "
-                         << slot->spec.name;
+                function << "out " << parameterType(slot) << " " << slot->spec.name;
             }
             function << ")\n{\n" << functionBody;
             if (functionBody.back() != '\n') {
@@ -1700,8 +1784,29 @@ class Emitter {
                 body << ", ";
             }
             first = false;
-            const auto found = inputs.find(slot->spec.id);
-            body << (found == inputs.end() ? std::string("0.0") : found->second);
+            std::string argument;
+            if (isTextureSlot(slot->concreteType)) {
+                const Edge* edge = m_graph.incomingEdge(node.id, slot->spec.id);
+                const NodeInstance* source =
+                    edge == nullptr ? nullptr : m_graph.findNode(edge->fromNode);
+                if (source != nullptr) {
+                    std::string propertyRef = settingString(*source, "property");
+                    if (propertyRef.empty()) {
+                        propertyRef = settingString(*source, "texture");
+                    }
+                    if (propertyRef.empty()) {
+                        propertyRef = settingString(*source, "textureRef");
+                    }
+                    if (!propertyRef.empty() && m_properties.find(propertyRef) != nullptr) {
+                        argument = "s_sg_" + propertyRef;
+                    }
+                }
+            }
+            if (argument.empty()) {
+                const auto found = inputs.find(slot->spec.id);
+                argument = found == inputs.end() ? std::string("0.0") : found->second;
+            }
+            body << argument;
         }
         for (const SlotInstance* slot : outputSlots) {
             if (!first) {
@@ -4199,7 +4304,8 @@ class Emitter {
                 feedbackStack != m_vtFeedbackStacks.end() ? feedbackStack->second : 0u;
             const std::string sample =
                 "hbgSGVirtualTextureSample(s_sg_vtPageTable, s_sg_vtPhysical, " + sampleUv +
-                ", " + std::to_string(cacheLayer) + ".0, " + layerPageSize +
+                ", " + std::to_string(cacheLayer) + ".0, u_sg_vtLayerStacks[" +
+                std::to_string(cacheLayer) + "].x, " + layerPageSize +
                 ", u_sg_vtCacheSize, " +
                 (source->noFeedback || layer != 0 ? "0.0" : "1.0") + ", " + lod + ", " +
                 (lowQuality ? "0.0" : "1.0") + ", " + dx + ", " + dy + ", " + addressUv + ", " +

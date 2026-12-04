@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hbg::render {
 
@@ -166,6 +167,13 @@ struct FrameSettingsOverrideMask {
 
     bool isOverridden(FrameSettingsField field) const;
     void setOverridden(FrameSettingsField field, bool value = true);
+
+    friend bool operator==(const FrameSettingsOverrideMask& lhs, const FrameSettingsOverrideMask& rhs) {
+        return lhs.mask == rhs.mask;
+    }
+    friend bool operator!=(const FrameSettingsOverrideMask& lhs, const FrameSettingsOverrideMask& rhs) {
+        return !(lhs == rhs);
+    }
 };
 
 struct FrameSettings {
@@ -201,8 +209,41 @@ struct FrameSettings {
     friend bool operator!=(const FrameSettings& lhs, const FrameSettings& rhs) { return !(lhs == rhs); }
 };
 
+struct FrameSettingsHistory {
+    FrameSettings defaultSettings;
+    FrameSettings cameraSettings;
+    FrameSettings sanitizedSettings;
+    FrameSettings finalSettings;
+    FrameSettingsOverrideMask cameraMask;
+    bool hasCameraOverride = false;
+};
+
+void resolveFrameSettings(FrameSettingsHistory& history, const FrameSettings& defaults,
+                          const FrameSettings& cameraSettings, const FrameSettingsOverrideMask& cameraMask,
+                          bool hasCameraOverride, const PipelineSettings& pipeline);
+
+struct FrameSettingsCameraOverride {
+    bool hasIndex = false;
+    uint32_t index = 0;
+    std::string name;
+    FrameSettings settings;
+    FrameSettingsOverrideMask mask;
+};
+
+struct FrameSettingsDocument {
+    FrameSettings defaults;
+    std::vector<FrameSettingsCameraOverride> cameras;
+};
+
 bool parseFrameSettings(std::string_view json, FrameSettings& settings, std::string& error);
 bool loadFrameSettings(const std::string& path, FrameSettings& settings, std::string& error);
+
+bool parseFrameSettingsOverride(std::string_view json, FrameSettings& settings,
+                                FrameSettingsOverrideMask& mask, std::string& error);
+
+bool parseFrameSettingsDocument(std::string_view json, FrameSettingsDocument& document, std::string& error);
+bool loadFrameSettingsDocument(const std::string& path, FrameSettingsDocument& document, std::string& error);
+
 std::string frameSettingsToJson(const FrameSettings& settings);
 
 } // namespace hbg::render

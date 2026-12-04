@@ -25,6 +25,8 @@ add_executable(hbg_tests
     render/test_planar_light_style.cpp
     render/test_planar_shadow.cpp
     render/test_material_texture_array.cpp
+    render/test_deform_bounds.cpp
+    render/test_pbr_atmosphere.cpp
     render/test_post_process.cpp
     render/test_reflection_probe.cpp
     render/test_prepass.cpp
@@ -310,6 +312,149 @@ if(TARGET hbg AND HBG_PYTHON_EXECUTABLE)
                     -P ${hbg_sg_vt_golden_script})
         set_tests_properties(hbg_sg_vt_address_${hbg_sg_vt_address_mode}_golden_vulkan PROPERTIES TIMEOUT 180)
     endforeach()
+
+    set(hbg_sg_vt_lod_modes_scene ${CMAKE_CURRENT_SOURCE_DIR}/render/assets/vt_lod_modes/lit_graph.gltf)
+    if(WIN32)
+        add_test(NAME hbg_sg_vt_lod_modes_golden_d3d11
+            COMMAND ${CMAKE_COMMAND}
+                    -DHBG_EXE=$<TARGET_FILE:hbg>
+                    -DHBG_BACKEND=d3d11
+                    -DHBG_SCENE=${hbg_sg_vt_lod_modes_scene}
+                    -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/vt_lod_modes_d3d11.png
+                    -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vt_lod_modes_d3d11.png
+                    -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                    -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                    -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                    -P ${hbg_sg_vt_golden_script})
+        set_tests_properties(hbg_sg_vt_lod_modes_golden_d3d11 PROPERTIES TIMEOUT 180)
+    endif()
+    add_test(NAME hbg_sg_vt_lod_modes_golden_vulkan
+        COMMAND ${CMAKE_COMMAND}
+                -DHBG_EXE=$<TARGET_FILE:hbg>
+                -DHBG_BACKEND=vulkan
+                -DHBG_SCENE=${hbg_sg_vt_lod_modes_scene}
+                -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/vt_lod_modes_vulkan.png
+                -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vt_lod_modes_vulkan.png
+                -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                -P ${hbg_sg_vt_golden_script})
+    set_tests_properties(hbg_sg_vt_lod_modes_golden_vulkan PROPERTIES TIMEOUT 180)
+
+    set(hbg_sg_vt_pressure_isolation_scene ${CMAKE_CURRENT_SOURCE_DIR}/render/assets/vt_stack_pressure_isolation/lit_graph.gltf)
+    if(WIN32)
+        add_test(NAME hbg_sg_vt_pressure_isolation_golden_d3d11
+            COMMAND ${CMAKE_COMMAND}
+                    -DHBG_EXE=$<TARGET_FILE:hbg>
+                    -DHBG_BACKEND=d3d11
+                    -DHBG_SCENE=${hbg_sg_vt_pressure_isolation_scene}
+                    -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/vt_stack_pressure_isolation_d3d11.png
+                    -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vt_stack_pressure_isolation_d3d11.png
+                    -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                    -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                    -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                    -P ${hbg_sg_vt_golden_script})
+        set_tests_properties(hbg_sg_vt_pressure_isolation_golden_d3d11 PROPERTIES TIMEOUT 180)
+    endif()
+    add_test(NAME hbg_sg_vt_pressure_isolation_golden_vulkan
+        COMMAND ${CMAKE_COMMAND}
+                -DHBG_EXE=$<TARGET_FILE:hbg>
+                -DHBG_BACKEND=vulkan
+                -DHBG_SCENE=${hbg_sg_vt_pressure_isolation_scene}
+                -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/vt_stack_pressure_isolation_vulkan.png
+                -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vt_stack_pressure_isolation_vulkan.png
+                -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                -P ${hbg_sg_vt_golden_script})
+    set_tests_properties(hbg_sg_vt_pressure_isolation_golden_vulkan PROPERTIES TIMEOUT 180)
+
+    set(hbg_sg_vt_vertex_displacement_scene ${CMAKE_CURRENT_SOURCE_DIR}/render/assets/vt_vertex_displacement/lit_graph.gltf)
+    if(WIN32)
+        add_test(NAME hbg_sg_vt_vertex_displacement_golden_d3d11
+            COMMAND ${CMAKE_COMMAND}
+                    -DHBG_EXE=$<TARGET_FILE:hbg>
+                    -DHBG_BACKEND=d3d11
+                    -DHBG_SCENE=${hbg_sg_vt_vertex_displacement_scene}
+                    -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/vt_vertex_displacement_d3d11.png
+                    -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vt_vertex_displacement_d3d11.png
+                    -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                    -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                    -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                    -P ${hbg_sg_vt_golden_script})
+        set_tests_properties(hbg_sg_vt_vertex_displacement_golden_d3d11 PROPERTIES TIMEOUT 180)
+    endif()
+    add_test(NAME hbg_sg_vt_vertex_displacement_golden_vulkan
+        COMMAND ${CMAKE_COMMAND}
+                -DHBG_EXE=$<TARGET_FILE:hbg>
+                -DHBG_BACKEND=vulkan
+                -DHBG_SCENE=${hbg_sg_vt_vertex_displacement_scene}
+                -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/vt_vertex_displacement_vulkan.png
+                -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vt_vertex_displacement_vulkan.png
+                -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                -P ${hbg_sg_vt_golden_script})
+    set_tests_properties(hbg_sg_vt_vertex_displacement_golden_vulkan PROPERTIES TIMEOUT 180)
+
+    set(hbg_sg_vt_deferred_scene ${CMAKE_CURRENT_SOURCE_DIR}/render/assets/vt_two_stack_layers/lit_graph.gltf)
+    if(WIN32)
+        add_test(NAME hbg_sg_vt_two_stack_layers_deferred_golden_d3d11
+            COMMAND ${CMAKE_COMMAND}
+                    -DHBG_EXE=$<TARGET_FILE:hbg>
+                    -DHBG_BACKEND=d3d11
+                    -DHBG_SCENE=${hbg_sg_vt_deferred_scene}
+                    -DHBG_LIT_MODE=deferred
+                    -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/vt_two_stack_layers_deferred_d3d11.png
+                    -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vt_two_stack_layers_deferred_d3d11.png
+                    -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                    -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                    -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                    -P ${hbg_sg_vt_golden_script})
+        set_tests_properties(hbg_sg_vt_two_stack_layers_deferred_golden_d3d11 PROPERTIES TIMEOUT 180)
+    endif()
+    add_test(NAME hbg_sg_vt_two_stack_layers_deferred_golden_vulkan
+        COMMAND ${CMAKE_COMMAND}
+                -DHBG_EXE=$<TARGET_FILE:hbg>
+                -DHBG_BACKEND=vulkan
+                -DHBG_SCENE=${hbg_sg_vt_deferred_scene}
+                -DHBG_LIT_MODE=deferred
+                -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/vt_two_stack_layers_deferred_vulkan.png
+                -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/vt_two_stack_layers_deferred_vulkan.png
+                -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                -P ${hbg_sg_vt_golden_script})
+    set_tests_properties(hbg_sg_vt_two_stack_layers_deferred_golden_vulkan PROPERTIES TIMEOUT 180)
+
+    set(hbg_sg_property_gradient_lut_scene
+        ${CMAKE_CURRENT_SOURCE_DIR}/render/assets/property_gradient_lut/lit_graph.gltf)
+    if(WIN32)
+        add_test(NAME hbg_sg_property_gradient_lut_golden_d3d11
+            COMMAND ${CMAKE_COMMAND}
+                    -DHBG_EXE=$<TARGET_FILE:hbg>
+                    -DHBG_BACKEND=d3d11
+                    -DHBG_SCENE=${hbg_sg_property_gradient_lut_scene}
+                    -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/property_gradient_lut_d3d11.png
+                    -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/property_gradient_lut_d3d11.png
+                    -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                    -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                    -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                    -P ${hbg_sg_vt_golden_script})
+        set_tests_properties(hbg_sg_property_gradient_lut_golden_d3d11 PROPERTIES TIMEOUT 180)
+    endif()
+    add_test(NAME hbg_sg_property_gradient_lut_golden_vulkan
+        COMMAND ${CMAKE_COMMAND}
+                -DHBG_EXE=$<TARGET_FILE:hbg>
+                -DHBG_BACKEND=vulkan
+                -DHBG_SCENE=${hbg_sg_property_gradient_lut_scene}
+                -DHBG_GOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/shadergraph/golden/property_gradient_lut_vulkan.png
+                -DHBG_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/property_gradient_lut_vulkan.png
+                -DHBG_WORKDIR=${CMAKE_SOURCE_DIR}
+                -DHBG_PYTHON=${HBG_PYTHON_EXECUTABLE}
+                -DHBG_PYTHON_ARGS=${HBG_PYTHON_ARGS}
+                -P ${hbg_sg_vt_golden_script})
+    set_tests_properties(hbg_sg_property_gradient_lut_golden_vulkan PROPERTIES TIMEOUT 180)
 endif()
 
 if(TARGET hbg_dawnbake)

@@ -118,6 +118,10 @@ TEST_CASE("virtual texture cache enforces independent stack page budgets") {
     REQUIRE(cache.initCpu(sources, {0xFu, 0x10u}, &error));
     CHECK(error.empty());
     CHECK(cache.layerCount() == 5);
+    CHECK(cache.pageCapacity() == VirtualTextureCache::kPhysicalPageCapacity);
+    CHECK(cache.physicalLayerCount() == 2u);
+    CHECK(cache.layerStack(0) == 0u);
+    CHECK(cache.layerStack(4) == 1u);
     CHECK(cache.stackCapacity() == 2u * VirtualTextureCache::kPhysicalPageCapacity);
     CHECK(cache.stackResidentPageCount(0) ==
           VirtualTextureCache::kPhysicalPageCapacity);
@@ -519,7 +523,13 @@ TEST_CASE("material sidecar applies graph overrides") {
       "doubleSided": true,
       "propertyOverrides": {
         "_Tint": [0.25, 0.5, 0.75, 1.0],
-        "_Amount": 2.5
+        "_Amount": 2.5,
+        "_Gradient": {
+          "keys": [
+            { "t": 0.0, "color": [1.0, 0.0, 0.0, 1.0] },
+            { "t": 1.0, "color": [0.0, 1.0, 0.0, 1.0] }
+          ]
+        }
       },
       "textureOverrides": {
         "_MainTex": ["tint.bmp", "tint.bmp"]
@@ -547,7 +557,7 @@ TEST_CASE("material sidecar applies graph overrides") {
     CHECK(result.type == hbg::asset::MaterialType::Unlit);
     CHECK(result.alphaMode == hbg::asset::AlphaMode::Mask);
     CHECK(result.doubleSided);
-    REQUIRE(result.graphProperties.size() == 2);
+    REQUIRE(result.graphProperties.size() == 3);
     const auto propertyNamed = [&](const char* name) {
         const auto found = std::find_if(result.graphProperties.begin(), result.graphProperties.end(),
                                         [&](const hbg::asset::GraphPropertyOverride& entry) {
@@ -562,6 +572,12 @@ TEST_CASE("material sidecar applies graph overrides") {
     const hbg::asset::GraphPropertyOverride amount = propertyNamed("_Amount");
     CHECK(amount.count == 1);
     CHECK(amount.values[0] == 2.5f);
+    const hbg::asset::GraphPropertyOverride gradient = propertyNamed("_Gradient");
+    REQUIRE(gradient.gradientKeys.size() == 2);
+    CHECK(gradient.gradientKeys.front().time == 0.0f);
+    CHECK(gradient.gradientKeys.front().color[0] == 1.0f);
+    CHECK(gradient.gradientKeys.back().time == 1.0f);
+    CHECK(gradient.gradientKeys.back().color[1] == 1.0f);
     REQUIRE(result.graphTextures.size() == 1);
     CHECK(result.graphTextures.front().refName == "_MainTex");
     CHECK(result.graphTextures.front().texture.valid());

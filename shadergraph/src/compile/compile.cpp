@@ -6,6 +6,7 @@
 #include "sg/validate.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <fstream>
 #include <sstream>
@@ -32,6 +33,25 @@ bool readText(const std::filesystem::path& path, std::string& text) {
     stream << file.rdbuf();
     text = stream.str();
     return true;
+}
+
+std::string settingText(const NodeInstance& node, const char* name) {
+    const Value* value = node.setting(name);
+    if (value == nullptr) {
+        return {};
+    }
+    const std::string* text = value->asString();
+    return text == nullptr ? std::string() : *text;
+}
+
+std::string normalizedNodeType(std::string_view type) {
+    std::string result;
+    for (char character : type) {
+        if (character != ' ' && character != '-') {
+            result.push_back(character);
+        }
+    }
+    return result;
 }
 
 std::string backendName(Backend backend) {
@@ -168,6 +188,11 @@ CompileResult compile(const Graph& source, const NodeRegistry& registry, const C
 
     if (options.rootDirectory.empty() || options.shaderc.empty() || options.bgfxSource.empty()) {
         result.error = "compile requires rootDirectory, shaderc and bgfxSource";
+        return result;
+    }
+    if (!detail::validateCustomFunctionIncludes(graph, active, options.rootDirectory,
+                                                result.diagnostics)) {
+        result.error = "custom function include validation failed";
         return result;
     }
     for (const detail::PassSpec& pass : target->passes) {
@@ -355,5 +380,90 @@ CompileResult compile(const Graph& source, const NodeRegistry& registry, const C
         std::chrono::duration<double>(finished - started).count();
     return result;
 }
+
+namespace detail {
+
+bool validateCustomFunctionInclude(const std::filesystem::path& root, std::string_view source,
+                                   std::string* error) {
+    const auto fail = [&](const char* message) {
+        if (error != nullptr) {
+            *error = message;
+        }
+        return false;
+    };
+    if (source.empty()) {
+        return fail("custom function include path is empty");
+    }
+    const std::filesystem::path relativeSource(source);
+    if (relativeSource.is_absolute() || relativeSource.has_root_name() ||
+        relativeSource.has_root_directory()) {
+        return fail("custom function include must be a relative path");
+    }
+    for (const std::filesystem::path& component : relativeSource) {
+        if (component == "..") {
+            return fail("custom function include must not contain '..'");
+        }
+    }
+    std::error_code filesystemError;
+    const std::filesystem::path whitelist = root / "shaders";
+    if (!std::filesystem::is_directory(whitelist, filesystemError)) {
+        return fail("custom function include whitelist root is unavailable");
+    }
+    const std::filesystem::path canonicalRoot =
+        std::filesystem::weakly_canonical(whitelist, filesystemError);
+    const std::filesystem::path candidate = (whitelist / relativeSource).lexically_normal();
+    const std::filesystem::path canonicalFile =
+        std::filesystem::weakly_canonical(candidate, filesystemError);
+    if (filesystemError) {
+        return fail("custom function include path cannot be resolved");
+    }
+    const std::filesystem::path relative =
+        std::filesystem::relative(canonicalFile, canonicalRoot, filesystemError);
+    if (filesystemError || relative.empty() || *relative.begin() == "..") {
+        return fail("custom function include escapes the shaders whitelist");
+    }
+    if (!std::filesystem::is_regular_file(canonicalFile, filesystemError)) {
+        return fail("custom function include was not found in the shaders whitelist");
+    }
+    return true;
+}
+
+bool validateCustomFunctionIncludes(const Graph& graph, const ActiveGraph& active,
+                                    const std::filesystem::path& root,
+                                    std::vector<Diagnostic>& diagnostics) {
+    for (NodeId nodeId : active.order) {
+        const NodeInstance* node = graph.findNode(nodeId);
+        if (node == nullptr || normalizedNodeType(node->type) != "CustomFunction") {
+            continue;
+        }
+        std::string sourceType = settingText(*node, "sourceType");
+        std::transform(sourceType.begin(), sourceType.end(), sourceType.begin(),
+                       [](unsigned char character) {
+                           return static_cast<char>(std::tolower(character));
+                       });
+        const std::string functionBody = settingText(*node, "functionBody");
+        const std::string functionSource = settingText(*node, "functionSource");
+        const bool fileSource =
+            sourceType == "file" ||
+            (sourceType.empty() && functionBody.empty() && !functionSource.empty());
+        if (!fileSource || functionSource.empty()) {
+            continue;
+        }
+        std::string error;
+        if (validateCustomFunctionInclude(root, functionSource, &error)) {
+            continue;
+        }
+        Diagnostic diagnostic;
+        diagnostic.severity = Severity::Error;
+        diagnostic.code = kErrorTemplate;
+        diagnostic.message = error;
+        diagnostic.node = nodeId;
+        diagnostics.push_back(std::move(diagnostic));
+        return false;
+    }
+    return true;
+}
+
+} // namespace detail
 
 } // namespace sg

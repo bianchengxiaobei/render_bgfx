@@ -1719,7 +1719,8 @@ private:
             "type", "mesh", "lit", "blend", "texture", "softParticles", "softDistance",
             "castShadows", "generateMotionVector", "sortPriority", "metallic", "roughness",
             "tilingMode", "swapUV", "segments", "texCoord", "uvMode", "uvScale", "uvBias",
-            "flipbookSize", "flipbookBlend", "sort", "sortOrder",
+            "flipbookSize", "flipbookBlend", "motionVectorMap", "motionVectorScale", "sort",
+            "sortOrder",
         };
         if (!checkKnownFields(value, path, kFields)) {
             return false;
@@ -1775,9 +1776,12 @@ private:
                 out.uvMode = UVMode::ScaleAndBias;
             } else if (name == "flipbook") {
                 out.uvMode = UVMode::Flipbook;
+            } else if (name == "flipbookMotionBlend") {
+                out.uvMode = UVMode::FlipbookMotionBlend;
             } else {
                 return fail(fieldPath, "unknown UV mode '" + name +
-                                           "' (expected default, scaleAndBias, or flipbook)");
+                                           "' (expected default, scaleAndBias, flipbook, or "
+                                           "flipbookMotionBlend)");
             }
         }
         const auto readUVVector = [&](const char* field, Vec2& constant,
@@ -1823,8 +1827,9 @@ private:
         const auto flipbookSize = value.find("flipbookSize");
         if (flipbookSize != value.end()) {
             const std::string fieldPath = child(path, "flipbookSize");
-            if (out.uvMode != UVMode::Flipbook) {
-                return fail(fieldPath, "requires uvMode 'flipbook'");
+            if (out.uvMode != UVMode::Flipbook &&
+                out.uvMode != UVMode::FlipbookMotionBlend) {
+                return fail(fieldPath, "requires uvMode 'flipbook' or 'flipbookMotionBlend'");
             }
             if (flipbookSize->is_object()) {
                 return parseValueChecked(*flipbookSize, fieldPath,
@@ -1865,6 +1870,52 @@ private:
                 return fail(fieldPath, "requires uvMode 'flipbook'");
             }
             if (!readBool(value, "flipbookBlend", fieldPath, out.flipbookBlend)) {
+                return false;
+            }
+        }
+        const auto motionVectorMap = value.find("motionVectorMap");
+        if (motionVectorMap != value.end()) {
+            const std::string fieldPath = child(path, "motionVectorMap");
+            if (out.uvMode != UVMode::FlipbookMotionBlend) {
+                return fail(fieldPath, "requires uvMode 'flipbookMotionBlend'");
+            }
+            if (!motionVectorMap->is_string()) {
+                return fail(fieldPath, "must be a texture property name");
+            }
+            out.motionVectorMap = motionVectorMap->get<std::string>();
+            if (out.motionVectorMap.empty()) {
+                return fail(fieldPath, "must not be empty");
+            }
+            const Property* found = findProperty(properties, out.motionVectorMap);
+            if (found == nullptr) {
+                return fail(fieldPath, "unknown property '" + out.motionVectorMap + "'");
+            }
+            if (found->type != PropertyType::Texture) {
+                return fail(fieldPath, "property '" + out.motionVectorMap +
+                                           "' must be a texture");
+            }
+        }
+        const auto motionVectorScale = value.find("motionVectorScale");
+        if (motionVectorScale != value.end()) {
+            const std::string fieldPath = child(path, "motionVectorScale");
+            if (out.uvMode != UVMode::FlipbookMotionBlend) {
+                return fail(fieldPath, "requires uvMode 'flipbookMotionBlend'");
+            }
+            if (motionVectorScale->is_string()) {
+                out.motionVectorScaleProperty = motionVectorScale->get<std::string>();
+                if (out.motionVectorScaleProperty.empty()) {
+                    return fail(fieldPath, "must not be empty");
+                }
+                const Property* found = findProperty(properties, out.motionVectorScaleProperty);
+                if (found == nullptr) {
+                    return fail(fieldPath,
+                                "unknown property '" + out.motionVectorScaleProperty + "'");
+                }
+                if (found->type != PropertyType::Float) {
+                    return fail(fieldPath, "property '" + out.motionVectorScaleProperty +
+                                               "' must be a float");
+                }
+            } else if (!readFloat(*motionVectorScale, fieldPath, out.motionVectorScale)) {
                 return false;
             }
         }
@@ -2480,6 +2531,13 @@ private:
                                 "property '" + output.texture + "' is not a texture");
                 }
             }
+            if (!output.motionVectorMap.empty()) {
+                const Property* property = findProperty(properties, output.motionVectorMap);
+                if (property == nullptr || property->type != PropertyType::Texture) {
+                    return fail(child(outputPath, "motionVectorMap"),
+                                "property must be a texture");
+                }
+            }
             out.outputs.push_back(std::move(output));
         }
         return true;
@@ -2716,6 +2774,9 @@ std::uint64_t hashGraph(const Graph& graph) {
                 hashFloat(hash, output.flipbookSize.x);
                 hashFloat(hash, output.flipbookSize.y);
                 hashString(hash, output.flipbookSizeProperty);
+                hashString(hash, output.motionVectorMap);
+                hashFloat(hash, output.motionVectorScale);
+                hashString(hash, output.motionVectorScaleProperty);
                 if (output.uvScaleExpression.kind != Value::Kind::Invalid) {
                     hashU64(hash, 2u);
                     hashValue(hash, output.uvScaleExpression);

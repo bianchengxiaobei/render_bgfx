@@ -112,6 +112,12 @@ struct ActiveGraph {
 
 bool preparePropertyNodes(Graph& graph, std::vector<Diagnostic>& diagnostics);
 
+bool validateCustomFunctionInclude(const std::filesystem::path& root, std::string_view source,
+                                   std::string* error);
+bool validateCustomFunctionIncludes(const Graph& graph, const ActiveGraph& active,
+                                    const std::filesystem::path& root,
+                                    std::vector<Diagnostic>& diagnostics);
+
 ActiveGraph collectActiveNodes(Graph& graph, const NodeRegistry& registry, const TargetSpec& target);
 
 struct PropertyInfo {

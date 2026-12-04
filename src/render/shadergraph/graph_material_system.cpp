@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <system_error>
 
 namespace hbg::render {
@@ -325,6 +326,64 @@ uint32_t GraphMaterialSystem::applyVirtualTextureFeedback(const uint8_t* pixels,
     consumeFeedback(pixels);
     consumeFeedback(secondaryPixels);
     consumeFeedback(tertiaryPixels);
+    return requests;
+}
+
+uint32_t GraphMaterialSystem::applyVirtualTextureFeedbackPacked(const uint8_t* pixels,
+                                                                 uint16_t width, uint16_t height) {
+    if (pixels == nullptr || width == 0 || height == 0) {
+        return 0;
+    }
+    std::unordered_map<uint32_t, Runtime*> byFeedbackId;
+    for (Runtime& runtime : m_materials) {
+        if (runtime.enabled && runtime.asset != nullptr && runtime.binding != nullptr &&
+            runtime.feedbackId != 0u &&
+            (runtime.asset->requiredFeatureMask() & graph::kGraphFeatureVirtualTexture) != 0u) {
+            byFeedbackId[runtime.feedbackId] = &runtime;
+        }
+    }
+    if (byFeedbackId.empty()) {
+        HBG_LOGW("virtual texture feedback: no feedback bindings");
+        return 0;
+    }
+
+    const auto readFloat = [](const uint8_t* source) {
+        float value = 0.0f;
+        std::memcpy(&value, source, sizeof(value));
+        return value;
+    };
+    uint32_t requests = 0;
+    const std::size_t pixelCount = static_cast<std::size_t>(width) * height;
+    for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
+        const std::size_t offset = pixel * 16u;
+        const uint32_t meta =
+            static_cast<uint32_t>(readFloat(pixels + offset + 12u) + 0.5f);
+        const uint32_t feedbackId = meta & 0xffu;
+        if (feedbackId == 0u) {
+            continue;
+        }
+        const auto found = byFeedbackId.find(feedbackId);
+        if (found == byFeedbackId.end()) {
+            continue;
+        }
+        const uint32_t flags = meta >> 8u;
+        Runtime& runtime = *found->second;
+        for (uint32_t plane = 0; plane < 3u; ++plane) {
+            if ((flags & (1u << plane)) == 0u) {
+                continue;
+            }
+            const uint32_t word = static_cast<uint32_t>(
+                readFloat(pixels + offset + static_cast<std::size_t>(plane) * 4u) + 0.5f);
+            const uint32_t pageX = word & 0xffu;
+            const uint32_t pageY = (word >> 8u) & 0xffu;
+            const uint32_t mipAndStack = (word >> 16u) & 0xffu;
+            const uint32_t mip = mipAndStack & 0x0fu;
+            const uint32_t stack = mipAndStack >> 4u;
+            if (runtime.binding->requestVirtualTexturePage(stack, pageX, pageY, mip)) {
+                ++requests;
+            }
+        }
+    }
     return requests;
 }
 

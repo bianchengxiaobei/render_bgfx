@@ -184,6 +184,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     const auto gpuDrivenCull = backend->find("gpuDrivenCull");
     const auto gpuDrivenTransparentSort = backend->find("gpuDrivenTransparentSort");
     const auto skinning = backend->find("skinning");
+    const auto deformBounds = backend->find("deformBounds");
     const auto shadowMoments = backend->find("shadowMoments");
     const auto shadowSatHorizontal = backend->find("shadowSatHorizontal");
     const auto shadowSatVertical = backend->find("shadowSatVertical");
@@ -277,7 +278,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
         bakedGICompensate == backend->end() || bakedGIForwardComposite == backend->end() ||
         tonemap == backend->end() ||
         shadow == backend->end() || shadowInstanced == backend->end() || shadowCull == backend->end() ||
-        skinning == backend->end() ||
+        skinning == backend->end() || deformBounds == backend->end() ||
         shadowMoments == backend->end() || shadowSatHorizontal == backend->end() ||
         shadowSatVertical == backend->end() || shadowEvsmBlur == backend->end() ||
         shadowEvsmBlurMoments == backend->end() || shadowCopyDepth == backend->end() ||
@@ -415,6 +416,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
     m_files.shadowInstanced = readFiles(*shadowInstanced, true);
     m_files.shadowCull = readCompute(*shadowCull);
     m_files.skinning = readCompute(*skinning);
+    m_files.deformBounds = readCompute(*deformBounds);
     if (gpuDrivenCull != backend->end()) {
         m_files.gpuDrivenCull = readCompute(*gpuDrivenCull);
     }
@@ -614,7 +616,7 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
               !m_files.debugSsgi.fragments.empty() && !m_files.debugSsgiRaw.vertex.empty() &&
               !m_files.debugSsgiRaw.fragments.empty() && !m_files.contactShadows.compute.empty() &&
                !m_files.shadowCull.compute.empty() && !m_files.shadowMoments.compute.empty() &&
-               !m_files.skinning.compute.empty() &&
+               !m_files.skinning.compute.empty() && !m_files.deformBounds.compute.empty() &&
                !m_files.shadowSatHorizontal.compute.empty() && !m_files.shadowSatVertical.compute.empty() &&
                !m_files.shadowEvsmBlur.compute.empty() && !m_files.shadowEvsmBlurMoments.compute.empty() &&
               !m_files.shadowCopyDepth.vertex.empty() && !m_files.shadowCopyDepth.fragments.empty() &&
@@ -855,6 +857,10 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         break;
     case PassId::Skinning:
         files = &m_files.skinning;
+        variant = 0;
+        break;
+    case PassId::DeformBounds:
+        files = &m_files.deformBounds;
         variant = 0;
         break;
     case PassId::ShadowMoments:

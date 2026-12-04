@@ -432,7 +432,7 @@ V1 的 output 不写 block；使用 §5 的 output 配置。后续允许 output 
 | 4 | 2 | version = 6 |
 | 6 | 2 | headerSize = 64 |
 | 8 | 4 | flags（bit0=little-endian；bit1 保留 debug） |
-| 12 | 4 | sectionCount = 9，最多 14（可选 BOUNDS id 11、CULLING id 12、MESH id 13、FLIPBOOK id 14） |
+| 12 | 4 | sectionCount = 9，最多 17（可选 BOUNDS id 11、CULLING id 12、MESH id 13、FLIPBOOK id 14、UVTRANSFORM id 15、RIBBONUV id 16、FLIPBOOKMOTION id 17） |
 | 16 | 8 | contentHash（FNV-1a 64，覆盖 offset 64 之后全部字节） |
 | 24 | 4 | compilerVersion = 0x00010000 |
 | 28 | 4 | assetNameOffset（STRINGS 段偏移；0 = 空名） |
@@ -459,6 +459,10 @@ V1 的 output 不写 block；使用 §5 的 output 配置。后续允许 output 
 | 11 | BOUNDS | V3.5 可选；`u32 count` + `count * 3*f32` padding；无 padding 资产不生成 |
 | 12 | CULLING | V3.6 可选；`u32 flags`；无 culling 资产不生成 |
 | 13 | MESH | V3.28 可选；`u32 vertexCount` + `u32 stride=32` + `vertexCount * 8 * f32`；无外部 mesh 资产不生成 |
+| 14 | FLIPBOOK | V3.46 可选；`u32 count` + 20B/record `{program,texIndexOffset,cols,rows,sizeProperty}`；仅 flipbook output 写入 |
+| 15 | UVTRANSFORM | V3.54 可选；`u32 count` + 32B/record `{program,scaleX,scaleY,biasX,biasY,scaleProperty,biasProperty,reserved}`；仅 scaleAndBias output 写入 |
+| 16 | RIBBONUV | V3.55 可选；`u32 count` + 16B/record `{program,texCoord,texCoordProperty,reserved}`；仅 custom ribbon output 写入 |
+| 17 | FLIPBOOKMOTION | V3.58 可选；`u32 count` + 16B/record `{program,motionVectorScale,motionVectorScaleProperty,reserved}`；仅 flipbookMotionBlend output 写入 |
 
 - MESH 顶点为 `{position:3*f32, normal:3*f32, uv:2*f32}`，`vertexCount` 最多 255；OBJ face 已按 triangle list 展开，不使用 index buffer。runtime 在 stage 11 绑定 `vfx.externalMesh`，shadow/MV 的 geometry mode 为 4。
 
@@ -628,6 +632,9 @@ V1.0b.5 每 system 固定 7 条；V1.2.1 为 8 条；V1.2.2 起固定 **9** 条�
 - 只有 flags 非零时写入；无 CULLING section 的旧资产 flags=0，保持 always simulate。
 - automatic bounds 与 culling 不兼容（Unity 在 automatic 模式强制 `CullNone`）；JSON/reader 拒绝，editor 切换到 automatic 时清空 `culling`。
 - `CULLING` section id 12、alignment 4；不改变 SYSTEMS/OUTPUTS record 和 `.vfxb` v6 header。
+- `UVTRANSFORM` section id 15、alignment 4、可选：`u32 count` + 32B/record `{program:u32, scaleX:f32, scaleY:f32, biasX:f32, biasY:f32, scaleProperty:u32, biasProperty:u32, reserved:u32}`。仅 `uvMode:"scaleAndBias"` output 写入；property 索引为 vector2 property 或 `0xffffffff`。不改变 `.vfxb` v6 header；缺 section 时 runtime 使用 default UV。shadow/MV 通过 `u_vfxUVParams` 应用常量/属性；逐粒子表达式仍只在 color VS。
+- `RIBBONUV` section id 16、alignment 4、可选：`u32 count` + 16B/record `{program:u32, texCoord:f32, texCoordProperty:u32, reserved:u32}`。仅 `type:"ribbon"` 且 `tilingMode:"custom"` output 写入；`texCoordProperty` 为 float property 索引或 `0xffffffff`。runtime 在 shadow/MV 通过 `u_vfxRibbonUV.x` 上传常量/属性值；逐粒子表达式仍只在 color VS，二进制回退常量 0。
+- `FLIPBOOKMOTION` section id 17、alignment 4、可选：`u32 count` + 16B/record `{program:u32, motionVectorScale:f32, motionVectorScaleProperty:u32, reserved:u32}`。仅 `uvMode:"flipbookMotionBlend"` output 写入；property 为 float 或 `0xffffffff`。runtime 在 color fragment 通过 `u_vfxMotionVectorParams.x` 上传 scale；motion map 是 output 的第二张 texture binding（stage 1）。不改变 `.vfxb` v6 header；shadow/MV 仍只做 flipbook atlas alpha clip。
 - `FLIPBOOK` section id 14、alignment 4、可选：`u32 count` + 20B/record `{program:u32, texIndexOffset:u32, cols:f32, rows:f32, sizeProperty:u32}`。仅 flipbook output 写入；`sizeProperty` 为 vector2 property 索引或 `0xffffffff`。不改变 SYSTEMS/OUTPUTS record 和 `.vfxb` v6 header；旧 runtime 忽略该 section。runtime 用它上传 `u_vfxFlipbookParams`，shadow/MV 用当前 `texIndex` 选择 atlas tile 后做 alpha clip。
 
 ## 11. 校验规则（摘要）

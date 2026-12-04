@@ -27,7 +27,8 @@ struct ImageAsset {
     bool isFloat() const { return format == gfx::TextureFormat::RGBA16F || format == gfx::TextureFormat::RGBA32F; }
     bool isCompressed() const {
         return format == gfx::TextureFormat::BC1 || format == gfx::TextureFormat::BC3 ||
-               format == gfx::TextureFormat::BC5 || format == gfx::TextureFormat::BC7;
+               format == gfx::TextureFormat::BC5 || format == gfx::TextureFormat::BC6H ||
+               format == gfx::TextureFormat::BC6HU || format == gfx::TextureFormat::BC7;
     }
 };
 

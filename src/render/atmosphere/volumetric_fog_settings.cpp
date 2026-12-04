@@ -30,6 +30,12 @@ constexpr float kDefaultVBufferDepthExtent = 64.0f;
 constexpr uint32_t kDefaultVBufferMaxLights = 8;
 constexpr float kDefaultVBufferHistoryWeight = 0.85f;
 constexpr float kDefaultVBufferBudgetMB = 64.0f;
+constexpr float kDefaultCloudCoverage = 0.55f;
+constexpr float kDefaultCloudExtinction = 0.08f;
+constexpr float kDefaultCloudBaseHeight = 6.0f;
+constexpr float kDefaultCloudTopHeight = 24.0f;
+constexpr float kDefaultCloudScale = 0.08f;
+constexpr float kDefaultCloudSpeed = 0.5f;
 
 float finiteOr(float value, float fallback) {
     return std::isfinite(value) ? value : fallback;
@@ -175,6 +181,10 @@ bool VolumetricFogSettings::vBufferActive() const {
     return active() && vBuffer;
 }
 
+bool VolumetricFogSettings::cloudsActive() const {
+    return active() && clouds;
+}
+
 uint64_t VolumetricFogSettings::vBufferVoxelCount() const {
     return static_cast<uint64_t>(vBufferWidth) * vBufferHeight * vBufferDepth;
 }
@@ -224,6 +234,18 @@ void sanitizeVolumetricFogSettings(VolumetricFogSettings& settings) {
     settings.vBufferHistoryWeight = std::clamp(
         finiteOr(settings.vBufferHistoryWeight, kDefaultVBufferHistoryWeight), 0.0f, 0.95f);
     settings.vBufferBudgetMB = std::clamp(finiteOr(settings.vBufferBudgetMB, kDefaultVBufferBudgetMB), 8.0f, 256.0f);
+    settings.cloudCoverage = std::clamp(finiteOr(settings.cloudCoverage, kDefaultCloudCoverage), 0.0f, 1.0f);
+    settings.cloudExtinction =
+        std::clamp(finiteOr(settings.cloudExtinction, kDefaultCloudExtinction), 0.0f, 8.0f);
+    settings.cloudBaseHeight =
+        std::clamp(finiteOr(settings.cloudBaseHeight, kDefaultCloudBaseHeight), -10000.0f, 10000.0f);
+    settings.cloudTopHeight = std::clamp(finiteOr(settings.cloudTopHeight, kDefaultCloudTopHeight),
+                                         settings.cloudBaseHeight + 0.01f, 20000.0f);
+    settings.cloudScale = std::clamp(finiteOr(settings.cloudScale, kDefaultCloudScale), 0.001f, 10.0f);
+    settings.cloudSpeed = std::clamp(finiteOr(settings.cloudSpeed, kDefaultCloudSpeed), -100.0f, 100.0f);
+    settings.cloudColor = Vec3(std::clamp(finiteOr(settings.cloudColor.x, 1.0f), 0.0f, 4.0f),
+                               std::clamp(finiteOr(settings.cloudColor.y, 1.0f), 0.0f, 4.0f),
+                               std::clamp(finiteOr(settings.cloudColor.z, 1.0f), 0.0f, 4.0f));
 }
 
 bool parseVolumetricFogSettings(std::string_view json, VolumetricFogSettings& settings, std::string& error) {
@@ -270,7 +292,17 @@ bool parseVolumetricFogSettings(std::string_view json, VolumetricFogSettings& se
         !readFloat(root, "vBufferHistoryWeight", settings.vBufferHistoryWeight, error) ||
         !readBool(root, "vBufferMultipleScattering", settings.vBufferMultipleScattering, error) ||
         !readBool(root, "vBufferFallbackScreenSpace", settings.vBufferFallbackScreenSpace, error) ||
-        !readFloat(root, "vBufferBudgetMB", settings.vBufferBudgetMB, error)) {
+        !readFloat(root, "vBufferBudgetMB", settings.vBufferBudgetMB, error) ||
+        !readBool(root, "clouds", settings.clouds, error) ||
+        !readFloat(root, "cloudCoverage", settings.cloudCoverage, error) ||
+        !readFloat(root, "cloudExtinction", settings.cloudExtinction, error) ||
+        !readFloat(root, "cloudBaseHeight", settings.cloudBaseHeight, error) ||
+        !readFloat(root, "cloudTopHeight", settings.cloudTopHeight, error) ||
+        !readFloat(root, "cloudScale", settings.cloudScale, error) ||
+        !readFloat(root, "cloudSpeed", settings.cloudSpeed, error) ||
+        !readVec3(root, "cloudColor", settings.cloudColor, error) ||
+        !readBool(root, "areaLights", settings.areaLights, error) ||
+        !readBool(root, "vfxFog", settings.vfxFog, error)) {
         return false;
     }
 

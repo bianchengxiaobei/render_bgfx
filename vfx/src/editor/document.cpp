@@ -1,6 +1,7 @@
 #include "vfx/editor.h"
 
 #include "core/block_catalog.h"
+#include "vfx/attribute_layout.h"
 
 #include <nlohmann/json.hpp>
 
@@ -1926,6 +1927,8 @@ bool Document::setOutputUVMode(std::uint32_t system, std::uint32_t output, UVMod
         modeName = "scaleAndBias";
     } else if (mode == UVMode::Flipbook) {
         modeName = "flipbook";
+    } else if (mode == UVMode::FlipbookMotionBlend) {
+        modeName = "flipbookMotionBlend";
     }
     return m_impl->mutate(
         [&](Json& root) {
@@ -1940,6 +1943,8 @@ bool Document::setOutputUVMode(std::uint32_t system, std::uint32_t output, UVMod
             outputValue->erase("uvBias");
             outputValue->erase("flipbookSize");
             outputValue->erase("flipbookBlend");
+            outputValue->erase("motionVectorMap");
+            outputValue->erase("motionVectorScale");
             return true;
         },
         outputKey("output.uvMode", system, output));
@@ -2005,6 +2010,142 @@ bool Document::setOutputUVBias(std::uint32_t system, std::uint32_t output, Vec2 
         outputKey("output.uvBias", system, output));
 }
 
+bool Document::setOutputUVScaleProperty(std::uint32_t system, std::uint32_t output,
+                                        std::string_view property) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    const OutputDesc& current = m_impl->graph->systems[system].outputs[output];
+    if (current.uvMode != UVMode::ScaleAndBias) {
+        m_impl->setEditError(outputKey("output.uvScale", system, output),
+                             "requires uvMode 'scaleAndBias'");
+        return false;
+    }
+    if (current.uvScaleExpression.kind != Value::Kind::Invalid) {
+        m_impl->setEditError(outputKey("output.uvScale", system, output),
+                             "cannot replace an expression");
+        return false;
+    }
+    const Property* description = property.empty()
+                                      ? nullptr
+                                      : findGraphProperty(*m_impl->graph, property);
+    if (!property.empty() &&
+        (description == nullptr || description->type != PropertyType::Vector2)) {
+        m_impl->setEditError(outputKey("output.uvScale", system, output),
+                             "property must be a vector2");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (property.empty()) {
+                (*outputValue)["uvScale"] = Json::array({current.uvScale.x, current.uvScale.y});
+            } else {
+                (*outputValue)["uvScale"] = std::string(property);
+            }
+            return true;
+        },
+        outputKey("output.uvScale", system, output));
+}
+
+bool Document::setOutputUVBiasProperty(std::uint32_t system, std::uint32_t output,
+                                       std::string_view property) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    const OutputDesc& current = m_impl->graph->systems[system].outputs[output];
+    if (current.uvMode != UVMode::ScaleAndBias) {
+        m_impl->setEditError(outputKey("output.uvBias", system, output),
+                             "requires uvMode 'scaleAndBias'");
+        return false;
+    }
+    if (current.uvBiasExpression.kind != Value::Kind::Invalid) {
+        m_impl->setEditError(outputKey("output.uvBias", system, output),
+                             "cannot replace an expression");
+        return false;
+    }
+    const Property* description = property.empty()
+                                      ? nullptr
+                                      : findGraphProperty(*m_impl->graph, property);
+    if (!property.empty() &&
+        (description == nullptr || description->type != PropertyType::Vector2)) {
+        m_impl->setEditError(outputKey("output.uvBias", system, output),
+                             "property must be a vector2");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (property.empty()) {
+                (*outputValue)["uvBias"] = Json::array({current.uvBias.x, current.uvBias.y});
+            } else {
+                (*outputValue)["uvBias"] = std::string(property);
+            }
+            return true;
+        },
+        outputKey("output.uvBias", system, output));
+}
+
+bool Document::setOutputFlipbookSizeProperty(std::uint32_t system, std::uint32_t output,
+                                             std::string_view property) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    const OutputDesc& current = m_impl->graph->systems[system].outputs[output];
+    if (current.uvMode != UVMode::Flipbook) {
+        m_impl->setEditError(outputKey("output.flipbookSize", system, output),
+                             "requires uvMode 'flipbook'");
+        return false;
+    }
+    if (current.flipbookSizeExpression.kind != Value::Kind::Invalid) {
+        m_impl->setEditError(outputKey("output.flipbookSize", system, output),
+                             "cannot replace an expression");
+        return false;
+    }
+    const Property* description = property.empty()
+                                      ? nullptr
+                                      : findGraphProperty(*m_impl->graph, property);
+    if (!property.empty() &&
+        (description == nullptr || description->type != PropertyType::Vector2)) {
+        m_impl->setEditError(outputKey("output.flipbookSize", system, output),
+                             "property must be a vector2");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (property.empty()) {
+                (*outputValue)["flipbookSize"] =
+                    Json::array({current.flipbookSize.x, current.flipbookSize.y});
+            } else {
+                (*outputValue)["flipbookSize"] = std::string(property);
+            }
+            return true;
+        },
+        outputKey("output.flipbookSize", system, output));
+}
+
 bool Document::setOutputFlipbookSize(std::uint32_t system, std::uint32_t output, Vec2 size) {
     if (system >= m_impl->graph->systems.size() ||
         output >= m_impl->graph->systems[system].outputs.size()) {
@@ -2064,6 +2205,306 @@ bool Document::setOutputFlipbookBlend(std::uint32_t system, std::uint32_t output
             return true;
         },
         outputKey("output.flipbookBlend", system, output));
+}
+
+bool Document::setOutputMotionVectorMap(std::uint32_t system, std::uint32_t output,
+                                        std::string_view property) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].uvMode !=
+        UVMode::FlipbookMotionBlend) {
+        m_impl->setEditError(outputKey("output.motionVectorMap", system, output),
+                             "requires uvMode 'flipbookMotionBlend'");
+        return false;
+    }
+    const Property* description = property.empty()
+                                      ? nullptr
+                                      : findGraphProperty(*m_impl->graph, property);
+    if (!property.empty() &&
+        (description == nullptr || description->type != PropertyType::Texture)) {
+        m_impl->setEditError(outputKey("output.motionVectorMap", system, output),
+                             "property must be a texture");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (property.empty()) {
+                outputValue->erase("motionVectorMap");
+            } else {
+                (*outputValue)["motionVectorMap"] = std::string(property);
+            }
+            return true;
+        },
+        outputKey("output.motionVectorMap", system, output));
+}
+
+bool Document::setOutputMotionVectorScale(std::uint32_t system, std::uint32_t output,
+                                          float scale) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].uvMode !=
+        UVMode::FlipbookMotionBlend) {
+        m_impl->setEditError(outputKey("output.motionVectorScale", system, output),
+                             "requires uvMode 'flipbookMotionBlend'");
+        return false;
+    }
+    if (!std::isfinite(scale)) {
+        m_impl->setEditError(outputKey("output.motionVectorScale", system, output),
+                             "must be a finite number");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["motionVectorScale"] = scale;
+            return true;
+        },
+        outputKey("output.motionVectorScale", system, output));
+}
+
+bool Document::setOutputMotionVectorScaleProperty(std::uint32_t system, std::uint32_t output,
+                                                  std::string_view property) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    const OutputDesc& current = m_impl->graph->systems[system].outputs[output];
+    if (current.uvMode != UVMode::FlipbookMotionBlend) {
+        m_impl->setEditError(outputKey("output.motionVectorScale", system, output),
+                             "requires uvMode 'flipbookMotionBlend'");
+        return false;
+    }
+    const Property* description = property.empty()
+                                      ? nullptr
+                                      : findGraphProperty(*m_impl->graph, property);
+    if (!property.empty() &&
+        (description == nullptr || description->type != PropertyType::Float)) {
+        m_impl->setEditError(outputKey("output.motionVectorScale", system, output),
+                             "property must be a float");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (property.empty()) {
+                (*outputValue)["motionVectorScale"] = current.motionVectorScale;
+            } else {
+                (*outputValue)["motionVectorScale"] = std::string(property);
+            }
+            return true;
+        },
+        outputKey("output.motionVectorScale", system, output));
+}
+
+bool Document::setOutputRibbonTiling(std::uint32_t system, std::uint32_t output,
+                                     RibbonTilingMode mode) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    const OutputDesc& current = m_impl->graph->systems[system].outputs[output];
+    if (current.type != OutputType::Ribbon) {
+        m_impl->setEditError(outputKey("output.tilingMode", system, output),
+                             "requires type 'ribbon'");
+        return false;
+    }
+    if (current.ribbonTiling == mode) {
+        return true;
+    }
+    const char* modeName = "stretch";
+    if (mode == RibbonTilingMode::RepeatPerSegment) {
+        modeName = "repeatPerSegment";
+    } else if (mode == RibbonTilingMode::Custom) {
+        modeName = "custom";
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["tilingMode"] = modeName;
+            if (mode != RibbonTilingMode::Custom) {
+                outputValue->erase("texCoord");
+            }
+            return true;
+        },
+        outputKey("output.tilingMode", system, output));
+}
+
+bool Document::setOutputRibbonSwapUV(std::uint32_t system, std::uint32_t output, bool enabled) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].type != OutputType::Ribbon) {
+        m_impl->setEditError(outputKey("output.swapUV", system, output),
+                             "requires type 'ribbon'");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (enabled) {
+                (*outputValue)["swapUV"] = true;
+            } else {
+                outputValue->erase("swapUV");
+            }
+            return true;
+        },
+        outputKey("output.swapUV", system, output));
+}
+
+bool Document::setOutputRibbonSegments(std::uint32_t system, std::uint32_t output,
+                                       std::uint32_t segments) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (m_impl->graph->systems[system].outputs[output].type != OutputType::Ribbon) {
+        m_impl->setEditError(outputKey("output.segments", system, output),
+                             "requires type 'ribbon'");
+        return false;
+    }
+    if (segments < 2u || segments > kRibbonMaxSegments) {
+        m_impl->setEditError(outputKey("output.segments", system, output),
+                             "must be in [2, " + std::to_string(kRibbonMaxSegments) + "]");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["segments"] = segments;
+            return true;
+        },
+        outputKey("output.segments", system, output));
+}
+
+bool Document::setOutputRibbonTexCoord(std::uint32_t system, std::uint32_t output,
+                                       float texCoord) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    const OutputDesc& current = m_impl->graph->systems[system].outputs[output];
+    if (current.type != OutputType::Ribbon) {
+        m_impl->setEditError(outputKey("output.texCoord", system, output),
+                             "requires type 'ribbon'");
+        return false;
+    }
+    if (current.ribbonTiling != RibbonTilingMode::Custom) {
+        m_impl->setEditError(outputKey("output.texCoord", system, output),
+                             "requires tilingMode 'custom'");
+        return false;
+    }
+    if (!current.ribbonTexCoordProperty.empty() ||
+        current.ribbonTexCoordExpression.kind != Value::Kind::Invalid) {
+        m_impl->setEditError(outputKey("output.texCoord", system, output),
+                             "cannot edit a property or expression as a constant");
+        return false;
+    }
+    if (!std::isfinite(texCoord)) {
+        m_impl->setEditError(outputKey("output.texCoord", system, output),
+                             "must be a finite number");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["texCoord"] = texCoord;
+            return true;
+        },
+        outputKey("output.texCoord", system, output));
+}
+
+bool Document::setOutputRibbonTexCoordProperty(std::uint32_t system, std::uint32_t output,
+                                               std::string_view property) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    const OutputDesc& current = m_impl->graph->systems[system].outputs[output];
+    if (current.type != OutputType::Ribbon ||
+        current.ribbonTiling != RibbonTilingMode::Custom) {
+        m_impl->setEditError(outputKey("output.texCoord", system, output),
+                             "requires ribbon tilingMode 'custom'");
+        return false;
+    }
+    if (current.ribbonTexCoordExpression.kind != Value::Kind::Invalid) {
+        m_impl->setEditError(outputKey("output.texCoord", system, output),
+                             "cannot replace an expression");
+        return false;
+    }
+    const Property* description = property.empty()
+                                      ? nullptr
+                                      : findGraphProperty(*m_impl->graph, property);
+    if (!property.empty() &&
+        (description == nullptr || description->type != PropertyType::Float)) {
+        m_impl->setEditError(outputKey("output.texCoord", system, output),
+                             "property must be a float");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (property.empty()) {
+                (*outputValue)["texCoord"] = current.ribbonTexCoord;
+            } else {
+                (*outputValue)["texCoord"] = std::string(property);
+            }
+            return true;
+        },
+        outputKey("output.texCoord", system, output));
 }
 
 bool Document::setFlipbookClampBlending(std::uint32_t system, bool enabled) {
@@ -2601,6 +3042,45 @@ bool Document::setPropertyTexture(std::string_view property, std::string_view pa
         propertyKey("property.texture", property));
 }
 
+bool Document::setPropertyCurveWrapMode(std::string_view property, bool preWrap, CurveWrapMode mode) {
+    const Property* description = findGraphProperty(*m_impl->graph, property);
+    if (description == nullptr || description->type != PropertyType::Curve) {
+        m_impl->setEditError("properties", "property '" + std::string(property) + "' is not a curve");
+        return false;
+    }
+    const char* modeName = nullptr;
+    switch (mode) {
+    case CurveWrapMode::Default:
+        modeName = "default";
+        break;
+    case CurveWrapMode::Once:
+        modeName = "once";
+        break;
+    case CurveWrapMode::Loop:
+        modeName = "loop";
+        break;
+    case CurveWrapMode::PingPong:
+        modeName = "pingPong";
+        break;
+    case CurveWrapMode::Clamp:
+        modeName = "clamp";
+        break;
+    default:
+        m_impl->setEditError("properties", "unknown curve wrap mode");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* propertyValue = findProperty(root, property);
+            if (propertyValue == nullptr) {
+                m_impl->setEditError("properties", "property '" + std::string(property) + "' was not found");
+                return false;
+            }
+            (*propertyValue)[preWrap ? "preWrapMode" : "postWrapMode"] = modeName;
+            return true;
+        },
+        propertyKey("property.curve.wrap", property, preWrap ? 0 : 1));
+}
 bool Document::setPropertyCurveKey(std::string_view property, std::uint32_t key, float time, float value) {
     const Property* description = findGraphProperty(*m_impl->graph, property);
     if (description == nullptr || description->type != PropertyType::Curve) {

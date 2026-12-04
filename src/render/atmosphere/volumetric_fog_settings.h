@@ -51,8 +51,20 @@ struct VolumetricFogSettings {
     bool vBufferFallbackScreenSpace = true;
     float vBufferBudgetMB = 64.0f;
 
+    bool clouds = false;
+    float cloudCoverage = 0.55f;
+    float cloudExtinction = 0.08f;
+    float cloudBaseHeight = 6.0f;
+    float cloudTopHeight = 24.0f;
+    float cloudScale = 0.08f;
+    float cloudSpeed = 0.5f;
+    Vec3 cloudColor{1.0f, 1.0f, 1.0f};
+    bool areaLights = false;
+    bool vfxFog = false;
+
     bool active() const;
     bool vBufferActive() const;
+    bool cloudsActive() const;
     float scaleHeight() const;
     float extinction() const;
     Vec3 scattering() const;

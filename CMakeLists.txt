@@ -195,7 +195,8 @@ add_library(hbg_app STATIC
     src/app/sg_jpeg.cpp
     src/app/sg_spike.cpp
     shadergraph/spike/sgb.cpp
-    src/render/atmosphere/fog_voxelization.cpp
+src/render/atmosphere/fog_voxelization.cpp
+    src/render/atmosphere/pbr_atmosphere.cpp
     src/render/atmosphere/volumetric_fog_settings.cpp
     src/render/camera/dynamic_resolution.cpp
     src/render/camera/resolution_group.cpp

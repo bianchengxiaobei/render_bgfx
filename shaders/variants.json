@@ -341,6 +341,9 @@
       "skinning": {
         "compute": "build/dxbc/skinning.cs.bin"
       },
+      "deformBounds": {
+        "compute": "build/dxbc/deform_bounds.cs.bin"
+      },
       "shadowMoments": {
         "compute": "build/dxbc/shadow_moments.cs.bin"
       },
@@ -1328,6 +1331,9 @@
       },
       "skinning": {
         "compute": "build/spirv/skinning.cs.bin"
+      },
+      "deformBounds": {
+        "compute": "build/spirv/deform_bounds.cs.bin"
       },
       "shadowMoments": {
         "compute": "build/spirv/shadow_moments.cs.bin"
@@ -8260,6 +8266,16 @@
       "optimization": 3
     },
     {
+      "source": "shaders/passes/deform_bounds.cs.sc",
+      "output": "build/dxbc/deform_bounds.cs.bin",
+      "stage": "compute",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
       "source": "shaders/passes/shadow_moments.cs.sc",
       "output": "build/dxbc/shadow_moments.cs.bin",
       "stage": "compute",
@@ -14877,6 +14893,16 @@
     {
       "source": "shaders/passes/skinning.cs.sc",
       "output": "build/spirv/skinning.cs.bin",
+      "stage": "compute",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/deform_bounds.cs.sc",
+      "output": "build/spirv/deform_bounds.cs.bin",
       "stage": "compute",
       "backend": "spirv",
       "defines": [],

@@ -151,8 +151,8 @@ ctest --test-dir build/vs2022 -C Debug --output-on-failure -R "sg_compiler"
 ### 10.4 Known limits
 
 - Vertex：Position block 已生成 `surface.positionOS` 并驱动顶点位移；法线/切线 block 位移和 varying 裁剪尚未生成，留到 SG-3/SG-6。
-- `CompileOptions.subgraphs` 已接入 SG-1 `expandSubgraphs`；`sgbake` CLI 尚未自动加载 `.ssubgraph.json`，当前 fixture 使用直通节点。
-- `Custom Function` v1 支持字符串函数体、`.hlsl`/`.cginc`/`.cg` include 与 Texture2D/2DArray/3D/Cubemap 输入（映射为 sampler 参数）；SamplerState 输入/输出、纹理/采样器输出、Unity GUID 源引用和 include 白名单尚未实现。
+- `CompileOptions.subgraphs` 已接入 SG-1 `expandSubgraphs`；`sgbake` 支持 `--subgraph <file|dir>`（可重复）并从输入/check 目录递归自动加载 `.ssubgraph.json`，按 `graph.name` 注入，重名/非子图/坏文件报错；当前 fixture 仍保留直通节点以覆盖未提供库时的行为。
+- `Custom Function` v1 支持字符串函数体、`.hlsl`/`.cginc`/`.cg` include 与 Texture2D/2DArray/3D/Cubemap 输入（映射为 sampler 参数）；SamplerState 输入/输出、纹理/采样器输出与 Unity GUID 源引用尚未实现；include 白名单已实现（`shaders/` canonical，拒绝绝对路径/`..`/逃逸/缺失文件）。
 - `Dropdown` v1 使用 Graph 级 `dropdowns` 的活动 `value` 选择输入；Unity 子图按实例选择 entry 的 `if` 链和主图禁用语义尚未实现。
 - shaderc 编译当前串行；缓存 key 暂未包含 shaderc 版本字符串。
 - `sgbake` 不写 `manifest.json`；目录发现暂由运行时扫描，SG-3 再生成 manifest。

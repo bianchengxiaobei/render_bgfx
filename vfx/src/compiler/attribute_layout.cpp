@@ -104,7 +104,8 @@ std::string storeExpression(const AttributeLayoutEntry& entry, std::uint32_t bas
 bool graphUsesFlipbook(const Graph& graph) {
     for (const SystemDesc& system : graph.systems) {
         for (const OutputDesc& output : system.outputs) {
-            if (output.uvMode == UVMode::Flipbook) {
+            if (output.uvMode == UVMode::Flipbook ||
+                output.uvMode == UVMode::FlipbookMotionBlend) {
                 return true;
             }
         }
@@ -115,7 +116,8 @@ bool graphUsesFlipbook(const Graph& graph) {
 bool graphUsesFlipbookBlend(const Graph& graph) {
     for (const SystemDesc& system : graph.systems) {
         for (const OutputDesc& output : system.outputs) {
-            if (output.uvMode == UVMode::Flipbook && output.flipbookBlend) {
+            if ((output.uvMode == UVMode::Flipbook && output.flipbookBlend) ||
+                output.uvMode == UVMode::FlipbookMotionBlend) {
                 return true;
             }
         }

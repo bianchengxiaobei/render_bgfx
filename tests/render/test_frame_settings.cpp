@@ -1,4 +1,5 @@
 #include "render/pipeline/frame_settings.h"
+#include "render/scene/render_scene.h"
 #include "render/lighting/gpu_light_data.h"
 #include "render/pipeline/pipeline_settings.h"
 
@@ -366,6 +367,117 @@ TEST_CASE("FrameSettings JSON parses partial fields and round-trips") {
     CHECK(roundTrip == settings);
 
     CHECK_FALSE(parseFrameSettings(R"({"fields":{"NotAField":true}})", settings, error));
+    CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("FrameSettings override parser marks only authored fields") {
+    FrameSettings settings;
+    FrameSettingsOverrideMask mask;
+    std::string error;
+    REQUIRE(parseFrameSettingsOverride(
+        R"({"litShaderMode":"forward","lodBias":0.75,"fields":{"SSAO":false,"Volumetrics":true}})", settings,
+        mask, error));
+    CHECK(mask.isOverridden(FrameSettingsField::LitShaderMode));
+    CHECK(mask.isOverridden(FrameSettingsField::LODBias));
+    CHECK(mask.isOverridden(FrameSettingsField::SSAO));
+    CHECK(mask.isOverridden(FrameSettingsField::Volumetrics));
+    CHECK_FALSE(mask.isOverridden(FrameSettingsField::SSR));
+    CHECK(settings.litShaderMode() == LitShaderMode::Forward);
+    CHECK(settings.lodBias == 0.75f);
+    CHECK_FALSE(settings.isEnabled(FrameSettingsField::SSAO));
+    CHECK(settings.isEnabled(FrameSettingsField::Volumetrics));
+    CHECK(settings.isEnabled(FrameSettingsField::ShadowMaps));
+
+    CHECK_FALSE(parseFrameSettingsOverride(R"({"fields":{"NotAField":true}})", settings, mask, error));
+    CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("FrameSettings aggregation keeps default camera sanitized and final columns") {
+    PipelineSettings pipeline = PipelineSettings::defaults();
+    pipeline.supportSSR = false;
+
+    FrameSettings defaults = FrameSettings::defaults(FrameSettingsRenderType::Camera);
+    defaults.setEnabled(FrameSettingsField::SSAO, true);
+    defaults.setEnabled(FrameSettingsField::SSR, false);
+
+    FrameSettings camera;
+    FrameSettingsOverrideMask mask;
+    std::string error;
+    REQUIRE(parseFrameSettingsOverride(
+        R"({"litShaderMode":"forward","fields":{"SSAO":false,"SSR":true,"Volumetrics":true}})", camera, mask,
+        error));
+
+    FrameSettingsHistory history;
+    resolveFrameSettings(history, defaults, camera, mask, true, pipeline);
+    CHECK(history.defaultSettings == defaults);
+    CHECK_FALSE(history.cameraSettings.isEnabled(FrameSettingsField::SSAO));
+    CHECK(history.cameraSettings.isEnabled(FrameSettingsField::SSR));
+    CHECK(history.cameraSettings.litShaderMode() == LitShaderMode::Forward);
+    CHECK_FALSE(history.sanitizedSettings.isEnabled(FrameSettingsField::SSR));
+    CHECK_FALSE(history.finalSettings.isEnabled(FrameSettingsField::SSR));
+    CHECK(history.hasCameraOverride);
+    CHECK(history.cameraMask == mask);
+    CHECK(history.finalSettings.isEnabled(FrameSettingsField::OpaqueObjects));
+
+    FrameSettings noOverrideHistorySettings = defaults;
+    FrameSettingsHistory withoutOverride;
+    resolveFrameSettings(withoutOverride, defaults, FrameSettings{}, FrameSettingsOverrideMask{}, false, pipeline);
+    CHECK(withoutOverride.cameraSettings == noOverrideHistorySettings);
+    CHECK_FALSE(withoutOverride.hasCameraOverride);
+}
+
+TEST_CASE("FrameSettings document parses camera overrides by index and name") {
+    const std::string text = R"({
+        "fields":{"SSAO":false},
+        "cameras":[
+            {"index":1,"frameSettings":{"fields":{"SSAO":true,"SSR":false},"litShaderMode":"forward"}},
+            {"name":"Right","frameSettings":{"fields":{"Postprocess":false}}}
+        ]
+    })";
+    FrameSettingsDocument document;
+    std::string error;
+    REQUIRE(parseFrameSettingsDocument(text, document, error));
+    CHECK_FALSE(document.defaults.isEnabled(FrameSettingsField::SSAO));
+    REQUIRE(document.cameras.size() == 2);
+    CHECK(document.cameras[0].hasIndex);
+    CHECK(document.cameras[0].index == 1);
+    CHECK(document.cameras[0].mask.isOverridden(FrameSettingsField::SSAO));
+    CHECK(document.cameras[0].mask.isOverridden(FrameSettingsField::SSR));
+    CHECK(document.cameras[0].settings.isEnabled(FrameSettingsField::SSAO));
+    CHECK_FALSE(document.cameras[0].settings.isEnabled(FrameSettingsField::SSR));
+    CHECK(document.cameras[0].settings.litShaderMode() == LitShaderMode::Forward);
+    CHECK(document.cameras[1].name == "Right");
+    CHECK_FALSE(document.cameras[1].hasIndex);
+    CHECK(document.cameras[1].mask.isOverridden(FrameSettingsField::Postprocess));
+    CHECK_FALSE(document.cameras[1].settings.isEnabled(FrameSettingsField::Postprocess));
+
+    CHECK_FALSE(parseFrameSettingsDocument(R"({"cameras":[{"frameSettings":{}}]})", document, error));
+    CHECK_FALSE(parseFrameSettingsDocument(R"({"cameras":[{"index":0}]})", document, error));
+    CHECK_FALSE(parseFrameSettingsDocument(R"({"fields":{"NotAField":true}})", document, error));
+}
+
+TEST_CASE("camera frame settings document overrides match by index and name") {
+    std::vector<render::Camera> cameras(2);
+    cameras[0].name = "Left";
+    cameras[1].name = "Right";
+
+    render::FrameSettingsDocument document;
+    std::string error;
+    REQUIRE(render::parseFrameSettingsDocument(
+        R"({"cameras":[{"index":1,"frameSettings":{"fields":{"SSAO":false}}},{"name":"Left","frameSettings":{"fields":{"SSR":true}}}]})",
+        document, error));
+    REQUIRE(render::applyCameraFrameSettingsOverrides(cameras, document.cameras, &error));
+    CHECK(cameras[0].hasCustomFrameSettings);
+    CHECK(cameras[0].frameSettingsMask.isOverridden(render::FrameSettingsField::SSR));
+    CHECK(cameras[0].frameSettings.isEnabled(render::FrameSettingsField::SSR));
+    CHECK(cameras[1].hasCustomFrameSettings);
+    CHECK(cameras[1].frameSettingsMask.isOverridden(render::FrameSettingsField::SSAO));
+    CHECK_FALSE(cameras[1].frameSettings.isEnabled(render::FrameSettingsField::SSAO));
+
+    render::FrameSettingsCameraOverride missing;
+    missing.hasIndex = true;
+    missing.index = 3;
+    CHECK_FALSE(render::applyCameraFrameSettingsOverrides(cameras, {missing}, &error));
     CHECK_FALSE(error.empty());
 }
 

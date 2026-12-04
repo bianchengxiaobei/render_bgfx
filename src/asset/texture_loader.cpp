@@ -59,6 +59,10 @@ gfx::TextureFormat toCompressedFormat(bimg::TextureFormat::Enum format) {
         return gfx::TextureFormat::BC3;
     case bimg::TextureFormat::BC5:
         return gfx::TextureFormat::BC5;
+    case bimg::TextureFormat::BC6H:
+        return gfx::TextureFormat::BC6H;
+    case bimg::TextureFormat::BC6HU:
+        return gfx::TextureFormat::BC6HU;
     case bimg::TextureFormat::BC7:
         return gfx::TextureFormat::BC7;
     default:
@@ -156,16 +160,19 @@ bool loadBasisuKtx2(const void* data, std::size_t size, ImageAsset& image, std::
     }
 
     const basist::basis_tex_format format = transcoder.get_format();
-    if (format != basist::basis_tex_format::cETC1S && format != basist::basis_tex_format::cUASTC4x4) {
-        setError(error, "BasisU: UASTC HDR textures are not supported");
+    const bool uastcHdr = format == basist::basis_tex_format::cUASTC_HDR_4x4;
+    if (format != basist::basis_tex_format::cETC1S && format != basist::basis_tex_format::cUASTC4x4 &&
+        !uastcHdr) {
+        setError(error, "BasisU: unsupported Basis texture format");
         return false;
     }
 
     const bool uastc = format == basist::basis_tex_format::cUASTC4x4;
     const bool hasAlpha = transcoder.get_has_alpha() != 0;
     const basist::transcoder_texture_format target =
-        (uastc || hasAlpha) ? basist::transcoder_texture_format::cTFBC7_RGBA
-                            : basist::transcoder_texture_format::cTFBC1_RGB;
+        uastcHdr ? basist::transcoder_texture_format::cTFBC6H
+                 : ((uastc || hasAlpha) ? basist::transcoder_texture_format::cTFBC7_RGBA
+                                        : basist::transcoder_texture_format::cTFBC1_RGB);
     const uint32_t blockBytes = basist::basis_get_bytes_per_block_or_pixel(target);
     if (!basist::basis_is_format_supported(target, format)) {
         setError(error, "BasisU: target BC format is not supported by the transcoder");
@@ -238,8 +245,10 @@ bool loadBasisuKtx2(const void* data, std::size_t size, ImageAsset& image, std::
     image.mipCount = static_cast<uint8_t>(levels);
     image.cubeMap = faces == 6;
     image.is3D = false;
-    image.format = target == basist::transcoder_texture_format::cTFBC7_RGBA ? gfx::TextureFormat::BC7
-                                                                           : gfx::TextureFormat::BC1;
+    image.format = uastcHdr ? gfx::TextureFormat::BC6HU
+                            : (target == basist::transcoder_texture_format::cTFBC7_RGBA
+                                   ? gfx::TextureFormat::BC7
+                                   : gfx::TextureFormat::BC1);
     image.pixels.assign(totalSize, 0);
 
     for (uint32_t level = 0; level < levels; ++level) {
@@ -599,7 +608,10 @@ gfx::TextureHandle TextureLoader::createTexture(gfx::ResourceManager& resources,
     desc.is3D = image.is3D;
     desc.data = image.pixels.data();
     desc.dataSize = static_cast<uint32_t>(image.pixels.size());
-    desc.flags = samplerFlags(sampler) | (srgb ? BGFX_TEXTURE_SRGB : 0);
+    const bool srgbCapable = image.format == gfx::TextureFormat::RGBA8 || image.format == gfx::TextureFormat::BGRA8 ||
+                             image.format == gfx::TextureFormat::BC1 || image.format == gfx::TextureFormat::BC3 ||
+                             image.format == gfx::TextureFormat::BC7;
+    desc.flags = samplerFlags(sampler) | (srgb && srgbCapable ? BGFX_TEXTURE_SRGB : 0);
     desc.name = name.empty() ? image.name : name;
     return resources.createTexture(desc);
 }

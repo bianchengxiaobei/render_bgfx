@@ -678,7 +678,8 @@ struct FlipbookDimensions {
 
 bool flipbookDimensionsExpression(const SystemDesc& system, FlipbookDimensions& dimensions) {
     for (const OutputDesc& output : system.outputs) {
-        if (output.uvMode != UVMode::Flipbook) {
+        if (output.uvMode != UVMode::Flipbook &&
+            output.uvMode != UVMode::FlipbookMotionBlend) {
             continue;
         }
         if (!output.flipbookSizeProperty.empty()) {
@@ -2991,7 +2992,8 @@ std::string outputPropertyUniformDeclarations(const OutputDesc& output) {
     if (output.uvMode == UVMode::ScaleAndBias) {
         add(output.uvScaleProperty);
         add(output.uvBiasProperty);
-    } else if (output.uvMode == UVMode::Flipbook) {
+    } else if (output.uvMode == UVMode::Flipbook ||
+               output.uvMode == UVMode::FlipbookMotionBlend) {
         add(output.flipbookSizeProperty);
     }
     for (const std::string& name : output.expressionProperties) {
@@ -3015,8 +3017,13 @@ std::string uvValue(const Vec2& constant, const std::string& property,
     return "vec2(" + formatFloat(constant.x) + ", " + formatFloat(constant.y) + ")";
 }
 
+bool outputUsesMotionBlend(const OutputDesc& output) noexcept {
+    return output.uvMode == UVMode::FlipbookMotionBlend;
+}
+
 bool outputUsesFlipbookBlend(const OutputDesc& output) noexcept {
-    return output.uvMode == UVMode::Flipbook && output.flipbookBlend;
+    return outputUsesMotionBlend(output) ||
+           (output.uvMode == UVMode::Flipbook && output.flipbookBlend);
 }
 
 std::string outputVaryingDeclarations(const OutputDesc& output) {
@@ -3040,6 +3047,15 @@ std::string outputVaryingNames(const OutputDesc& output) {
 }
 
 std::string textureSampleExpression(const OutputDesc& output) {
+    if (outputUsesMotionBlend(output)) {
+        const std::string blend = "saturate(v_frameBlend)";
+        return "mix(texture2D(s_vfxMain, v_uv + (texture2D(s_vfxMotionMap, v_uv).rg * "
+               "2.0 - 1.0) * (-u_vfxMotionVectorParams.x * " +
+               blend +
+               ")), texture2D(s_vfxMain, v_uv2 + (texture2D(s_vfxMotionMap, v_uv2).rg * "
+               "2.0 - 1.0) * (u_vfxMotionVectorParams.x * (1.0 - " +
+               blend + "))), " + blend + ")";
+    }
     if (outputUsesFlipbookBlend(output)) {
         return "mix(texture2D(s_vfxMain, v_uv), texture2D(s_vfxMain, v_uv2), "
                "saturate(v_frameBlend))";
@@ -3057,7 +3073,8 @@ std::string uvTransformSource(const OutputDesc& output) {
                        output.uvBiasExpressionCode) +
                ";\n";
     }
-    if (output.uvMode == UVMode::Flipbook) {
+    if (output.uvMode == UVMode::Flipbook ||
+        output.uvMode == UVMode::FlipbookMotionBlend) {
         const std::string dims = uvValue(output.flipbookSize, output.flipbookSizeProperty,
                                             output.flipbookSizeExpressionCode);
         if (!outputUsesFlipbookBlend(output)) {
@@ -3583,7 +3600,8 @@ float hbgVfxSoftFade(vec3 worldPos, vec2 fragCoord)
 }
 
 ShaderSource makeOutputFragmentSource(const std::string& name, const OutputDesc& output,
-                                      std::uint32_t textureProperty) {
+                                      std::uint32_t textureProperty,
+                                      std::uint32_t motionVectorProperty) {
     ShaderSource source;
     source.stage = ShaderStage::Fragment;
     source.name = name + ".fs";
@@ -3591,6 +3609,10 @@ ShaderSource makeOutputFragmentSource(const std::string& name, const OutputDesc&
     source.bindings = {
         {BindingKind::Texture, 0, Access::Read, textureProperty},
     };
+    if (outputUsesMotionBlend(output)) {
+        source.bindings.push_back(
+            {BindingKind::Texture, 1, Access::Read, motionVectorProperty});
+    }
     if (output.softParticles) {
         source.bindings.push_back({BindingKind::Texture, 4, Access::Read, kSceneDepthBindingIndex});
     }
@@ -3615,6 +3637,10 @@ void main()
             code += "$input " + outputVaryingNames(output) + "\n\n";
             code += "#include \"bgfx_shader.sh\"\n\n";
             code += "SAMPLER2D(s_vfxMain, 0);\n";
+            if (outputUsesMotionBlend(output)) {
+                code += "SAMPLER2D(s_vfxMotionMap, 1);\n";
+                code += "uniform vec4 u_vfxMotionVectorParams;\n";
+            }
             code += "\nvoid main()\n{\n";
             code += "    const vec4 texel = " + textureSampleExpression(output) + ";\n";
             code += "    gl_FragColor = vec4(v_color.rgb * texel.rgb, v_color.a * texel.a);\n";
@@ -3627,6 +3653,10 @@ void main()
         code += "$input " + outputVaryingNames(output) + "\n\n";
         code += "#include \"common/common.sc\"\n\n";
         code += "SAMPLER2D(s_vfxMain, 0);\n";
+        if (outputUsesMotionBlend(output)) {
+            code += "SAMPLER2D(s_vfxMotionMap, 1);\n";
+            code += "uniform vec4 u_vfxMotionVectorParams;\n";
+        }
         code += softParticleFunction();
         code += "\nvoid main()\n{\n";
         code += "    const vec4 texel = " + textureSampleExpression(output) + ";\n";
@@ -3651,6 +3681,10 @@ void main()
     code += "#include \"lighting/contact_shadow.sc\"\n";
     code += "#include \"lighting/light_loop.sc\"\n\n";
     code += "SAMPLER2D(s_vfxMain, 0);\n";
+    if (outputUsesMotionBlend(output)) {
+        code += "SAMPLER2D(s_vfxMotionMap, 1);\n";
+        code += "uniform vec4 u_vfxMotionVectorParams;\n";
+    }
     if (output.softParticles) {
         code += softParticleFunction();
     }
@@ -4280,6 +4314,31 @@ CompiledAsset generatePrograms(std::unique_ptr<Graph> graph) {
                 }
             }
 
+            std::uint32_t motionVectorProperty = kInvalidIndex;
+            if (!outputDesc.motionVectorMap.empty()) {
+                bool found = false;
+                for (std::size_t propertyIndex = 0; propertyIndex < source.properties.size();
+                     ++propertyIndex) {
+                    const Property& property = source.properties[propertyIndex];
+                    if (property.name != outputDesc.motionVectorMap) {
+                        continue;
+                    }
+                    found = true;
+                    if (property.type != PropertyType::Texture) {
+                        asset.error = outputPath + ".motionVectorMap: property '" +
+                                      property.name + "' is not a texture";
+                        return asset;
+                    }
+                    motionVectorProperty = static_cast<std::uint32_t>(propertyIndex);
+                    break;
+                }
+                if (!found) {
+                    asset.error = outputPath + ".motionVectorMap: unknown property '" +
+                                  outputDesc.motionVectorMap + "'";
+                    return asset;
+                }
+            }
+
             OutputProgram output;
             output.system = &system;
             output.program = nextProgram++;
@@ -4294,11 +4353,22 @@ CompiledAsset generatePrograms(std::unique_ptr<Graph> graph) {
             output.generateMotionVector = outputDesc.generateMotionVector;
             output.ribbonTiling = outputDesc.ribbonTiling;
             output.ribbonSwapUV = outputDesc.ribbonSwapUV;
+            output.ribbonTexCoord = outputDesc.ribbonTexCoord;
+            output.ribbonTexCoordProperty = outputDesc.ribbonTexCoordProperty;
             output.uvMode = outputDesc.uvMode;
-            output.flipbookBlend = outputDesc.flipbookBlend;
-            output.flipbookShadow = outputDesc.uvMode == UVMode::Flipbook;
+            output.uvScale = outputDesc.uvScale;
+            output.uvBias = outputDesc.uvBias;
+            output.uvScaleProperty = outputDesc.uvScaleProperty;
+            output.uvBiasProperty = outputDesc.uvBiasProperty;
+            output.flipbookBlend = outputDesc.flipbookBlend ||
+                                   outputDesc.uvMode == UVMode::FlipbookMotionBlend;
+            output.flipbookShadow = outputDesc.uvMode == UVMode::Flipbook ||
+                                    outputDesc.uvMode == UVMode::FlipbookMotionBlend;
             output.flipbookSize = outputDesc.flipbookSize;
             output.flipbookSizeProperty = outputDesc.flipbookSizeProperty;
+            output.motionVectorScale = outputDesc.motionVectorScale;
+            output.motionVectorScaleProperty = outputDesc.motionVectorScaleProperty;
+            output.motionVectorProperty = motionVectorProperty;
             const AttributeLayoutEntry* texIndex = compiled.layout.find(kTexIndexAttribute);
             output.flipbookTexIndexOffset = texIndex != nullptr ? texIndex->offsetWords : kInvalidIndex;
             output.sortPriority = outputDesc.sortPriority;
@@ -4315,7 +4385,8 @@ CompiledAsset generatePrograms(std::unique_ptr<Graph> graph) {
                                      output.sortOrder != system.sort.order;
             output.vertex = makeOutputVertexSource(
                 compiled, outputDesc, external ? &asset.mesh : nullptr, outputName, reverseSort);
-            output.fragment = makeOutputFragmentSource(outputName, outputDesc, textureProperty);
+            output.fragment = makeOutputFragmentSource(outputName, outputDesc, textureProperty,
+                                                     motionVectorProperty);
             compiled.outputs.push_back(std::move(output));
 
             KernelProgram vertex;

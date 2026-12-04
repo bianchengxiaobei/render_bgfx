@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "vfx/attribute_layout.h"
 #include "vfx/editor.h"
 
 #include <algorithm>
@@ -922,6 +923,164 @@ TEST_CASE("vfx editor edits output UV mode and values") {
     const auto defaultReloaded = vfx::editor::Document::load(asset.path, error);
     REQUIRE_MESSAGE(defaultReloaded != nullptr, error);
     CHECK(defaultReloaded->graph().systems[0].outputs[0].uvMode == vfx::UVMode::Default);
+}
+
+TEST_CASE("vfx editor edits ribbon output UV settings") {
+    const fs::path source =
+        fs::path(VFX_SOURCE_DIR) / "tests" / "assets" / "ribbon_custom_uv.vfx.json";
+    const TempAsset asset("ribbon_output_fields", source);
+    std::string error;
+    const auto document = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    REQUIRE(static_cast<int>(document->graph().systems[0].outputs[0].type) ==
+            static_cast<int>(vfx::OutputType::Ribbon));
+    REQUIRE(static_cast<int>(document->graph().systems[0].outputs[0].ribbonTiling) ==
+            static_cast<int>(vfx::RibbonTilingMode::Custom));
+    CHECK(document->graph().systems[0].outputs[0].ribbonTexCoordProperty == "UOffset");
+    CHECK_FALSE(document->setOutputRibbonTexCoord(0, 0, 0.75f));
+
+    REQUIRE(document->setOutputRibbonTiling(0, 0, vfx::RibbonTilingMode::RepeatPerSegment));
+    CHECK(static_cast<int>(document->graph().systems[0].outputs[0].ribbonTiling) ==
+          static_cast<int>(vfx::RibbonTilingMode::RepeatPerSegment));
+    CHECK(document->graph().systems[0].outputs[0].ribbonTexCoordProperty.empty());
+    CHECK_FALSE(document->setOutputRibbonTexCoord(0, 0, 0.75f));
+
+    REQUIRE(document->setOutputRibbonTiling(0, 0, vfx::RibbonTilingMode::Custom));
+    REQUIRE(document->setOutputRibbonTexCoord(0, 0, 0.75f));
+    REQUIRE(document->setOutputRibbonSwapUV(0, 0, true));
+    REQUIRE(document->setOutputRibbonSegments(0, 0, 5));
+    CHECK(document->graph().systems[0].outputs[0].ribbonTexCoord == doctest::Approx(0.75f));
+    CHECK(document->graph().systems[0].outputs[0].ribbonSwapUV);
+    CHECK(document->graph().systems[0].outputs[0].ribbonSegments == 5u);
+    CHECK_FALSE(document->setOutputRibbonSegments(0, 0, 1));
+    CHECK_FALSE(document->setOutputRibbonSegments(0, 0, vfx::kRibbonMaxSegments + 1u));
+
+    REQUIRE(document->save(error));
+    const auto reloaded = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(reloaded != nullptr, error);
+    const vfx::OutputDesc& output = reloaded->graph().systems[0].outputs[0];
+    CHECK(static_cast<int>(output.ribbonTiling) ==
+          static_cast<int>(vfx::RibbonTilingMode::Custom));
+    CHECK(output.ribbonTexCoord == doctest::Approx(0.75f));
+    CHECK(output.ribbonTexCoordProperty.empty());
+    CHECK(output.ribbonSwapUV);
+    CHECK(output.ribbonSegments == 5u);
+}
+
+TEST_CASE("vfx editor binds output UV properties") {
+    const fs::path scaleSource =
+        fs::path(VFX_SOURCE_DIR) / "tests" / "assets" / "uv_scale_visual.vfx.json";
+    const TempAsset scaleAsset("output_uv_scale_property", scaleSource);
+    std::string error;
+    const auto scaleDocument = vfx::editor::Document::load(scaleAsset.path, error);
+    REQUIRE_MESSAGE(scaleDocument != nullptr, error);
+    REQUIRE(scaleDocument->setOutputUVScaleProperty(0, 0, "UVScale"));
+    REQUIRE(scaleDocument->setOutputUVBiasProperty(0, 0, "UVBias"));
+    CHECK(scaleDocument->graph().systems[0].outputs[0].uvScaleProperty == "UVScale");
+    CHECK(scaleDocument->graph().systems[0].outputs[0].uvBiasProperty == "UVBias");
+    CHECK_FALSE(scaleDocument->setOutputUVScaleProperty(0, 0, "Tint"));
+    REQUIRE(scaleDocument->save(error));
+    const auto scaleReloaded = vfx::editor::Document::load(scaleAsset.path, error);
+    REQUIRE_MESSAGE(scaleReloaded != nullptr, error);
+    CHECK(scaleReloaded->graph().systems[0].outputs[0].uvScaleProperty == "UVScale");
+    CHECK(scaleReloaded->graph().systems[0].outputs[0].uvBiasProperty == "UVBias");
+    REQUIRE(scaleReloaded->setOutputUVScaleProperty(0, 0, ""));
+    REQUIRE(scaleReloaded->setOutputUVBiasProperty(0, 0, ""));
+    CHECK(scaleReloaded->graph().systems[0].outputs[0].uvScaleProperty.empty());
+    CHECK(scaleReloaded->graph().systems[0].outputs[0].uvBiasProperty.empty());
+
+    const fs::path flipbookSource =
+        fs::path(VFX_SOURCE_DIR) / "tests" / "assets" / "flipbook_visual.vfx.json";
+    const TempAsset flipbookAsset("output_flipbook_size_property", flipbookSource);
+    const auto flipbookDocument = vfx::editor::Document::load(flipbookAsset.path, error);
+    REQUIRE_MESSAGE(flipbookDocument != nullptr, error);
+    REQUIRE(flipbookDocument->setOutputFlipbookSizeProperty(0, 0, "Grid"));
+    CHECK(flipbookDocument->graph().systems[0].outputs[0].flipbookSizeProperty == "Grid");
+    CHECK_FALSE(flipbookDocument->setOutputFlipbookSizeProperty(0, 0, "Tint"));
+    REQUIRE(flipbookDocument->save(error));
+    const auto flipbookReloaded = vfx::editor::Document::load(flipbookAsset.path, error);
+    REQUIRE_MESSAGE(flipbookReloaded != nullptr, error);
+    CHECK(flipbookReloaded->graph().systems[0].outputs[0].flipbookSizeProperty == "Grid");
+
+    const fs::path ribbonSource =
+        fs::path(VFX_SOURCE_DIR) / "tests" / "assets" / "ribbon_custom_uv.vfx.json";
+    const TempAsset ribbonAsset("output_ribbon_u_property", ribbonSource);
+    const auto ribbonDocument = vfx::editor::Document::load(ribbonAsset.path, error);
+    REQUIRE_MESSAGE(ribbonDocument != nullptr, error);
+    REQUIRE(ribbonDocument->setOutputRibbonTexCoordProperty(0, 0, ""));
+    CHECK(ribbonDocument->graph().systems[0].outputs[0].ribbonTexCoordProperty.empty());
+    CHECK(ribbonDocument->graph().systems[0].outputs[0].ribbonTexCoord == doctest::Approx(0.0f));
+    REQUIRE(ribbonDocument->setOutputRibbonTexCoordProperty(0, 0, "UOffset"));
+    CHECK(ribbonDocument->graph().systems[0].outputs[0].ribbonTexCoordProperty == "UOffset");
+    CHECK_FALSE(ribbonDocument->setOutputRibbonTexCoordProperty(0, 0, "Tint"));
+}
+
+TEST_CASE("vfx editor edits flipbook motion blend settings") {
+    const fs::path source =
+        fs::path(VFX_SOURCE_DIR) / "tests" / "assets" / "flipbook_motion_visual.vfx.json";
+    const TempAsset asset("output_motion_blend_fields", source);
+    std::string error;
+    const auto document = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    const auto output = [&]() -> const vfx::OutputDesc& {
+        return document->graph().systems[0].outputs[0];
+    };
+    REQUIRE(static_cast<int>(output().uvMode) ==
+            static_cast<int>(vfx::UVMode::FlipbookMotionBlend));
+    CHECK(output().motionVectorMap == "MotionMap");
+    CHECK(output().motionVectorScaleProperty == "MotionScale");
+    CHECK_FALSE(document->setOutputMotionVectorMap(0, 0, "Tint"));
+    CHECK_FALSE(document->setOutputMotionVectorScaleProperty(0, 0, "Grid"));
+
+    REQUIRE(document->setOutputMotionVectorMap(0, 0, "MainTex"));
+    REQUIRE(document->setOutputMotionVectorScaleProperty(0, 0, ""));
+    REQUIRE(document->setOutputMotionVectorScale(0, 0, 0.5f));
+    CHECK(output().motionVectorMap == "MainTex");
+    CHECK(output().motionVectorScaleProperty.empty());
+    CHECK(output().motionVectorScale == doctest::Approx(0.5f));
+
+    REQUIRE(document->save(error));
+    const auto reloaded = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(reloaded != nullptr, error);
+    const vfx::OutputDesc& saved = reloaded->graph().systems[0].outputs[0];
+    CHECK(saved.motionVectorMap == "MainTex");
+    CHECK(saved.motionVectorScaleProperty.empty());
+    CHECK(saved.motionVectorScale == doctest::Approx(0.5f));
+
+    REQUIRE(reloaded->setOutputMotionVectorMap(0, 0, ""));
+    REQUIRE(reloaded->setOutputMotionVectorScaleProperty(0, 0, "MotionScale"));
+    CHECK(reloaded->graph().systems[0].outputs[0].motionVectorMap.empty());
+    CHECK(reloaded->graph().systems[0].outputs[0].motionVectorScaleProperty == "MotionScale");
+}
+
+TEST_CASE("vfx editor edits curve wrap modes") {
+    const TempAsset asset("curve_wrap");
+    std::string error;
+    const auto document = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    REQUIRE(document->addProperty("WrapCurve", vfx::PropertyType::Curve));
+    REQUIRE(document->setPropertyCurveWrapMode("WrapCurve", true, vfx::CurveWrapMode::Loop));
+    REQUIRE(document->setPropertyCurveWrapMode("WrapCurve", false, vfx::CurveWrapMode::PingPong));
+    const auto curve = std::find_if(document->graph().properties.begin(),
+                                    document->graph().properties.end(),
+                                    [](const vfx::Property& property) {
+                                        return property.name == "WrapCurve";
+                                    });
+    REQUIRE(curve != document->graph().properties.end());
+    CHECK(curve->preWrapMode == vfx::CurveWrapMode::Loop);
+    CHECK(curve->postWrapMode == vfx::CurveWrapMode::PingPong);
+
+    REQUIRE(document->save(error));
+    const auto reloaded = vfx::editor::Document::load(asset.path, error);
+    REQUIRE_MESSAGE(reloaded != nullptr, error);
+    const auto reloadedCurve = std::find_if(reloaded->graph().properties.begin(),
+                                            reloaded->graph().properties.end(),
+                                            [](const vfx::Property& property) {
+                                                return property.name == "WrapCurve";
+                                            });
+    REQUIRE(reloadedCurve != reloaded->graph().properties.end());
+    CHECK(reloadedCurve->preWrapMode == vfx::CurveWrapMode::Loop);
+    CHECK(reloadedCurve->postWrapMode == vfx::CurveWrapMode::PingPong);
 }
 
 TEST_CASE("vfx editor edits curve keys with removal and undo") {

@@ -516,9 +516,11 @@ TEST_CASE("SG-6 VirtualTexture layers use global cache indices across stacks") {
 
     const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
     REQUIRE(emitted.ok);
-    CHECK(emitted.source.find(", 0.0, u_sg_vtLayerPageSizes[0], u_sg_vtCacheSize, ") !=
-          std::string::npos);
-    CHECK(emitted.source.find(", 1.0, u_sg_vtLayerPageSizes[1], u_sg_vtCacheSize, ") !=
+    CHECK(emitted.source.find(", 0.0, u_sg_vtLayerStacks[0].x, u_sg_vtLayerPageSizes[0], "
+                               "u_sg_vtCacheSize, ") != std::string::npos);
+    CHECK(emitted.source.find(", 1.0, u_sg_vtLayerStacks[1].x, u_sg_vtLayerPageSizes[1], "
+                               "u_sg_vtCacheSize, ") != std::string::npos);
+    CHECK(emitted.source.find("uniform vec4 u_sg_vtLayerStacks[16];") !=
           std::string::npos);
     CHECK(emitted.source.find(", 0.0, 0.0, gi.screenPos.xy, 0.0, 2.0)") !=
           std::string::npos);

@@ -1,8 +1,13 @@
 #include "bgfx_compute.sh"
 #include "common/common.sc"
+#include "common/fog_density_hook.sc"
 #include "common/fog_local.sc"
+#include "material/normal_buffer.sc"
 
 IMAGE3D_WO(s_fogVBufferOut, rgba16f, 0);
+IMAGE2D_WO(s_fogVBufferSurfaceOut, rgba16f, 1);
+SAMPLER2D(s_depthSource, 5);
+SAMPLER2D(s_normalBuffer, 6);
 
 vec3 hbgFogVBufferWorldPosition(vec2 uv, float rawDepth)
 {
@@ -20,6 +25,25 @@ float hbgFogVBufferSliceDistance(float normalized, float depthExtent, float logD
         return depthExtent * (exp2(4.0 * normalized) - 1.0) / (curve - 1.0);
     }
     return normalized * depthExtent;
+}
+
+vec4 hbgFogVBufferSurface(vec2 uv, float depthExtent)
+{
+    const float rawDepth = texture2DLod(s_depthSource, uv, 0.0).r;
+    if (rawDepth >= 0.999999)
+    {
+        return vec4(depthExtent, vec3(0.0, 0.0, 1.0));
+    }
+
+    const vec3 worldPosition = hbgFogVBufferWorldPosition(uv, rawDepth);
+    const float distance = min(length(worldPosition - u_global_cameraPos.xyz), depthExtent);
+    vec3 normal = vec3(0.0, 0.0, 1.0);
+    const vec4 normalData = texture2DLod(s_normalBuffer, uv, 0.0);
+    if (dot(normalData.xyz, normalData.xyz) > 1.0e-6)
+    {
+        normal = hbgDecodeNormalBuffer(normalData);
+    }
+    return vec4(distance, normal);
 }
 
 NUM_THREADS(8, 8, 4)
@@ -55,5 +79,14 @@ void main()
         extinction += localExtinction;
     }
 
+    const vec4 densityHook = hbgFogDensityHook(worldPosition, distance);
+    scattering += densityHook.rgb;
+    extinction += densityHook.a;
+
     imageStore(s_fogVBufferOut, voxel, vec4(scattering, extinction));
+
+    if (voxel.z == 0)
+    {
+        imageStore(s_fogVBufferSurfaceOut, ivec2(voxel.xy), hbgFogVBufferSurface(uv, depthExtent));
+    }
 }

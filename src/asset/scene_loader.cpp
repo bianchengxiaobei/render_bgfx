@@ -1200,6 +1200,50 @@ bool applyVfxInstance(render::RenderScene& scene, const nlohmann::json& object,
         }
     }
 
+    const auto fog = object.find("fog");
+    if (fog != object.end()) {
+        if (!fog->is_object()) {
+            if (error != nullptr) {
+                *error = "vfx[" + std::to_string(index) + "].fog must be an object";
+            }
+            return false;
+        }
+        render::VfxFogSettings settings;
+        settings.enabled = true;
+        if (!readBool(*fog, "enabled", settings.enabled, error) ||
+            !readVec3(*fog, "albedo", settings.albedo, error) ||
+            !readNumber(*fog, "meanFreePath", settings.meanFreePath, error) ||
+            !readNumber(*fog, "edgeFade", settings.edgeFade, error) ||
+            !readNumber(*fog, "boundsPadding", settings.boundsPadding, error) ||
+            !readNumber(*fog, "distanceFadeStart", settings.distanceFadeStart, error) ||
+            !readNumber(*fog, "distanceFadeEnd", settings.distanceFadeEnd, error)) {
+            return false;
+        }
+        const auto falloff = fog->find("falloff");
+        if (falloff != fog->end()) {
+            if (!falloff->is_string()) {
+                if (error != nullptr) {
+                    *error = "vfx[" + std::to_string(index) + "].fog.falloff must be a string";
+                }
+                return false;
+            }
+            const std::string value = lower(falloff->get<std::string>());
+            if (value == "linear") {
+                settings.falloff = render::LocalFogFalloff::Linear;
+            } else if (value == "exponential") {
+                settings.falloff = render::LocalFogFalloff::Exponential;
+            } else {
+                if (error != nullptr) {
+                    *error = "vfx[" + std::to_string(index) +
+                             "].fog.falloff must be linear or exponential";
+                }
+                return false;
+            }
+        }
+        render::sanitizeVfxFogSettings(settings);
+        instance.fog = settings;
+    }
+
     scene.vfxInstances.push_back(std::move(instance));
     return true;
 }
@@ -2108,9 +2152,46 @@ bool applyGraphMaterialOverrides(Material& material, const nlohmann::json& overr
                     }
                     property.values[index] = value[index].get<float>();
                 }
+            } else if (value.is_object()) {
+                const auto keys = value.find("keys");
+                if (keys == value.end() || !keys->is_array() || keys->empty() ||
+                    keys->size() > 8) {
+                    if (error != nullptr) {
+                        *error = "gradient propertyOverrides require 1-8 keys";
+                    }
+                    return false;
+                }
+                for (const auto& key : *keys) {
+                    if (!key.is_object() || !key.contains("t") || !key.contains("color") ||
+                        !key["t"].is_number() || !key["color"].is_array() ||
+                        key["color"].size() != 4) {
+                        if (error != nullptr) {
+                            *error = "gradient keys require numeric t and color[4]";
+                        }
+                        return false;
+                    }
+                    GraphGradientKey gradientKey;
+                    gradientKey.time = key["t"].get<float>();
+                    if (gradientKey.time < 0.0f || gradientKey.time > 1.0f) {
+                        if (error != nullptr) {
+                            *error = "gradient key t must be in [0, 1]";
+                        }
+                        return false;
+                    }
+                    for (std::size_t component = 0; component < 4; ++component) {
+                        if (!key["color"][component].is_number()) {
+                            if (error != nullptr) {
+                                *error = "gradient key colors must contain numbers";
+                            }
+                            return false;
+                        }
+                        gradientKey.color[component] = key["color"][component].get<float>();
+                    }
+                    property.gradientKeys.push_back(gradientKey);
+                }
             } else {
                 if (error != nullptr) {
-                    *error = "propertyOverrides values must be numbers or arrays";
+                    *error = "propertyOverrides values must be numbers, arrays, or gradient objects";
                 }
                 return false;
             }
@@ -2343,6 +2424,20 @@ bool applySceneWater(render::RenderScene& scene, const std::filesystem::path& ba
             readFloat(*surface, "ripplesOrientation", settings.surfaceRipplesOrientation);
         settings.surfaceCurrentSpeed =
             readFloat(*surface, "currentSpeed", settings.surfaceCurrentSpeed);
+        if (surface->find("largeCurrentSpeed") != surface->end()) {
+            settings.surfaceLargeCurrentSpeedSpecified = true;
+            settings.surfaceLargeCurrentSpeed =
+                readFloat(*surface, "largeCurrentSpeed", settings.surfaceLargeCurrentSpeed);
+        }
+        if (surface->find("ripplesCurrentSpeed") != surface->end()) {
+            settings.surfaceRipplesCurrentSpeedSpecified = true;
+            settings.surfaceRipplesCurrentSpeed =
+                readFloat(*surface, "ripplesCurrentSpeed", settings.surfaceRipplesCurrentSpeed);
+        }
+        settings.surfaceLargeCurrentMapInfluence =
+            readFloat(*surface, "largeCurrentMapInfluence", settings.surfaceLargeCurrentMapInfluence);
+        settings.surfaceRipplesCurrentMapInfluence =
+            readFloat(*surface, "ripplesCurrentMapInfluence", settings.surfaceRipplesCurrentMapInfluence);
         settings.surfaceNormalStrength =
             readFloat(*surface, "normalStrength", settings.surfaceNormalStrength);
         settings.surfaceRefraction = readFloat(*surface, "refraction", settings.surfaceRefraction);
@@ -2371,6 +2466,25 @@ bool applySceneWater(render::RenderScene& scene, const std::filesystem::path& ba
             settings.surfaceRipplesChaos =
                 readFloat(*surface, "ripplesChaos", settings.surfaceRipplesChaos);
         }
+        if (!readBool(*surface, "oceanThreeBand", settings.surfaceOceanThreeBand, error)) {
+            return false;
+        }
+        settings.surfaceLargeBand1Multiplier =
+            readFloat(*surface, "largeBand1Multiplier", settings.surfaceLargeBand1Multiplier);
+        settings.surfaceLargeBand1SizeRatio =
+            readFloat(*surface, "largeBand1SizeRatio", settings.surfaceLargeBand1SizeRatio);
+        settings.surfaceLargeBand0FadeStart =
+            readFloat(*surface, "largeBand0FadeStart", settings.surfaceLargeBand0FadeStart);
+        settings.surfaceLargeBand0FadeDistance =
+            readFloat(*surface, "largeBand0FadeDistance", settings.surfaceLargeBand0FadeDistance);
+        settings.surfaceLargeBand1FadeStart =
+            readFloat(*surface, "largeBand1FadeStart", settings.surfaceLargeBand1FadeStart);
+        settings.surfaceLargeBand1FadeDistance =
+            readFloat(*surface, "largeBand1FadeDistance", settings.surfaceLargeBand1FadeDistance);
+        settings.surfaceRipplesFadeStart =
+            readFloat(*surface, "ripplesFadeStart", settings.surfaceRipplesFadeStart);
+        settings.surfaceRipplesFadeDistance =
+            readFloat(*surface, "ripplesFadeDistance", settings.surfaceRipplesFadeDistance);
         if (!readBool(*surface, "foam", settings.surfaceFoamEnabled, error) ||
             !readVec3(*surface, "foamColor", settings.surfaceFoamColor, error)) {
             return false;
@@ -2383,8 +2497,28 @@ bool applySceneWater(render::RenderScene& scene, const std::filesystem::path& ba
             readFloat(*surface, "foamTextureTiling", settings.surfaceFoamTextureTiling);
         settings.surfaceFoamCurrentInfluence =
             readFloat(*surface, "foamCurrentInfluence", settings.surfaceFoamCurrentInfluence);
+        const auto currentDecal = surface->find("currentDecal");
+        if (currentDecal != surface->end()) {
+            if (!currentDecal->is_object()) {
+                if (error != nullptr) {
+                    *error = "water.surface.currentDecal must be an object";
+                }
+                return false;
+            }
+            settings.surfaceCurrentDecalEnabled = true;
+            if (!readBool(*currentDecal, "enabled", settings.surfaceCurrentDecalEnabled, error) ||
+                !readVec3(*currentDecal, "position", settings.surfaceCurrentDecalPosition, error) ||
+                !readVec3(*currentDecal, "rotation", settings.surfaceCurrentDecalRotation, error) ||
+                !readVec3(*currentDecal, "size", settings.surfaceCurrentDecalSize, error)) {
+                return false;
+            }
+        }
         if (!readVec2(*surface, "currentDirection", settings.surfaceCurrentDirection, error) ||
             !readVec2(*surface, "foamCurrentDirection", settings.surfaceFoamCurrentDirection, error) ||
+            !readVec2(*surface, "largeCurrentRegionExtent", settings.surfaceLargeCurrentRegionExtent, error) ||
+            !readVec2(*surface, "largeCurrentRegionOffset", settings.surfaceLargeCurrentRegionOffset, error) ||
+            !readVec2(*surface, "ripplesCurrentRegionExtent", settings.surfaceRipplesCurrentRegionExtent, error) ||
+            !readVec2(*surface, "ripplesCurrentRegionOffset", settings.surfaceRipplesCurrentRegionOffset, error) ||
             !readVec2(*surface, "waterMaskExtent", settings.surfaceWaterMaskExtent, error) ||
             !readVec2(*surface, "waterMaskOffset", settings.surfaceWaterMaskOffset, error) ||
             !readVec2(*surface, "waterMaskRemap", settings.surfaceWaterMaskRemap, error) ||
@@ -2392,6 +2526,10 @@ bool applySceneWater(render::RenderScene& scene, const std::filesystem::path& ba
             !readVec2(*surface, "simulationFoamMaskOffset", settings.surfaceFoamMaskOffset, error) ||
             !loadSidecarTexture(scene, baseDirectory, *surface, "foamTexture",
                                 settings.surfaceFoamTextureImage, "water surface", error) ||
+            !loadSidecarTexture(scene, baseDirectory, *surface, "largeCurrentMap",
+                                settings.surfaceLargeCurrentMapImage, "water surface", error) ||
+            !loadSidecarTexture(scene, baseDirectory, *surface, "ripplesCurrentMap",
+                                settings.surfaceRipplesCurrentMapImage, "water surface", error) ||
             !loadSidecarTexture(scene, baseDirectory, *surface, "waterMask",
                                 settings.surfaceWaterMaskImage, "water surface", error) ||
             !loadSidecarTexture(scene, baseDirectory, *surface, "simulationFoamMask",
@@ -2419,6 +2557,97 @@ bool applySceneWater(render::RenderScene& scene, const std::filesystem::path& ba
 
     render::sanitizeWaterSettings(settings);
     scene.water = settings;
+    return true;
+}
+
+bool applyCameraFrameSettings(render::RenderScene& scene, const nlohmann::json& cameras,
+                              std::string* error) {
+    if (!cameras.is_array()) {
+        if (error != nullptr) {
+            *error = "cameras must be an array";
+        }
+        return false;
+    }
+
+    std::size_t entryIndex = 0;
+    for (const auto& entry : cameras) {
+        const std::string prefix = "cameras[" + std::to_string(entryIndex) + "]";
+        if (!entry.is_object()) {
+            if (error != nullptr) {
+                *error = prefix + " must be an object";
+            }
+            return false;
+        }
+
+        const auto index = entry.find("index");
+        const auto name = entry.find("name");
+        if (index == entry.end() && name == entry.end()) {
+            if (error != nullptr) {
+                *error = prefix + " must provide index or name";
+            }
+            return false;
+        }
+
+        render::Camera* camera = nullptr;
+        if (index != entry.end()) {
+            if (!index->is_number_integer() || index->get<long long>() < 0 ||
+                index->get<long long>() > static_cast<long long>(scene.cameras.size())) {
+                if (error != nullptr) {
+                    *error = prefix + ".index is out of range";
+                }
+                return false;
+            }
+            const std::size_t cameraIndex = static_cast<std::size_t>(index->get<long long>());
+            if (cameraIndex >= scene.cameras.size()) {
+                if (error != nullptr) {
+                    *error = prefix + ".index is out of range";
+                }
+                return false;
+            }
+            camera = &scene.cameras[cameraIndex];
+        } else {
+            if (!name->is_string()) {
+                if (error != nullptr) {
+                    *error = prefix + ".name must be a string";
+                }
+                return false;
+            }
+            const std::string cameraName = name->get<std::string>();
+            for (render::Camera& candidate : scene.cameras) {
+                if (candidate.name == cameraName) {
+                    camera = &candidate;
+                    break;
+                }
+            }
+            if (camera == nullptr) {
+                if (error != nullptr) {
+                    *error = prefix + ".name not found: '" + cameraName + "'";
+                }
+                return false;
+            }
+        }
+
+        const auto frameSettings = entry.find("frameSettings");
+        if (frameSettings == entry.end() || !frameSettings->is_object()) {
+            if (error != nullptr) {
+                *error = prefix + ".frameSettings must be an object";
+            }
+            return false;
+        }
+        std::string settingsError;
+        render::FrameSettings settings;
+        render::FrameSettingsOverrideMask mask;
+        if (!render::parseFrameSettingsOverride(frameSettings->dump(), settings, mask, settingsError)) {
+            if (error != nullptr) {
+                *error = prefix + ".frameSettings: " + settingsError;
+            }
+            return false;
+        }
+        camera->hasCustomFrameSettings = true;
+        camera->frameSettings = settings;
+        camera->frameSettingsMask = mask;
+        ++entryIndex;
+    }
     return true;
 }
 
@@ -2544,6 +2773,11 @@ bool applySidecar(render::RenderScene& scene, const std::filesystem::path& sidec
             }
             ++index;
         }
+    }
+
+    const auto cameras = root.find("cameras");
+    if (cameras != root.end() && !applyCameraFrameSettings(scene, *cameras, error)) {
+        return false;
     }
 
     const auto localFogVolumes = root.find("localFogVolumes");

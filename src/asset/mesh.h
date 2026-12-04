@@ -76,7 +76,10 @@ struct Mesh {
     bool hasColors = false;
 
     static Bounds computeBounds(const std::vector<MeshVertex>& vertices);
+    Bounds computeMorphedBounds(const std::vector<float>& weights) const;
     Bounds computeSkinnedBounds(const std::vector<Mat4>& jointMatrices) const;
+    Bounds computeSkinMorphedBounds(const std::vector<float>& weights,
+                                    const std::vector<Mat4>& jointMatrices) const;
     void recomputeBounds();
     void generateNormals();
     void generateTangents();

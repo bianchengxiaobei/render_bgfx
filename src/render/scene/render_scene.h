@@ -7,6 +7,7 @@
 #include "core/bounds.h"
 #include "core/math.h"
 #include "render/atmosphere/local_fog_volume.h"
+#include "render/pipeline/frame_settings.h"
 #include "render/scene/decal.h"
 #include "render/scene/light.h"
 #include "render/scene/planar_light.h"
@@ -47,6 +48,9 @@ struct Camera {
     float ymag = 1.0f;
     Vec4 clearColor{0.0627f, 0.0627f, 0.0941f, 1.0f};
     std::uint32_t cullingMask = 0xffffffffu;
+    bool hasCustomFrameSettings = false;
+    FrameSettings frameSettings;
+    FrameSettingsOverrideMask frameSettingsMask;
 };
 
 enum class VfxPropertyKind : uint8_t {
@@ -63,6 +67,21 @@ struct VfxPropertyValue {
     std::array<float, 4> values{};
 };
 
+struct VfxFogSettings {
+    bool enabled = false;
+    Vec3 albedo{1.0f, 1.0f, 1.0f};
+    float meanFreePath = 10.0f;
+    float edgeFade = 0.2f;
+    LocalFogFalloff falloff = LocalFogFalloff::Linear;
+    float boundsPadding = 0.25f;
+    float distanceFadeStart = 10000.0f;
+    float distanceFadeEnd = 10000.0f;
+};
+
+void sanitizeVfxFogSettings(VfxFogSettings& settings);
+bool sameVfxFogSettings(const VfxFogSettings& left, const VfxFogSettings& right);
+LocalFogVolume makeVfxFogVolume(const VfxFogSettings& settings, const Bounds& bounds);
+
 struct VfxInstance {
     std::string name;
     std::filesystem::path asset;
@@ -76,9 +95,14 @@ struct VfxInstance {
     float playRate = 1.0f;
     uint32_t randomSeed = 0;
     std::vector<VfxPropertyValue> properties;
+    VfxFogSettings fog;
 };
 
 Mat4 vfxInstanceWorld(const VfxInstance& instance);
+
+bool applyCameraFrameSettingsOverrides(std::vector<Camera>& cameras,
+                                       const std::vector<FrameSettingsCameraOverride>& overrides,
+                                       std::string* error = nullptr);
 
 struct RenderScene {
     std::string sourcePath;

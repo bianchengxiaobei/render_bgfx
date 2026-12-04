@@ -39,6 +39,9 @@ enum SectionId : std::uint32_t {
     kCulling = 12,
     kMesh = 13,
     kFlipbook = 14,
+    kUVTransform = 15,
+    kRibbonUV = 16,
+    kFlipbookMotion = 17,
 };
 
 struct Section {
@@ -471,7 +474,8 @@ bool parseMesh(const Section& section, Asset& asset, std::string& error) {
 }
 
 bool parsePrograms(const Section& kernels, const Section& bindings, const Section& outputs,
-                   const Section* flipbook, Asset& asset, std::string& error) {
+                   const Section* flipbook, const Section* uvTransform, const Section* ribbonUV,
+                   const Section* flipbookMotion, Asset& asset, std::string& error) {
     if (!isRangeValid(kernels.data, 0, 4u)) {
         return fail(error, "KERNELS section is truncated");
     }
@@ -620,7 +624,7 @@ bool parsePrograms(const Section& kernels, const Section& bindings, const Sectio
         }
         assetProgram.ribbonTiling = static_cast<RibbonTilingMode>(ribbonTiling);
         const std::uint32_t uvMode = (outputFlags >> 6u) & 3u;
-        if (uvMode > static_cast<std::uint32_t>(UVMode::Flipbook)) {
+        if (uvMode > static_cast<std::uint32_t>(UVMode::FlipbookMotionBlend)) {
             return fail(error, "OUTPUTS has an invalid UV mode");
         }
         assetProgram.uvMode = static_cast<UVMode>(uvMode);
@@ -666,7 +670,9 @@ bool parsePrograms(const Section& kernels, const Section& bindings, const Sectio
                 return fail(error, "FLIPBOOK references an unknown program");
             }
             AssetProgram& assetProgram = asset.programs[iterator->second];
-            if (!assetProgram.output || assetProgram.uvMode != UVMode::Flipbook) {
+            if (!assetProgram.output ||
+                (assetProgram.uvMode != UVMode::Flipbook &&
+                 assetProgram.uvMode != UVMode::FlipbookMotionBlend)) {
                 return fail(error, "FLIPBOOK program is not a flipbook output");
             }
             if (texIndexOffset == kInvalidOffset || !(size.x > 0.0f) || !(size.y > 0.0f) ||
@@ -685,6 +691,122 @@ bool parsePrograms(const Section& kernels, const Section& bindings, const Sectio
         }
     }
 
+    if (uvTransform != nullptr) {
+        if (!isRangeValid(uvTransform->data, 0, 4u)) {
+            return fail(error, "UVTRANSFORM section is truncated");
+        }
+        const std::uint32_t count = readU32(uvTransform->data, 0);
+        if (!isRangeValid(uvTransform->data, 4u, static_cast<std::size_t>(count) * 32u)) {
+            return fail(error, "UVTRANSFORM section is truncated");
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::size_t offset = 4u + static_cast<std::size_t>(i) * 32u;
+            const std::uint32_t program = readU32(uvTransform->data, offset);
+            const auto iterator = programMap.find(program);
+            if (iterator == programMap.end() || iterator->second >= asset.programs.size()) {
+                return fail(error, "UVTRANSFORM references an unknown program");
+            }
+            AssetProgram& assetProgram = asset.programs[iterator->second];
+            if (!assetProgram.output || assetProgram.uvMode != UVMode::ScaleAndBias) {
+                return fail(error, "UVTRANSFORM program is not a scale-and-bias output");
+            }
+            const Vec2 scale{readF32(uvTransform->data, offset + 4u),
+                             readF32(uvTransform->data, offset + 8u)};
+            const Vec2 bias{readF32(uvTransform->data, offset + 12u),
+                            readF32(uvTransform->data, offset + 16u)};
+            const std::uint32_t scaleProperty = readU32(uvTransform->data, offset + 20u);
+            const std::uint32_t biasProperty = readU32(uvTransform->data, offset + 24u);
+            if (!std::isfinite(scale.x) || !std::isfinite(scale.y) ||
+                !std::isfinite(bias.x) || !std::isfinite(bias.y)) {
+                return fail(error, "UVTRANSFORM values are invalid");
+            }
+            if (scaleProperty != kInvalidOffset &&
+                (scaleProperty >= asset.properties.size() ||
+                 asset.properties[scaleProperty].type != PropertyType::Vector2)) {
+                return fail(error, "UVTRANSFORM scale property is invalid");
+            }
+            if (biasProperty != kInvalidOffset &&
+                (biasProperty >= asset.properties.size() ||
+                 asset.properties[biasProperty].type != PropertyType::Vector2)) {
+                return fail(error, "UVTRANSFORM bias property is invalid");
+            }
+            assetProgram.uvScale = scale;
+            assetProgram.uvBias = bias;
+            assetProgram.uvScaleProperty = scaleProperty;
+            assetProgram.uvBiasProperty = biasProperty;
+        }
+    }
+
+    if (ribbonUV != nullptr) {
+        if (!isRangeValid(ribbonUV->data, 0, 4u)) {
+            return fail(error, "RIBBONUV section is truncated");
+        }
+        const std::uint32_t count = readU32(ribbonUV->data, 0);
+        if (!isRangeValid(ribbonUV->data, 4u, static_cast<std::size_t>(count) * 16u)) {
+            return fail(error, "RIBBONUV section is truncated");
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::size_t offset = 4u + static_cast<std::size_t>(i) * 16u;
+            const std::uint32_t program = readU32(ribbonUV->data, offset);
+            const auto iterator = programMap.find(program);
+            if (iterator == programMap.end() || iterator->second >= asset.programs.size()) {
+                return fail(error, "RIBBONUV references an unknown program");
+            }
+            AssetProgram& assetProgram = asset.programs[iterator->second];
+            if (!assetProgram.output || !assetProgram.ribbon ||
+                assetProgram.ribbonTiling != RibbonTilingMode::Custom) {
+                return fail(error, "RIBBONUV program is not a custom ribbon output");
+            }
+            const float texCoord = readF32(ribbonUV->data, offset + 4u);
+            const std::uint32_t texCoordProperty = readU32(ribbonUV->data, offset + 8u);
+            if (!std::isfinite(texCoord)) {
+                return fail(error, "RIBBONUV texCoord is invalid");
+            }
+            if (texCoordProperty != kInvalidOffset &&
+                (texCoordProperty >= asset.properties.size() ||
+                 asset.properties[texCoordProperty].type != PropertyType::Float)) {
+                return fail(error, "RIBBONUV texCoord property is invalid");
+            }
+            assetProgram.ribbonTexCoord = texCoord;
+            assetProgram.ribbonTexCoordProperty = texCoordProperty;
+        }
+    }
+
+    if (flipbookMotion != nullptr) {
+        if (!isRangeValid(flipbookMotion->data, 0, 4u)) {
+            return fail(error, "FLIPBOOKMOTION section is truncated");
+        }
+        const std::uint32_t count = readU32(flipbookMotion->data, 0);
+        if (!isRangeValid(flipbookMotion->data, 4u,
+                          static_cast<std::size_t>(count) * 16u)) {
+            return fail(error, "FLIPBOOKMOTION section is truncated");
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::size_t offset = 4u + static_cast<std::size_t>(i) * 16u;
+            const std::uint32_t program = readU32(flipbookMotion->data, offset);
+            const auto iterator = programMap.find(program);
+            if (iterator == programMap.end() || iterator->second >= asset.programs.size()) {
+                return fail(error, "FLIPBOOKMOTION references an unknown program");
+            }
+            AssetProgram& assetProgram = asset.programs[iterator->second];
+            if (!assetProgram.output ||
+                assetProgram.uvMode != UVMode::FlipbookMotionBlend) {
+                return fail(error, "FLIPBOOKMOTION program is not a motion-blend output");
+            }
+            const float scale = readF32(flipbookMotion->data, offset + 4u);
+            const std::uint32_t scaleProperty = readU32(flipbookMotion->data, offset + 8u);
+            if (!std::isfinite(scale)) {
+                return fail(error, "FLIPBOOKMOTION scale is invalid");
+            }
+            if (scaleProperty != kInvalidOffset &&
+                (scaleProperty >= asset.properties.size() ||
+                 asset.properties[scaleProperty].type != PropertyType::Float)) {
+                return fail(error, "FLIPBOOKMOTION scale property is invalid");
+            }
+            assetProgram.motionVectorScale = scale;
+            assetProgram.motionVectorScaleProperty = scaleProperty;
+        }
+    }
     for (AssetProgram& program : asset.programs) {
         const bool compute = !program.output;
         const bool computeReady = compute && !program.computeBlobs[0].empty() &&
@@ -771,6 +893,9 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
     const Section* culling = nullptr;
     const Section* mesh = nullptr;
     const Section* flipbook = nullptr;
+    const Section* uvTransform = nullptr;
+    const Section* ribbonUV = nullptr;
+    const Section* flipbookMotion = nullptr;
     for (const auto& [id, section] : sections) {
         switch (id) {
         case kStrings:
@@ -812,6 +937,15 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
         case kFlipbook:
             flipbook = &section;
             break;
+        case kUVTransform:
+            uvTransform = &section;
+            break;
+        case kRibbonUV:
+            ribbonUV = &section;
+            break;
+        case kFlipbookMotion:
+            flipbookMotion = &section;
+            break;
         default:
             break;
         }
@@ -844,7 +978,8 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
     }
     if (!parseBuffers(*buffers, *asset, error) ||
         !parseEvents(*events, strings->data, *asset, error) ||
-        !parsePrograms(*kernels, *bindings, *outputs, flipbook, *asset, error)) {
+        !parsePrograms(*kernels, *bindings, *outputs, flipbook, uvTransform, ribbonUV,
+                       flipbookMotion, *asset, error)) {
         return nullptr;
     }
     return asset;

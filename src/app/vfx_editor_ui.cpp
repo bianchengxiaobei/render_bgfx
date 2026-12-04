@@ -1,6 +1,7 @@
 #include "app/vfx_editor_ui.h"
 
 #include "core/log.h"
+#include "vfx/attribute_layout.h"
 #include "vfx/compiler.h"
 #include "vfx/editor.h"
 
@@ -120,6 +121,27 @@ PropertyType propertyTypeAt(int index) {
         return PropertyType::Float;
     }
     return kPropertyTypes[index];
+}
+
+constexpr vfx::CurveWrapMode kCurveWrapModes[] = {
+    vfx::CurveWrapMode::Default, vfx::CurveWrapMode::Once, vfx::CurveWrapMode::Loop,
+    vfx::CurveWrapMode::PingPong, vfx::CurveWrapMode::Clamp,
+};
+
+int curveWrapModeIndex(vfx::CurveWrapMode mode) {
+    for (int i = 0; i < static_cast<int>(std::size(kCurveWrapModes)); ++i) {
+        if (kCurveWrapModes[i] == mode) {
+            return i;
+        }
+    }
+    return static_cast<int>(std::size(kCurveWrapModes) - 1u);
+}
+
+vfx::CurveWrapMode curveWrapModeAt(int index) {
+    if (index < 0 || index >= static_cast<int>(std::size(kCurveWrapModes))) {
+        return vfx::CurveWrapMode::Clamp;
+    }
+    return kCurveWrapModes[index];
 }
 
 float sampleCurveValue(const std::vector<vfx::CurveKey>& source, float time) {
@@ -2286,63 +2308,277 @@ struct VfxEditorUI::Impl {
                                        textureNames[static_cast<std::size_t>(textureIndex)]);
         }
 
-        int uvMode = output.uvMode == vfx::UVMode::Default ? 0
-                     : output.uvMode == vfx::UVMode::ScaleAndBias ? 1
-                                                                  : 2;
-        if (ImGui::Combo("UV mode", &uvMode, "Default\0Scale and bias\0Flipbook\0")) {
-            const vfx::UVMode mode = uvMode == 0   ? vfx::UVMode::Default
-                                     : uvMode == 1 ? vfx::UVMode::ScaleAndBias
-                                                   : vfx::UVMode::Flipbook;
+        std::vector<std::string> vector2PropertyNames{std::string()};
+        std::vector<std::string> floatPropertyNames{std::string()};
+        for (const vfx::Property& property : graph.properties) {
+            if (property.type == PropertyType::Vector2) {
+                vector2PropertyNames.push_back(property.name);
+            } else if (property.type == PropertyType::Float) {
+                floatPropertyNames.push_back(property.name);
+            }
+        }
+        const auto makePropertyLabels = [](const std::vector<std::string>& names) {
+            std::vector<const char*> labels;
+            labels.reserve(names.size());
+            for (const std::string& name : names) {
+                labels.push_back(name.empty() ? "(constant)" : name.c_str());
+            }
+            return labels;
+        };
+        const std::vector<const char*> vector2PropertyLabels =
+            makePropertyLabels(vector2PropertyNames);
+        const std::vector<const char*> floatPropertyLabels = makePropertyLabels(floatPropertyNames);
+
+        if (output.type == vfx::OutputType::Ribbon) {
+            ImGui::Separator();
+            int tilingMode = output.ribbonTiling == vfx::RibbonTilingMode::Stretch
+                                 ? 0
+                                 : (output.ribbonTiling == vfx::RibbonTilingMode::RepeatPerSegment
+                                        ? 1
+                                        : 2);
+            if (ImGui::Combo("Ribbon tiling", &tilingMode,
+                             "Stretch\0Repeat per segment\0Custom\0")) {
+                const vfx::RibbonTilingMode mode =
+                    tilingMode == 0 ? vfx::RibbonTilingMode::Stretch
+                                    : (tilingMode == 1 ? vfx::RibbonTilingMode::RepeatPerSegment
+                                                       : vfx::RibbonTilingMode::Custom);
+                if (!document->setOutputRibbonTiling(selection.context.system,
+                                                     selection.context.output, mode)) {
+                    status = "output ribbon tiling failed: " + document->lastError();
+                }
+            }
+            if (output.ribbonTiling == vfx::RibbonTilingMode::Custom) {
+                if (output.ribbonTexCoordExpression.kind != vfx::Value::Kind::Invalid) {
+                    ImGui::TextDisabled("Custom U: expression");
+                } else {
+                    int propertyIndex = 0;
+                    const auto propertyFound =
+                        std::find(floatPropertyNames.begin(), floatPropertyNames.end(),
+                                  output.ribbonTexCoordProperty);
+                    if (propertyFound != floatPropertyNames.end()) {
+                        propertyIndex = static_cast<int>(
+                            std::distance(floatPropertyNames.begin(), propertyFound));
+                    }
+                    if (ImGui::Combo("Custom U source", &propertyIndex,
+                                     floatPropertyLabels.data(),
+                                     static_cast<int>(floatPropertyLabels.size()))) {
+                        if (!document->setOutputRibbonTexCoordProperty(
+                                selection.context.system, selection.context.output,
+                                floatPropertyNames[static_cast<std::size_t>(propertyIndex)])) {
+                            status = "output ribbon texCoord failed: " + document->lastError();
+                        }
+                    }
+                    if (output.ribbonTexCoordProperty.empty()) {
+                        float texCoord = output.ribbonTexCoord;
+                        if (ImGui::DragFloat("Custom U", &texCoord, 0.01f, -1000.0f, 1000.0f,
+                                             "%.3f")) {
+                            if (!document->setOutputRibbonTexCoord(selection.context.system,
+                                                                   selection.context.output,
+                                                                   texCoord)) {
+                                status = "output ribbon texCoord failed: " +
+                                         document->lastError();
+                            }
+                        }
+                    } else {
+                        ImGui::TextDisabled("Custom U property: %s",
+                                            output.ribbonTexCoordProperty.c_str());
+                    }
+                }
+            }
+            bool swapUV = output.ribbonSwapUV;
+            if (ImGui::Checkbox("Swap ribbon UV", &swapUV)) {
+                if (!document->setOutputRibbonSwapUV(selection.context.system,
+                                                     selection.context.output, swapUV)) {
+                    status = "output ribbon swap failed: " + document->lastError();
+                }
+            }
+            int segments = static_cast<int>(output.ribbonSegments);
+            if (ImGui::DragInt("Ribbon segments", &segments, 1.0f, 2,
+                               static_cast<int>(vfx::kRibbonMaxSegments))) {
+                if (!document->setOutputRibbonSegments(selection.context.system,
+                                                       selection.context.output,
+                                                       static_cast<std::uint32_t>(segments))) {
+                    status = "output ribbon segments failed: " + document->lastError();
+                }
+            }
+        }
+
+        int uvMode = output.uvMode == vfx::UVMode::Default
+                         ? 0
+                         : (output.uvMode == vfx::UVMode::ScaleAndBias
+                                ? 1
+                                : (output.uvMode == vfx::UVMode::Flipbook ? 2 : 3));
+        if (ImGui::Combo("UV mode", &uvMode,
+                         "Default\0Scale and bias\0Flipbook\0Flipbook motion blend\0")) {
+            const vfx::UVMode mode =
+                uvMode == 0 ? vfx::UVMode::Default
+                            : (uvMode == 1 ? vfx::UVMode::ScaleAndBias
+                                           : (uvMode == 2 ? vfx::UVMode::Flipbook
+                                                          : vfx::UVMode::FlipbookMotionBlend));
             if (!document->setOutputUVMode(selection.context.system, selection.context.output, mode)) {
                 status = "output UV mode failed: " + document->lastError();
             }
         }
         if (uvMode == 1) {
-            if (!output.uvScaleProperty.empty()) {
-                ImGui::TextDisabled("UV scale property: %s", output.uvScaleProperty.c_str());
-            } else if (output.uvScaleExpression.kind != vfx::Value::Kind::Invalid) {
+            if (output.uvScaleExpression.kind != vfx::Value::Kind::Invalid) {
                 ImGui::TextDisabled("UV scale: expression");
             } else {
-                vfx::Vec2 uvScale = output.uvScale;
-                if (ImGui::DragFloat2("UV scale", &uvScale.x, 0.01f, -1000.0f, 1000.0f, "%.3f")) {
-                    if (!document->setOutputUVScale(selection.context.system, selection.context.output,
-                                                    uvScale)) {
+                int propertyIndex = 0;
+                const auto propertyFound =
+                    std::find(vector2PropertyNames.begin(), vector2PropertyNames.end(),
+                              output.uvScaleProperty);
+                if (propertyFound != vector2PropertyNames.end()) {
+                    propertyIndex = static_cast<int>(
+                        std::distance(vector2PropertyNames.begin(), propertyFound));
+                }
+                if (ImGui::Combo("UV scale source", &propertyIndex,
+                                 vector2PropertyLabels.data(),
+                                 static_cast<int>(vector2PropertyLabels.size()))) {
+                    if (!document->setOutputUVScaleProperty(
+                            selection.context.system, selection.context.output,
+                            vector2PropertyNames[static_cast<std::size_t>(propertyIndex)])) {
                         status = "output UV scale failed: " + document->lastError();
                     }
                 }
+                if (output.uvScaleProperty.empty()) {
+                    vfx::Vec2 uvScale = output.uvScale;
+                    if (ImGui::DragFloat2("UV scale", &uvScale.x, 0.01f, -1000.0f, 1000.0f,
+                                          "%.3f")) {
+                        if (!document->setOutputUVScale(selection.context.system,
+                                                        selection.context.output, uvScale)) {
+                            status = "output UV scale failed: " + document->lastError();
+                        }
+                    }
+                } else {
+                    ImGui::TextDisabled("UV scale property: %s",
+                                        output.uvScaleProperty.c_str());
+                }
             }
-            if (!output.uvBiasProperty.empty()) {
-                ImGui::TextDisabled("UV bias property: %s", output.uvBiasProperty.c_str());
-            } else if (output.uvBiasExpression.kind != vfx::Value::Kind::Invalid) {
+            if (output.uvBiasExpression.kind != vfx::Value::Kind::Invalid) {
                 ImGui::TextDisabled("UV bias: expression");
             } else {
-                vfx::Vec2 uvBias = output.uvBias;
-                if (ImGui::DragFloat2("UV bias", &uvBias.x, 0.01f, -1000.0f, 1000.0f, "%.3f")) {
-                    if (!document->setOutputUVBias(selection.context.system, selection.context.output,
-                                                   uvBias)) {
+                int propertyIndex = 0;
+                const auto propertyFound =
+                    std::find(vector2PropertyNames.begin(), vector2PropertyNames.end(),
+                              output.uvBiasProperty);
+                if (propertyFound != vector2PropertyNames.end()) {
+                    propertyIndex = static_cast<int>(
+                        std::distance(vector2PropertyNames.begin(), propertyFound));
+                }
+                if (ImGui::Combo("UV bias source", &propertyIndex,
+                                 vector2PropertyLabels.data(),
+                                 static_cast<int>(vector2PropertyLabels.size()))) {
+                    if (!document->setOutputUVBiasProperty(
+                            selection.context.system, selection.context.output,
+                            vector2PropertyNames[static_cast<std::size_t>(propertyIndex)])) {
                         status = "output UV bias failed: " + document->lastError();
                     }
                 }
+                if (output.uvBiasProperty.empty()) {
+                    vfx::Vec2 uvBias = output.uvBias;
+                    if (ImGui::DragFloat2("UV bias", &uvBias.x, 0.01f, -1000.0f, 1000.0f,
+                                          "%.3f")) {
+                        if (!document->setOutputUVBias(selection.context.system,
+                                                       selection.context.output, uvBias)) {
+                            status = "output UV bias failed: " + document->lastError();
+                        }
+                    }
+                } else {
+                    ImGui::TextDisabled("UV bias property: %s",
+                                        output.uvBiasProperty.c_str());
+                }
             }
         }
-        if (uvMode == 2) {
+        if (uvMode >= 2) {
             ImGui::Separator();
-            if (!output.flipbookSizeProperty.empty()) {
-                ImGui::TextDisabled("Flipbook size property: %s", output.flipbookSizeProperty.c_str());
-            } else if (output.flipbookSizeExpression.kind != vfx::Value::Kind::Invalid) {
+            if (output.flipbookSizeExpression.kind != vfx::Value::Kind::Invalid) {
                 ImGui::TextDisabled("Flipbook size: expression");
             } else {
-                vfx::Vec2 flipbookSize = output.flipbookSize;
-                if (ImGui::DragFloat2("Flipbook size", &flipbookSize.x, 0.1f, 1.0f, 64.0f, "%.0f",
-                                      ImGuiSliderFlags_AlwaysClamp)) {
-                    if (!document->setOutputFlipbookSize(selection.context.system,
-                                                         selection.context.output, flipbookSize)) {
+                int propertyIndex = 0;
+                const auto propertyFound =
+                    std::find(vector2PropertyNames.begin(), vector2PropertyNames.end(),
+                              output.flipbookSizeProperty);
+                if (propertyFound != vector2PropertyNames.end()) {
+                    propertyIndex = static_cast<int>(
+                        std::distance(vector2PropertyNames.begin(), propertyFound));
+                }
+                if (ImGui::Combo("Flipbook size source", &propertyIndex,
+                                 vector2PropertyLabels.data(),
+                                 static_cast<int>(vector2PropertyLabels.size()))) {
+                    if (!document->setOutputFlipbookSizeProperty(
+                            selection.context.system, selection.context.output,
+                            vector2PropertyNames[static_cast<std::size_t>(propertyIndex)])) {
                         status = "output flipbook size failed: " + document->lastError();
                     }
                 }
+                if (output.flipbookSizeProperty.empty()) {
+                    vfx::Vec2 flipbookSize = output.flipbookSize;
+                    if (ImGui::DragFloat2("Flipbook size", &flipbookSize.x, 0.1f, 1.0f, 64.0f,
+                                          "%.0f", ImGuiSliderFlags_AlwaysClamp)) {
+                        if (!document->setOutputFlipbookSize(selection.context.system,
+                                                             selection.context.output,
+                                                             flipbookSize)) {
+                            status = "output flipbook size failed: " + document->lastError();
+                        }
+                    }
+                } else {
+                    ImGui::TextDisabled("Flipbook size property: %s",
+                                        output.flipbookSizeProperty.c_str());
+                }
             }
-            bool flipbookBlend = output.flipbookBlend;
-            if (ImGui::Checkbox("Flipbook blend", &flipbookBlend)) {
+            if (uvMode == 3) {
+                int motionMapIndex = 0;
+                const auto motionMapFound =
+                    std::find(textureNames.begin(), textureNames.end(),
+                              output.motionVectorMap);
+                if (motionMapFound != textureNames.end()) {
+                    motionMapIndex = static_cast<int>(
+                        std::distance(textureNames.begin(), motionMapFound));
+                }
+                if (ImGui::Combo("Motion vector map", &motionMapIndex,
+                                 textureLabels.data(),
+                                 static_cast<int>(textureLabels.size()))) {
+                    if (!document->setOutputMotionVectorMap(
+                            selection.context.system, selection.context.output,
+                            textureNames[static_cast<std::size_t>(motionMapIndex)])) {
+                        status = "output motion vector map failed: " + document->lastError();
+                    }
+                }
+                int motionScaleIndex = 0;
+                const auto motionScaleFound =
+                    std::find(floatPropertyNames.begin(), floatPropertyNames.end(),
+                              output.motionVectorScaleProperty);
+                if (motionScaleFound != floatPropertyNames.end()) {
+                    motionScaleIndex = static_cast<int>(
+                        std::distance(floatPropertyNames.begin(), motionScaleFound));
+                }
+                if (ImGui::Combo("Motion vector scale source", &motionScaleIndex,
+                                 floatPropertyLabels.data(),
+                                 static_cast<int>(floatPropertyLabels.size()))) {
+                    if (!document->setOutputMotionVectorScaleProperty(
+                            selection.context.system, selection.context.output,
+                            floatPropertyNames[static_cast<std::size_t>(motionScaleIndex)])) {
+                        status = "output motion vector scale failed: " + document->lastError();
+                    }
+                }
+                if (output.motionVectorScaleProperty.empty()) {
+                    float motionScale = output.motionVectorScale;
+                    if (ImGui::DragFloat("Motion vector scale", &motionScale, 0.01f,
+                                         -1000.0f, 1000.0f, "%.3f")) {
+                        if (!document->setOutputMotionVectorScale(
+                                selection.context.system, selection.context.output,
+                                motionScale)) {
+                            status = "output motion vector scale failed: " +
+                                     document->lastError();
+                        }
+                    }
+                } else {
+                    ImGui::TextDisabled("Motion vector scale property: %s",
+                                        output.motionVectorScaleProperty.c_str());
+                }
+            }
+            bool flipbookBlend = uvMode == 2 && output.flipbookBlend;
+            if (uvMode == 2 && ImGui::Checkbox("Flipbook blend", &flipbookBlend)) {
                 if (!document->setOutputFlipbookBlend(selection.context.system, selection.context.output,
                                                       flipbookBlend)) {
                     status = "output flipbook blend failed: " + document->lastError();
@@ -2511,6 +2747,24 @@ struct VfxEditorUI::Impl {
         }
         case PropertyType::Curve:
             ImGui::Text("Keys: %zu", property.curve.size());
+            {
+                int preWrap = curveWrapModeIndex(property.preWrapMode);
+                int postWrap = curveWrapModeIndex(property.postWrapMode);
+                if (ImGui::Combo("Pre wrap", &preWrap,
+                                 "Default\0Once\0Loop\0PingPong\0Clamp\0")) {
+                    if (!document->setPropertyCurveWrapMode(property.name, true,
+                                                            curveWrapModeAt(preWrap))) {
+                        status = "curve pre-wrap update failed: " + document->lastError();
+                    }
+                }
+                if (ImGui::Combo("Post wrap", &postWrap,
+                                 "Default\0Once\0Loop\0PingPong\0Clamp\0")) {
+                    if (!document->setPropertyCurveWrapMode(property.name, false,
+                                                            curveWrapModeAt(postWrap))) {
+                        status = "curve post-wrap update failed: " + document->lastError();
+                    }
+                }
+            }
             {
                 std::array<float, 64> preview{};
                 for (std::size_t i = 0; i < preview.size(); ++i) {

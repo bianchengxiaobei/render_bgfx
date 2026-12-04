@@ -93,12 +93,7 @@ class VirtualTextureCache {
             m_mipPagesY[mip] = mipPageCount(maxPagesY, mip);
         }
 
-        uint32_t totalMipPages = 0;
-        for (uint32_t mip = 0; mip < m_mipCount; ++mip) {
-            totalMipPages += m_mipPagesX[mip] * m_mipPagesY[mip];
-        }
-        m_capacity = std::min(kPhysicalPageCapacity, totalMipPages + 1u);
-        m_capacity = std::max(m_capacity, 2u);
+        m_capacity = kPhysicalPageCapacity;
         m_cachePagesX = std::max(1u, std::min(maxPagesX, 8u));
         m_cachePagesY = (m_capacity + m_cachePagesX - 1u) / m_cachePagesX;
         m_cacheWidth = m_cachePagesX * kPageStorageSize;
@@ -120,7 +115,7 @@ class VirtualTextureCache {
         }
 
         const uint64_t physicalBytes =
-            static_cast<uint64_t>(m_cacheWidth) * m_cacheHeight * 4u * m_layerCount;
+            static_cast<uint64_t>(m_cacheWidth) * m_cacheHeight * 4u * m_stackCount;
         if (m_cacheWidth > std::numeric_limits<uint16_t>::max() ||
             m_cacheHeight > std::numeric_limits<uint16_t>::max() ||
             physicalBytes > 256ull * 1024ull * 1024ull ||
@@ -130,9 +125,10 @@ class VirtualTextureCache {
         }
 
         m_layers.resize(m_layerCount);
-        m_slotOwner.assign(static_cast<std::size_t>(m_layerCount) * m_capacity, -1);
-        m_slotAge.assign(static_cast<std::size_t>(m_layerCount) * m_capacity, 0u);
-        m_physicalDirty.assign(static_cast<std::size_t>(m_layerCount) * m_capacity, 0u);
+        m_slotOwner.assign(static_cast<std::size_t>(m_stackCount) * m_capacity, -1);
+        m_slotAge.assign(static_cast<std::size_t>(m_stackCount) * m_capacity, 0u);
+        m_slotLayer.assign(static_cast<std::size_t>(m_stackCount) * m_capacity, 255u);
+        m_physicalDirty.assign(static_cast<std::size_t>(m_stackCount) * m_capacity, 0u);
         for (uint32_t layer = 0; layer < m_layerCount; ++layer) {
             Layer& state = m_layers[layer];
             state.source = sources[layer];
@@ -155,6 +151,8 @@ class VirtualTextureCache {
             }
         }
 
+        HBG_LOGI("virtual texture cache: pageLayers={} physicalStacks={} capacity={}", m_layerCount,
+                 m_stackCount, m_capacity);
         m_pageTable.assign(static_cast<std::size_t>(m_maxPagesX) * m_maxPagesY * m_layerCount *
                                m_mipCount,
                            kMissingPageSlot);
@@ -173,11 +171,12 @@ class VirtualTextureCache {
                         stackFull[stack] = true;
                         break;
                     }
-                    const uint32_t slot = findFreeSlot(layer);
-                    if (slot == 0u) {
+                    const int slot = findFreeSlot(stack);
+                    if (slot < 0) {
                         break;
                     }
-                    loadPage(layer, 0, pageY * state.pagesX + pageX, slot);
+                    loadPage(layer, 0, pageY * state.pagesX + pageX,
+                             static_cast<uint32_t>(slot));
                 }
             }
         }
@@ -202,7 +201,7 @@ class VirtualTextureCache {
             gfx::TextureDesc physicalDesc;
             physicalDesc.width = static_cast<uint16_t>(m_cacheWidth);
             physicalDesc.height = static_cast<uint16_t>(m_cacheHeight);
-            physicalDesc.layers = static_cast<uint16_t>(m_layerCount);
+            physicalDesc.layers = static_cast<uint16_t>(m_stackCount);
             physicalDesc.format = gfx::TextureFormat::RGBA8;
             physicalDesc.data = m_physical.data();
             physicalDesc.dataSize = static_cast<uint32_t>(m_physical.size());
@@ -241,6 +240,7 @@ class VirtualTextureCache {
         m_pageTable.clear();
         m_physical.clear();
         m_slotOwner.clear();
+        m_slotLayer.clear();
         m_slotAge.clear();
         m_physicalDirty.clear();
         m_pageTableDirty = false;
@@ -293,27 +293,27 @@ class VirtualTextureCache {
             return false;
         }
         ++m_requestCount;
+        const uint32_t stack = stackForLayer(layer);
         int slot = state.resident[mip][pageIndex];
         if (slot >= 0) {
-            m_slotAge[static_cast<std::size_t>(layer) * m_capacity + static_cast<std::size_t>(slot)] =
-                ++m_age;
+            m_slotAge[static_cast<std::size_t>(stack) * m_capacity +
+                      static_cast<std::size_t>(slot)] = ++m_age;
             return true;
         }
 
-        slot = findFreeSlot(layer);
-        if (slot == 0u) {
-            slot = evictSlot(layer);
+        slot = findFreeSlot(stack);
+        if (slot < 0) {
+            slot = evictSlot(stack);
         }
-        if (slot == 0u) {
+        if (slot < 0) {
             return false;
         }
-        const uint32_t stack = stackForLayer(layer);
         while (residentCountForStack(stack) >= m_stackCapacities[stack]) {
             if (!evictOldestInStack(stack)) {
                 return false;
             }
         }
-        loadPage(layer, mip, pageIndex, slot);
+        loadPage(layer, mip, pageIndex, static_cast<uint32_t>(slot));
         m_pageTableDirty = true;
         return true;
     }
@@ -386,7 +386,7 @@ class VirtualTextureCache {
             gfx::TextureDesc physicalDesc;
             physicalDesc.width = static_cast<uint16_t>(m_cacheWidth);
             physicalDesc.height = static_cast<uint16_t>(m_cacheHeight);
-            physicalDesc.layers = static_cast<uint16_t>(m_layerCount);
+            physicalDesc.layers = static_cast<uint16_t>(m_stackCount);
             physicalDesc.format = gfx::TextureFormat::RGBA8;
             physicalDesc.data = m_physical.data();
             physicalDesc.dataSize = static_cast<uint32_t>(m_physical.size());
@@ -436,7 +436,9 @@ class VirtualTextureCache {
     }
     uint32_t pageCapacity() const { return m_capacity; }
     uint32_t stackCapacity() const { return m_stackCount * kPhysicalPageCapacity; }
+    uint32_t physicalLayerCount() const { return m_stackCount; }
     uint32_t layerCount() const { return m_layerCount; }
+    uint32_t layerStack(uint32_t layer) const { return stackForLayer(layer); }
     uint32_t mipCount() const { return m_mipCount; }
 
     static uint32_t mipPageCount(uint32_t pages, uint32_t mip) {
@@ -555,77 +557,59 @@ class VirtualTextureCache {
         return std::max(1u, (pages + 1u) / 2u);
     }
 
-    uint32_t findFreeSlot(uint32_t layer) const {
-        for (uint32_t slot = 1; slot < m_capacity; ++slot) {
-            if (m_slotOwner[static_cast<std::size_t>(layer) * m_capacity + slot] < 0) {
-                return slot;
+    int findFreeSlot(uint32_t stack) const {
+        for (uint32_t slot = 0; slot < m_capacity; ++slot) {
+            if (m_slotOwner[static_cast<std::size_t>(stack) * m_capacity + slot] < 0) {
+                return static_cast<int>(slot);
             }
         }
-        return 0;
+        return -1;
     }
 
-
-    void releaseSlot(uint32_t layer, uint32_t slot) {
-        Layer& state = m_layers[layer];
-        const int owner = m_slotOwner[static_cast<std::size_t>(layer) * m_capacity + slot];
+    void releaseSlot(uint32_t stack, uint32_t slot) {
+        const std::size_t index =
+            static_cast<std::size_t>(stack) * m_capacity + slot;
+        const int owner = m_slotOwner[index];
         if (owner >= 0) {
-            const uint32_t mip = static_cast<uint32_t>(owner) >> kPageKeyShift;
-            const uint32_t pageIndex = static_cast<uint32_t>(owner) & 0xffffu;
-            if (mip < state.resident.size() && pageIndex < state.resident[mip].size()) {
-                state.resident[mip][pageIndex] = -1;
+            const uint32_t layer = m_slotLayer[index];
+            if (layer < m_layerCount) {
+                Layer& state = m_layers[layer];
+                const uint32_t mip = static_cast<uint32_t>(owner) >> kPageKeyShift;
+                const uint32_t pageIndex = static_cast<uint32_t>(owner) & 0xffffu;
+                if (mip < state.resident.size() && pageIndex < state.resident[mip].size()) {
+                    state.resident[mip][pageIndex] = -1;
+                }
             }
         }
-        m_slotOwner[static_cast<std::size_t>(layer) * m_capacity + slot] = -1;
+        m_slotOwner[index] = -1;
+        m_slotLayer[index] = 255u;
         ++m_evictionCount;
         m_pageTableDirty = true;
     }
 
-    uint32_t evictSlot(uint32_t layer) {
-        uint32_t best = 0;
+    int evictSlot(uint32_t stack) {
+        int best = -1;
         uint32_t bestAge = std::numeric_limits<uint32_t>::max();
-        for (uint32_t slot = 1; slot < m_capacity; ++slot) {
-            const std::size_t index = static_cast<std::size_t>(layer) * m_capacity + slot;
+        for (uint32_t slot = 0; slot < m_capacity; ++slot) {
+            const std::size_t index =
+                static_cast<std::size_t>(stack) * m_capacity + slot;
             if (m_slotOwner[index] < 0) {
                 continue;
             }
             if (m_slotAge[index] < bestAge) {
                 bestAge = m_slotAge[index];
-                best = slot;
+                best = static_cast<int>(slot);
             }
         }
-        if (best == 0u) {
-            return 0;
+        if (best < 0) {
+            return -1;
         }
-        releaseSlot(layer, best);
+        releaseSlot(stack, static_cast<uint32_t>(best));
         return best;
     }
 
     bool evictOldestInStack(uint32_t stack) {
-        uint32_t bestLayer = 0;
-        uint32_t bestSlot = 0;
-        uint32_t bestAge = std::numeric_limits<uint32_t>::max();
-        for (uint32_t layer = 0; layer < m_layerCount; ++layer) {
-            if (stackForLayer(layer) != stack) {
-                continue;
-            }
-            for (uint32_t slot = 1; slot < m_capacity; ++slot) {
-                const std::size_t index =
-                    static_cast<std::size_t>(layer) * m_capacity + slot;
-                if (m_slotOwner[index] < 0) {
-                    continue;
-                }
-                if (m_slotAge[index] < bestAge) {
-                    bestAge = m_slotAge[index];
-                    bestLayer = layer;
-                    bestSlot = slot;
-                }
-            }
-        }
-        if (bestSlot == 0u) {
-            return false;
-        }
-        releaseSlot(bestLayer, bestSlot);
-        return true;
+        return evictSlot(stack) >= 0;
     }
 
     uint32_t residentCountForStack(uint32_t stack) const {
@@ -732,13 +716,16 @@ class VirtualTextureCache {
     }
 
     void loadPage(uint32_t layer, uint32_t mip, uint32_t pageIndex, uint32_t slot) {
+        const uint32_t stack = stackForLayer(layer);
+        const std::size_t index =
+            static_cast<std::size_t>(stack) * m_capacity + slot;
         Layer& state = m_layers[layer];
         state.resident[mip][pageIndex] = static_cast<int>(slot);
-        m_slotOwner[static_cast<std::size_t>(layer) * m_capacity + slot] =
-            static_cast<int>((mip << kPageKeyShift) | pageIndex);
-        m_slotAge[static_cast<std::size_t>(layer) * m_capacity + slot] = ++m_age;
+        m_slotOwner[index] = static_cast<int>((mip << kPageKeyShift) | pageIndex);
+        m_slotLayer[index] = static_cast<uint8_t>(layer);
+        m_slotAge[index] = ++m_age;
         copySourcePage(layer, mip, pageIndex, slot);
-        m_physicalDirty[static_cast<std::size_t>(layer) * m_capacity + slot] = 1u;
+        m_physicalDirty[index] = 1u;
     }
 
     void copySourcePage(uint32_t layer, uint32_t mip, uint32_t pageIndex, uint32_t slot) {
@@ -786,8 +773,9 @@ class VirtualTextureCache {
                     &sourcePixels[(static_cast<std::size_t>(sourceY) * sourceWidth + sourceX) * 4u];
                 const uint32_t cacheX = slotX * kPageStorageSize + x;
                 const uint32_t cacheY = slotY * kPageStorageSize + y;
+                const uint32_t stack = stackForLayer(layer);
                 uint8_t* destination =
-                    &m_physical[((static_cast<std::size_t>(layer) * m_cacheHeight + cacheY) *
+                    &m_physical[((static_cast<std::size_t>(stack) * m_cacheHeight + cacheY) *
                                      m_cacheWidth +
                                  cacheX) *
                                  4u];
@@ -845,6 +833,7 @@ class VirtualTextureCache {
     std::vector<uint8_t> m_pageTable;
     std::vector<uint8_t> m_physical;
     std::vector<int> m_slotOwner;
+    std::vector<uint8_t> m_slotLayer;
     std::vector<uint32_t> m_slotAge;
     std::vector<uint8_t> m_physicalDirty;
     bool m_pageTableDirty = false;

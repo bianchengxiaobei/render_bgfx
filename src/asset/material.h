@@ -39,10 +39,16 @@ struct TextureRef {
     bool valid() const { return imageIndex >= 0; }
 };
 
+struct GraphGradientKey {
+    float time = 0.0f;
+    std::array<float, 4> color{};
+};
+
 struct GraphPropertyOverride {
     std::string refName;
     std::array<float, 16> values{};
     uint8_t count = 0;
+    std::vector<GraphGradientKey> gradientKeys;
 };
 
 struct GraphTextureOverride {

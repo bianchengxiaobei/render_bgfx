@@ -42,6 +42,7 @@ void addMissingLayoutEntries(DocumentState& state);
 void applyLayoutPositions(DocumentState& state);
 void syncLayoutFromGraph(DocumentState& state);
 bool validateState(DocumentState& state);
+void refreshSubGraphNodes(DocumentState& state);
 
 std::string nodeKind(const Graph& graph);
 std::string serializeDiagnostics(const std::vector<Diagnostic>& diagnostics);

@@ -502,6 +502,17 @@ void DebugUI::drawPanel() {
         } else {
             ImGui::TextUnformatted("Skinning: CPU");
         }
+        if (m_gpuMorphRequested) {
+            ImGui::Text("Morph: %s  meshes=%u verts=%u dispatches=%u",
+                        m_gpuMorphActive ? "GPU" : "CPU fallback", m_gpuMorphMeshes,
+                        m_gpuMorphVertices, m_gpuMorphDispatches);
+        } else {
+            ImGui::TextUnformatted("Morph: CPU");
+        }
+        if (m_gpuSkinningRequested || m_gpuMorphRequested) {
+            ImGui::Text("Deform bounds: valid=%u history=%u pending=%s", m_gpuDeformBoundsValidMeshes,
+                        m_gpuDeformBoundsHistoryUses, m_gpuDeformBoundsPending ? "true" : "false");
+        }
         if (m_depthPyramidMips > 0) {
             ImGui::Text("Depth pyramid: %s  mips=%u",
                         m_depthPyramidComputeActive ? "compute" : "raster", m_depthPyramidMips);
@@ -513,6 +524,43 @@ void DebugUI::drawPanel() {
         }
         ImGui::Checkbox("Freeze time", &m_settings.freezeTime);
         ImGui::SliderFloat("Render scale", &m_settings.renderScale, 0.1f, 1.0f, "%.2f");
+
+        if (m_frameSettingsHistoryValid && ImGui::CollapsingHeader("Frame settings history")) {
+            const render::FrameSettingsHistory& history = m_frameSettingsHistory;
+            ImGui::Text("Default -> Camera (custom=%s, overrides=%zu) -> Sanitized -> Final",
+                        history.hasCameraOverride ? "true" : "false",
+                        history.cameraMask.mask.count());
+            ImGui::Text("%-30s %-8s %-8s %-8s %-8s", "Field", "Default", "Camera", "Sanitized", "Final");
+            struct Row {
+                render::FrameSettingsField field;
+                const char* name;
+            };
+            constexpr Row rows[] = {
+                {render::FrameSettingsField::LitShaderMode, "Lit Shader Mode"},
+                {render::FrameSettingsField::ShadowMaps, "Shadow Maps"},
+                {render::FrameSettingsField::OpaqueObjects, "Opaque Objects"},
+                {render::FrameSettingsField::TransparentObjects, "Transparent Objects"},
+                {render::FrameSettingsField::Postprocess, "Postprocess"},
+                {render::FrameSettingsField::MotionVectors, "Motion Vectors"},
+                {render::FrameSettingsField::SSR, "SSR"},
+                {render::FrameSettingsField::SSAO, "SSAO"},
+                {render::FrameSettingsField::SSGI, "SSGI"},
+                {render::FrameSettingsField::Decals, "Decals"},
+                {render::FrameSettingsField::Volumetrics, "Volumetrics"},
+                {render::FrameSettingsField::VolumetricClouds, "Volumetric Clouds"},
+                {render::FrameSettingsField::ReflectionProbe, "Reflection Probe"},
+                {render::FrameSettingsField::Water, "Water"},
+            };
+            for (const Row& row : rows) {
+                const bool overridden = history.hasCameraOverride && history.cameraMask.isOverridden(row.field);
+                ImGui::Text("%-30s %-8s %-8s%s %-8s %-8s", row.name,
+                            history.defaultSettings.isEnabled(row.field) ? "on" : "off",
+                            history.cameraSettings.isEnabled(row.field) ? "on" : "off",
+                            overridden ? "*" : " ",
+                            history.sanitizedSettings.isEnabled(row.field) ? "on" : "off",
+                            history.finalSettings.isEnabled(row.field) ? "on" : "off");
+            }
+        }
 
         ImGui::Separator();
         ImGui::TextUnformatted("Final output");

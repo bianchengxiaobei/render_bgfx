@@ -1691,6 +1691,8 @@ TEST_CASE("vfx compiler emits multi-segment ribbon history") {
           std::string::npos);
     CHECK(customOutput.vertex.source.find("vec2((u_vfxProp_UOffset.x), corner.y)") !=
           std::string::npos);
+    CHECK(customOutput.ribbonTexCoord == doctest::Approx(0.0f));
+    CHECK(customOutput.ribbonTexCoordProperty == "UOffset");
 
     vfx::ParseResult customConstant =
         vfx::loadGraphFile(sourcePath() / "tests/assets/ribbon_custom_uv.vfx.json");
@@ -1721,7 +1723,8 @@ TEST_CASE("vfx compiler emits multi-segment ribbon history") {
           std::string::npos);
     CHECK(uvOutput.vertex.source.find(
               "v_uv = v_uv * (u_vfxProp_UVScale.xy) + (u_vfxProp_UVBias.xy);") !=
-          std::string::npos);
+          std::string::npos);    CHECK(uvOutput.uvScaleProperty == "UVScale");
+    CHECK(uvOutput.uvBiasProperty == "UVBias");
 
     vfx::ParseResult flipbook =
         vfx::loadGraphFile(sourcePath() / "tests/assets/flipbook_visual.vfx.json");
@@ -1749,6 +1752,34 @@ TEST_CASE("vfx compiler emits multi-segment ribbon history") {
     CHECK(flipbookUpdate->shader.source.find(
               "a_texIndex = mod(flipbookStart + flipbookPhase * flipbookFrames, "
               "flipbookFrames);") != std::string::npos);
+
+    vfx::ParseResult motionBlend = vfx::loadGraphFile(
+        sourcePath() / "tests/assets/flipbook_motion_visual.vfx.json");
+    REQUIRE(motionBlend.ok());
+    vfx::detail::CompiledAsset compiledMotionBlend =
+        vfx::detail::generatePrograms(std::move(motionBlend.graph));
+    INFO(compiledMotionBlend.error);
+    REQUIRE(compiledMotionBlend.error.empty());
+    const vfx::detail::OutputProgram& motionOutput =
+        compiledMotionBlend.systems[0].outputs[0];
+    CHECK(static_cast<int>(motionOutput.uvMode) ==
+          static_cast<int>(vfx::UVMode::FlipbookMotionBlend));
+    CHECK(motionOutput.flipbookShadow);
+    CHECK(motionOutput.motionVectorScale == doctest::Approx(1.0f));
+    CHECK(motionOutput.motionVectorScaleProperty == "MotionScale");
+    CHECK(motionOutput.fragment.source.find("SAMPLER2D(s_vfxMotionMap, 1);") !=
+          std::string::npos);
+    CHECK(motionOutput.fragment.source.find("uniform vec4 u_vfxMotionVectorParams;") !=
+          std::string::npos);
+    CHECK(motionOutput.fragment.source.find("texture2D(s_vfxMotionMap, v_uv)") !=
+          std::string::npos);
+    CHECK(motionOutput.fragment.source.find("texture2D(s_vfxMotionMap, v_uv2)") !=
+          std::string::npos);
+    REQUIRE(motionOutput.fragment.bindings.size() == 2u);
+    CHECK(motionOutput.fragment.bindings[1].kind == vfx::detail::BindingKind::Texture);
+    CHECK(motionOutput.fragment.bindings[1].stage == 1u);
+    CHECK(compiledMotionBlend.systems[0].layout.find("texIndex") != nullptr);
+    CHECK(compiledMotionBlend.systems[0].layout.find("texIndexBlend") != nullptr);
 
     vfx::ParseResult frameRate = vfx::loadGraphFile(
         sourcePath() / "tests/assets/flipbook_visual.vfx.json");

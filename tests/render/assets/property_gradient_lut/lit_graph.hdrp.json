@@ -1,0 +1,16 @@
+{
+  "materials": {
+    "GraphMat": {
+      "shader": "property_gradient.sgb",
+      "materialType": "lit",
+      "propertyOverrides": {
+        "_Gradient": {
+          "keys": [
+            { "t": 0.0, "color": [0.0, 1.0, 0.0, 1.0] },
+            { "t": 1.0, "color": [0.0, 1.0, 0.0, 1.0] }
+          ]
+        }
+      }
+    }
+  }
+}

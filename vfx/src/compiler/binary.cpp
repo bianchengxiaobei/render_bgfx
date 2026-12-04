@@ -37,6 +37,9 @@ enum SectionId : std::uint32_t {
     kCulling = 12,
     kMesh = 13,
     kFlipbook = 14,
+    kUVTransform = 15,
+    kRibbonUV = 16,
+    kFlipbookMotion = 17,
 };
 
 struct Section {
@@ -602,6 +605,112 @@ std::vector<std::byte> writeAssetBinary(const CompiledAsset& asset,
         flipbookData.insert(flipbookData.end(), flipbookRecords.begin(), flipbookRecords.end());
     }
 
+    std::vector<std::byte> uvTransformRecords;
+    std::uint32_t uvTransformCount = 0u;
+    for (const CompiledSystem& system : asset.systems) {
+        for (const OutputProgram& output : system.outputs) {
+            if (output.uvMode != UVMode::ScaleAndBias) {
+                continue;
+            }
+            const auto propertyIndex = [&](const std::string& name) {
+                if (name.empty()) {
+                    return kInvalidOffset;
+                }
+                const auto property = std::find_if(
+                    asset.graph->properties.begin(), asset.graph->properties.end(),
+                    [&](const Property& candidate) {
+                        return candidate.name == name;
+                    });
+                return property == asset.graph->properties.end()
+                           ? kInvalidOffset
+                           : static_cast<std::uint32_t>(
+                                 std::distance(asset.graph->properties.begin(), property));
+            };
+            appendU32(uvTransformRecords, output.program);
+            appendU32(uvTransformRecords, std::bit_cast<std::uint32_t>(output.uvScale.x));
+            appendU32(uvTransformRecords, std::bit_cast<std::uint32_t>(output.uvScale.y));
+            appendU32(uvTransformRecords, std::bit_cast<std::uint32_t>(output.uvBias.x));
+            appendU32(uvTransformRecords, std::bit_cast<std::uint32_t>(output.uvBias.y));
+            appendU32(uvTransformRecords, propertyIndex(output.uvScaleProperty));
+            appendU32(uvTransformRecords, propertyIndex(output.uvBiasProperty));
+            appendU32(uvTransformRecords, 0u);
+            ++uvTransformCount;
+        }
+    }
+    std::vector<std::byte> uvTransformData;
+    if (uvTransformCount > 0u) {
+        appendU32(uvTransformData, uvTransformCount);
+        uvTransformData.insert(uvTransformData.end(), uvTransformRecords.begin(),
+                               uvTransformRecords.end());
+    }
+
+    std::vector<std::byte> ribbonUVRecords;
+    std::uint32_t ribbonUVCount = 0u;
+    for (const CompiledSystem& system : asset.systems) {
+        for (const OutputProgram& output : system.outputs) {
+            if (!output.ribbon || output.ribbonTiling != RibbonTilingMode::Custom) {
+                continue;
+            }
+            std::uint32_t propertyIndex = kInvalidOffset;
+            if (!output.ribbonTexCoordProperty.empty()) {
+                const auto property = std::find_if(
+                    asset.graph->properties.begin(), asset.graph->properties.end(),
+                    [&](const Property& candidate) {
+                        return candidate.name == output.ribbonTexCoordProperty;
+                    });
+                if (property != asset.graph->properties.end()) {
+                    propertyIndex = static_cast<std::uint32_t>(
+                        std::distance(asset.graph->properties.begin(), property));
+                }
+            }
+            appendU32(ribbonUVRecords, output.program);
+            appendU32(ribbonUVRecords,
+                      std::bit_cast<std::uint32_t>(output.ribbonTexCoord));
+            appendU32(ribbonUVRecords, propertyIndex);
+            appendU32(ribbonUVRecords, 0u);
+            ++ribbonUVCount;
+        }
+    }
+    std::vector<std::byte> ribbonUVData;
+    if (ribbonUVCount > 0u) {
+        appendU32(ribbonUVData, ribbonUVCount);
+        ribbonUVData.insert(ribbonUVData.end(), ribbonUVRecords.begin(),
+                            ribbonUVRecords.end());
+    }
+
+    std::vector<std::byte> flipbookMotionRecords;
+    std::uint32_t flipbookMotionCount = 0u;
+    for (const CompiledSystem& system : asset.systems) {
+        for (const OutputProgram& output : system.outputs) {
+            if (output.uvMode != UVMode::FlipbookMotionBlend) {
+                continue;
+            }
+            std::uint32_t propertyIndex = kInvalidOffset;
+            if (!output.motionVectorScaleProperty.empty()) {
+                const auto property = std::find_if(
+                    asset.graph->properties.begin(), asset.graph->properties.end(),
+                    [&](const Property& candidate) {
+                        return candidate.name == output.motionVectorScaleProperty;
+                    });
+                if (property != asset.graph->properties.end()) {
+                    propertyIndex = static_cast<std::uint32_t>(
+                        std::distance(asset.graph->properties.begin(), property));
+                }
+            }
+            appendU32(flipbookMotionRecords, output.program);
+            appendU32(flipbookMotionRecords,
+                      std::bit_cast<std::uint32_t>(output.motionVectorScale));
+            appendU32(flipbookMotionRecords, propertyIndex);
+            appendU32(flipbookMotionRecords, 0u);
+            ++flipbookMotionCount;
+        }
+    }
+    std::vector<std::byte> flipbookMotionData;
+    if (flipbookMotionCount > 0u) {
+        appendU32(flipbookMotionData, flipbookMotionCount);
+        flipbookMotionData.insert(flipbookMotionData.end(), flipbookMotionRecords.begin(),
+                                  flipbookMotionRecords.end());
+    }
     std::vector<std::byte> eventsData;
     appendU32(eventsData, static_cast<std::uint32_t>(asset.eventLinks.size()));
     appendU32(eventsData, asset.eventBufferSize);
@@ -654,6 +763,15 @@ std::vector<std::byte> writeAssetBinary(const CompiledAsset& asset,
     }
     if (!flipbookData.empty()) {
         sections.push_back(Section{kFlipbook, 4, std::move(flipbookData)});
+    }
+    if (!uvTransformData.empty()) {
+        sections.push_back(Section{kUVTransform, 4, std::move(uvTransformData)});
+    }
+    if (!ribbonUVData.empty()) {
+        sections.push_back(Section{kRibbonUV, 4, std::move(ribbonUVData)});
+    }
+    if (!flipbookMotionData.empty()) {
+        sections.push_back(Section{kFlipbookMotion, 4, std::move(flipbookMotionData)});
     }
 
     std::vector<std::byte> table;

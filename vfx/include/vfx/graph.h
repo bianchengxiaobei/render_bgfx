@@ -79,6 +79,7 @@ enum class UVMode : std::uint8_t {
     Default,
     ScaleAndBias,
     Flipbook,
+    FlipbookMotionBlend,
 };
 
 enum class CurveWrapMode : std::uint8_t {
@@ -207,6 +208,9 @@ struct OutputDesc {
     Value flipbookSizeExpression;
     Value ribbonTexCoordExpression;
     bool flipbookBlend = false;
+    std::string motionVectorMap;
+    float motionVectorScale = 1.0f;
+    std::string motionVectorScaleProperty;
     std::string uvScaleExpressionCode;
     std::string uvBiasExpressionCode;
     std::string flipbookSizeExpressionCode;

@@ -776,21 +776,13 @@ bool operator==(const FrameSettings& lhs, const FrameSettings& rhs) {
            lhs.materialQuality == rhs.materialQuality;
 }
 
-bool parseFrameSettings(std::string_view text, FrameSettings& settings, std::string& error) {
-    settings = FrameSettings::defaults(FrameSettingsRenderType::Camera);
-    error.clear();
-
-    Json document;
-    try {
-        document = Json::parse(text.begin(), text.end());
-    } catch (const Json::exception& exception) {
-        error = exception.what();
-        return false;
-    }
-    if (!document.is_object()) {
-        error = "frame settings must be a JSON object";
-        return false;
-    }
+bool parseFrameSettingsBody(const Json& document, FrameSettings& settings, FrameSettingsOverrideMask* mask,
+                            std::string& error) {
+    const auto mark = [mask](FrameSettingsField field) {
+        if (mask != nullptr) {
+            mask->setOverridden(field);
+        }
+    };
 
     const auto fieldsIt = document.find("fields");
     if (fieldsIt != document.end()) {
@@ -809,6 +801,7 @@ bool parseFrameSettings(std::string_view text, FrameSettings& settings, std::str
                 return false;
             }
             settings.setEnabled(field, it->get<bool>());
+            mark(field);
         }
     }
 
@@ -831,59 +824,211 @@ bool parseFrameSettings(std::string_view text, FrameSettings& settings, std::str
                 error = "litShaderMode must be forward or deferred";
                 return false;
             }
+            mark(FrameSettingsField::LitShaderMode);
         } else if (key == "lodBias") {
             if (!readFloat(document, key.c_str(), settings.lodBias, error)) {
                 return false;
             }
+            mark(FrameSettingsField::LODBias);
         } else if (key == "lodBiasMode") {
             if (!readMode(document, key.c_str(), settings.lodBiasMode, error)) {
                 return false;
             }
+            mark(FrameSettingsField::LODBiasMode);
         } else if (key == "lodBiasQualityLevel") {
             if (!readInt(document, key.c_str(), settings.lodBiasQualityLevel, error)) {
                 return false;
             }
+            mark(FrameSettingsField::LODBiasQualityLevel);
         } else if (key == "maximumLODLevel") {
             if (!readInt(document, key.c_str(), settings.maximumLODLevel, error)) {
                 return false;
             }
+            mark(FrameSettingsField::MaximumLODLevel);
         } else if (key == "maximumLODLevelMode") {
             if (!readMode(document, key.c_str(), settings.maximumLODLevelMode, error)) {
                 return false;
             }
+            mark(FrameSettingsField::MaximumLODLevelMode);
         } else if (key == "maximumLODLevelQualityLevel") {
             if (!readInt(document, key.c_str(), settings.maximumLODLevelQualityLevel, error)) {
                 return false;
             }
+            mark(FrameSettingsField::MaximumLODLevelQualityLevel);
         } else if (key == "sssQualityMode") {
             if (!readMode(document, key.c_str(), settings.sssQualityMode, error)) {
                 return false;
             }
+            mark(FrameSettingsField::SssQualityMode);
         } else if (key == "sssQualityLevel") {
             if (!readInt(document, key.c_str(), settings.sssQualityLevel, error)) {
                 return false;
             }
+            mark(FrameSettingsField::SssQualityLevel);
         } else if (key == "sssCustomSampleBudget") {
             if (!readInt(document, key.c_str(), settings.sssCustomSampleBudget, error)) {
                 return false;
             }
+            mark(FrameSettingsField::SssCustomSampleBudget);
         } else if (key == "sssCustomDownsampleSteps") {
             if (!readInt(document, key.c_str(), settings.sssCustomDownsampleSteps, error)) {
                 return false;
             }
+            mark(FrameSettingsField::SssCustomDownsampleSteps);
         } else if (key == "msaaMode") {
             if (!readMSAA(document, key.c_str(), settings.msaaMode, error)) {
                 return false;
             }
+            mark(FrameSettingsField::MSAAMode);
         } else if (key == "materialQuality") {
             if (!it->is_string() || !parseMode(it->get<std::string>(), settings.materialQuality)) {
                 error = "materialQuality must be low, medium or high";
                 return false;
             }
+            mark(FrameSettingsField::MaterialQualityLevel);
         } else {
             error = "unknown frame setting '" + key + "'";
             return false;
         }
+    }
+    return true;
+}
+
+bool parseFrameSettings(std::string_view text, FrameSettings& settings, std::string& error) {
+    settings = FrameSettings::defaults(FrameSettingsRenderType::Camera);
+    error.clear();
+
+    Json document;
+    try {
+        document = Json::parse(text.begin(), text.end());
+    } catch (const Json::exception& exception) {
+        error = exception.what();
+        return false;
+    }
+    if (!document.is_object()) {
+        error = "frame settings must be a JSON object";
+        return false;
+    }
+    return parseFrameSettingsBody(document, settings, nullptr, error);
+}
+
+bool parseFrameSettingsOverride(std::string_view text, FrameSettings& settings, FrameSettingsOverrideMask& mask,
+                                std::string& error) {
+    settings = FrameSettings::defaults(FrameSettingsRenderType::Camera);
+    mask = {};
+    error.clear();
+
+    Json document;
+    try {
+        document = Json::parse(text.begin(), text.end());
+    } catch (const Json::exception& exception) {
+        error = exception.what();
+        return false;
+    }
+    if (!document.is_object()) {
+        error = "frame settings must be a JSON object";
+        return false;
+    }
+    return parseFrameSettingsBody(document, settings, &mask, error);
+}
+
+void resolveFrameSettings(FrameSettingsHistory& history, const FrameSettings& defaults,
+                          const FrameSettings& cameraSettings, const FrameSettingsOverrideMask& cameraMask,
+                          bool hasCameraOverride, const PipelineSettings& pipeline) {
+    history.defaultSettings = defaults;
+    history.cameraSettings = defaults;
+    history.cameraMask = cameraMask;
+    history.hasCameraOverride = hasCameraOverride;
+    if (hasCameraOverride) {
+        history.cameraSettings.overrideWith(cameraSettings, cameraMask);
+    }
+    history.sanitizedSettings = history.cameraSettings;
+    history.sanitizedSettings.sanitize(pipeline);
+    history.finalSettings = history.sanitizedSettings;
+}
+
+bool parseFrameSettingsDocument(std::string_view text, FrameSettingsDocument& document, std::string& error) {
+    document = {};
+    error.clear();
+
+    Json root;
+    try {
+        root = Json::parse(text.begin(), text.end());
+    } catch (const Json::exception& exception) {
+        error = exception.what();
+        return false;
+    }
+    if (!root.is_object()) {
+        error = "frame settings must be a JSON object";
+        return false;
+    }
+
+    Json defaultsDocument = root;
+    defaultsDocument.erase("cameras");
+    if (!parseFrameSettings(defaultsDocument.dump(), document.defaults, error)) {
+        return false;
+    }
+
+    const auto camerasIt = root.find("cameras");
+    if (camerasIt == root.end()) {
+        return true;
+    }
+    if (!camerasIt->is_array()) {
+        error = "cameras must be an array";
+        return false;
+    }
+
+    std::size_t index = 0;
+    for (const Json& entry : *camerasIt) {
+        const std::string prefix = "cameras[" + std::to_string(index) + "]";
+        if (!entry.is_object()) {
+            error = prefix + " must be an object";
+            return false;
+        }
+
+        FrameSettingsCameraOverride override;
+        const auto indexIt = entry.find("index");
+        if (indexIt != entry.end()) {
+            if (!indexIt->is_number_integer() || indexIt->get<long long>() < 0) {
+                error = prefix + ".index must be a non-negative integer";
+                return false;
+            }
+            const long long value = indexIt->get<long long>();
+            if (value > static_cast<long long>(UINT32_MAX)) {
+                error = prefix + ".index is out of range";
+                return false;
+            }
+            override.hasIndex = true;
+            override.index = static_cast<uint32_t>(value);
+        }
+        const auto nameIt = entry.find("name");
+        if (nameIt != entry.end()) {
+            if (!nameIt->is_string()) {
+                error = prefix + ".name must be a string";
+                return false;
+            }
+            override.name = nameIt->get<std::string>();
+        }
+        if (!override.hasIndex && override.name.empty()) {
+            error = prefix + " must provide index or name";
+            return false;
+        }
+
+        const auto settingsIt = entry.find("frameSettings");
+        if (settingsIt == entry.end()) {
+            error = prefix + ".frameSettings is required";
+            return false;
+        }
+        if (!settingsIt->is_object()) {
+            error = prefix + ".frameSettings must be an object";
+            return false;
+        }
+        if (!parseFrameSettingsOverride(settingsIt->dump(), override.settings, override.mask, error)) {
+            error = prefix + ".frameSettings: " + error;
+            return false;
+        }
+        document.cameras.push_back(std::move(override));
+        ++index;
     }
     return true;
 }
@@ -901,6 +1046,25 @@ bool loadFrameSettings(const std::string& path, FrameSettings& settings, std::st
         return false;
     }
     if (!parseFrameSettings(contents.str(), settings, error)) {
+        error = path + ": " + error;
+        return false;
+    }
+    return true;
+}
+
+bool loadFrameSettingsDocument(const std::string& path, FrameSettingsDocument& document, std::string& error) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) {
+        error = "failed to open '" + path + "'";
+        return false;
+    }
+    std::ostringstream contents;
+    contents << stream.rdbuf();
+    if (!stream.good() && !stream.eof()) {
+        error = "failed to read '" + path + "'";
+        return false;
+    }
+    if (!parseFrameSettingsDocument(contents.str(), document, error)) {
         error = path + ": " + error;
         return false;
     }

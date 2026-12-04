@@ -41,6 +41,8 @@ std::string propertyDeclaration(const PropertyInfo& property) {
         std::string declaration = textureDeclaration(property, property.samplerStage);
         if (property.type != ValueType::Gradient) {
             declaration += "\nuniform vec4 u_sg_" + property.refName + "_TexelSize;";
+        } else {
+            declaration += "\nuniform vec4 u_sg_" + property.refName + "_LUT;";
         }
         if (property.useTilingAndOffset) {
             declaration += "\nuniform vec4 u_sg_" + property.refName + "_ST;";

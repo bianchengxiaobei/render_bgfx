@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "FlipbookMotionVisual",
+  "properties": [
+    {"name": "Tint", "type": "color", "default": [0.8, 0.9, 1.0, 1.0]},
+    {"name": "Size", "type": "float", "default": 0.2},
+    {"name": "Grid", "type": "vector2", "default": [2.0, 2.0]},
+    {"name": "MotionScale", "type": "float", "default": 0.25},
+    {"name": "MainTex", "type": "texture", "default": ""},
+    {"name": "MotionMap", "type": "texture", "default": ""}
+  ],
+  "systems": [
+    {
+      "name": "FlipbookMotionParticles",
+      "capacity": 16,
+      "space": "world",
+      "bounds": {"mode": "manual", "center": [0, 1, 0], "extents": [4, 4, 4]},
+      "spawner": {
+        "rate": 0,
+        "bursts": [{"time": 0.0, "count": 4}]
+      },
+      "init": {
+        "blocks": [
+          {"type": "set_position_box", "center": [0, 1, 0], "size": [1, 0.2, 1]},
+          {"type": "set_velocity_random", "minSpeed": 0.2, "maxSpeed": 0.8},
+          {"type": "set_color", "color": {"op": "property", "name": "Tint"}},
+          {"type": "set_size", "size": {"op": "property", "name": "Size"}},
+          {"type": "set_lifetime", "lifetime": 1.5}
+        ]
+      },
+      "update": {
+        "blocks": [
+          {"type": "integrate"},
+          {"type": "age"},
+          {"type": "flipbook_play", "mode": "cycles", "cycles": 1.0, "startOffset": 0.0, "reverse": false},
+          {"type": "reap"}
+        ]
+      },
+      "outputs": [
+        {"type": "quad", "uvMode": "flipbookMotionBlend", "flipbookSize": "Grid", "motionVectorMap": "MotionMap", "motionVectorScale": "MotionScale", "lit": false, "blend": "alpha", "texture": "MainTex"}
+      ]
+    }
+  ]
+}

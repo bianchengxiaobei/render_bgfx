@@ -46,6 +46,19 @@ TEST_CASE("volumetric fog settings use HDRP fog defaults") {
     CHECK(settings.vBufferMultipleScattering);
     CHECK(settings.vBufferFallbackScreenSpace);
     CHECK(settings.vBufferBudgetMB == doctest::Approx(64.0f));
+    CHECK_FALSE(settings.clouds);
+    CHECK(settings.cloudCoverage == doctest::Approx(0.55f));
+    CHECK(settings.cloudExtinction == doctest::Approx(0.08f));
+    CHECK(settings.cloudBaseHeight == doctest::Approx(6.0f));
+    CHECK(settings.cloudTopHeight == doctest::Approx(24.0f));
+    CHECK(settings.cloudScale == doctest::Approx(0.08f));
+    CHECK(settings.cloudSpeed == doctest::Approx(0.5f));
+    CHECK(settings.cloudColor.x == doctest::Approx(1.0f));
+    CHECK(settings.cloudColor.y == doctest::Approx(1.0f));
+    CHECK(settings.cloudColor.z == doctest::Approx(1.0f));
+    CHECK_FALSE(settings.cloudsActive());
+    CHECK_FALSE(settings.areaLights);
+    CHECK_FALSE(settings.vfxFog);
     CHECK_FALSE(settings.active());
     CHECK_FALSE(settings.vBufferActive());
     CHECK(settings.vBufferVoxelCount() == 160ull * 90ull * 64ull);
@@ -92,6 +105,13 @@ TEST_CASE("volumetric fog settings sanitize invalid values") {
     settings.vBufferMaxLights = 99;
     settings.vBufferHistoryWeight = 2.0f;
     settings.vBufferBudgetMB = 1.0f;
+    settings.cloudCoverage = 2.0f;
+    settings.cloudExtinction = -1.0f;
+    settings.cloudBaseHeight = 200.0f;
+    settings.cloudTopHeight = 100.0f;
+    settings.cloudScale = 0.0f;
+    settings.cloudSpeed = 200.0f;
+    settings.cloudColor = Vec3(std::numeric_limits<float>::infinity(), -1.0f, 6.0f);
 
     sanitizeVolumetricFogSettings(settings);
     CHECK(settings.meanFreePath == doctest::Approx(400.0f));
@@ -114,6 +134,15 @@ TEST_CASE("volumetric fog settings sanitize invalid values") {
     CHECK(settings.vBufferMaxLights == 32u);
     CHECK(settings.vBufferHistoryWeight == doctest::Approx(0.95f));
     CHECK(settings.vBufferBudgetMB == doctest::Approx(8.0f));
+    CHECK(settings.cloudCoverage == doctest::Approx(1.0f));
+    CHECK(settings.cloudExtinction == doctest::Approx(0.0f));
+    CHECK(settings.cloudBaseHeight == doctest::Approx(200.0f));
+    CHECK(settings.cloudTopHeight == doctest::Approx(200.01f));
+    CHECK(settings.cloudScale == doctest::Approx(0.001f));
+    CHECK(settings.cloudSpeed == doctest::Approx(100.0f));
+    CHECK(settings.cloudColor.x == doctest::Approx(1.0f));
+    CHECK(settings.cloudColor.y == doctest::Approx(0.0f));
+    CHECK(settings.cloudColor.z == doctest::Approx(4.0f));
 
     settings.stepCount = 100;
     sanitizeVolumetricFogSettings(settings);
@@ -152,7 +181,17 @@ TEST_CASE("volumetric fog settings parse JSON") {
         "vBufferHistoryWeight": 0.6,
         "vBufferMultipleScattering": false,
         "vBufferFallbackScreenSpace": false,
-        "vBufferBudgetMB": 32.0
+        "vBufferBudgetMB": 32.0,
+        "clouds": true,
+        "cloudCoverage": 0.4,
+        "cloudExtinction": 0.12,
+        "cloudBaseHeight": 8.0,
+        "cloudTopHeight": 20.0,
+        "cloudScale": 0.05,
+        "cloudSpeed": 1.5,
+        "cloudColor": [0.9, 0.8, 0.7],
+        "areaLights": true,
+        "vfxFog": true
     })",
                                     settings, error));
     CHECK(settings.enabled);
@@ -188,12 +227,27 @@ TEST_CASE("volumetric fog settings parse JSON") {
     CHECK_FALSE(settings.vBufferMultipleScattering);
     CHECK_FALSE(settings.vBufferFallbackScreenSpace);
     CHECK(settings.vBufferBudgetMB == doctest::Approx(32.0f));
+    CHECK(settings.clouds);
+    CHECK(settings.cloudCoverage == doctest::Approx(0.4f));
+    CHECK(settings.cloudExtinction == doctest::Approx(0.12f));
+    CHECK(settings.cloudBaseHeight == doctest::Approx(8.0f));
+    CHECK(settings.cloudTopHeight == doctest::Approx(20.0f));
+    CHECK(settings.cloudScale == doctest::Approx(0.05f));
+    CHECK(settings.cloudSpeed == doctest::Approx(1.5f));
+    CHECK(settings.cloudColor.x == doctest::Approx(0.9f));
+    CHECK(settings.cloudColor.y == doctest::Approx(0.8f));
+    CHECK(settings.cloudColor.z == doctest::Approx(0.7f));
+    CHECK(settings.cloudsActive());
+    CHECK(settings.areaLights);
+    CHECK(settings.vfxFog);
 
     CHECK_FALSE(parseVolumetricFogSettings(R"({"enabled":"yes"})", settings, error));
     CHECK_FALSE(parseVolumetricFogSettings(R"({"albedo":[1,1]})", settings, error));
     CHECK_FALSE(parseVolumetricFogSettings(R"({"vBufferResolution":"96x54"})", settings, error));
     CHECK_FALSE(parseVolumetricFogSettings(R"({"vBufferResolution":"0x54x32"})", settings, error));
     CHECK_FALSE(parseVolumetricFogSettings(R"({"vBufferDepthDistribution":"linear"})", settings, error));
+    CHECK_FALSE(parseVolumetricFogSettings(R"({"cloudColor":[1,1]})", settings, error));
+    CHECK_FALSE(parseVolumetricFogSettings(R"({"vfxFog":"yes"})", settings, error));
     CHECK_FALSE(parseVolumetricFogSettings("[1,2,3]", settings, error));
 }
 
@@ -250,6 +304,44 @@ TEST_CASE("vBuffer reconstruction handles perspective divide") {
     CHECK(direction.z == doctest::Approx(1.0f));
 }
 
+TEST_CASE("vBuffer surface history rejects depth and normal discontinuities") {
+    const Vec3 normal = Vec3(0.0f, 0.0f, 1.0f);
+    CHECK(fogVBufferSurfaceHistoryMatches(10.0f, normal, 10.1f, normal));
+    CHECK(fogVBufferSurfaceHistoryMatches(1.0f, normal, 1.04f, normal));
+    CHECK_FALSE(fogVBufferSurfaceHistoryMatches(10.0f, normal, 10.5f, normal));
+    CHECK_FALSE(fogVBufferSurfaceHistoryMatches(10.0f, normal, 10.0f, Vec3(1.0f, 0.0f, 0.0f)));
+    CHECK_FALSE(fogVBufferSurfaceHistoryMatches(10.0f, normal, 10.0f, Vec3(0.0f, 0.0f, -1.0f)));
+}
+
+TEST_CASE("fog area light CPU reference clamps to rectangle and tube") {
+    const Vec3 center(0.0f, 2.0f, 0.0f);
+    const Vec3 right(1.0f, 0.0f, 0.0f);
+    const Vec3 up(0.0f, 1.0f, 0.0f);
+
+    const FogAreaLightSample rectangle =
+        sampleFogAreaLight(center, right, 1.0f, up, 0.5f, false, 10.0f, Vec3(0.0f, 1.0f, 2.0f));
+    CHECK(rectangle.distanceSquared == doctest::Approx(4.25f));
+    CHECK(rectangle.direction.x == doctest::Approx(0.0f));
+    CHECK(rectangle.direction.y == doctest::Approx(0.2425356f));
+    CHECK(rectangle.direction.z == doctest::Approx(-0.9701425f));
+    CHECK(rectangle.attenuation > 0.0f);
+
+    const FogAreaLightSample clamped =
+        sampleFogAreaLight(center, right, 0.25f, up, 0.25f, false, 10.0f, Vec3(2.0f, 2.0f, 0.0f));
+    CHECK(clamped.direction.x == doctest::Approx(-1.0f));
+    CHECK(clamped.direction.y == doctest::Approx(0.0f));
+
+    const FogAreaLightSample tube =
+        sampleFogAreaLight(center, right, 0.5f, up, 0.5f, true, 10.0f, Vec3(-1.0f, 2.0f, 0.0f));
+    CHECK(tube.direction.x == doctest::Approx(1.0f));
+    CHECK(tube.direction.y == doctest::Approx(0.0f));
+    CHECK(tube.attenuation > 0.0f);
+
+    const FogAreaLightSample outsideRange =
+        sampleFogAreaLight(center, right, 1.0f, up, 1.0f, false, 1.0f, Vec3(0.0f, 2.0f, 10.0f));
+    CHECK(outsideRange.attenuation == doctest::Approx(0.0f));
+}
+
 TEST_CASE("vBuffer density evaluates height fog and local volumes") {
     VolumetricFogSettings settings;
     settings.enabled = true;
@@ -289,6 +381,32 @@ TEST_CASE("vBuffer density evaluates height fog and local volumes") {
     const FogVBufferSample disabled =
         evaluateFogVBufferDensity(settings, &volume, 1, Vec3(0.0f, 0.0f, 0.0f), 1.0f);
     CHECK(disabled.extinction == doctest::Approx(base.extinction));
+}
+
+TEST_CASE("vBuffer CPU density includes VFX fog volumes when local volumes are disabled") {
+    VolumetricFogSettings settings;
+    settings.enabled = true;
+    settings.meanFreePath = 10.0f;
+    settings.baseHeight = 0.0f;
+    settings.localVolumes = false;
+    settings.vfxFog = true;
+
+    LocalFogVolume volume;
+    volume.center = Vec3(0.0f, 0.0f, 0.0f);
+    volume.size = Vec3(4.0f, 4.0f, 4.0f);
+    volume.meanFreePath = 4.0f;
+    volume.positiveFade = Vec3(0.1f, 0.1f, 0.1f);
+    volume.negativeFade = Vec3(0.1f, 0.1f, 0.1f);
+    volume.distanceFadeStart = 0.0f;
+    volume.distanceFadeEnd = 1000.0f;
+
+    const float base = settings.extinction();
+    const FogVBufferSample inside =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(0.0f, 0.0f, 0.0f), 0.0f);
+    CHECK(inside.extinction == doctest::Approx(base + volume.extinction()));
+    const FogVBufferSample outside =
+        evaluateFogVBufferDensity(settings, &volume, 1, Vec3(4.0f, 0.0f, 0.0f), 0.0f);
+    CHECK(outside.extinction == doctest::Approx(base));
 }
 
 TEST_CASE("vBuffer CPU density samples local fog mask") {

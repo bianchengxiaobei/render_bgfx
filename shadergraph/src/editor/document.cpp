@@ -1,4 +1,4 @@
-﻿#include "sg/editor.h"
+#include "sg/editor.h"
 
 #include "editor_internal.h"
 
@@ -54,6 +54,7 @@ std::unique_ptr<Document> Document::open(const std::filesystem::path& graphPath,
         syncLayoutFromGraph(state);
     }
     assignFallbackNodePositions(state);
+    refreshSubGraphNodes(state);
     state.layout.revision = state.revision;
     validateState(state);
     error.clear();

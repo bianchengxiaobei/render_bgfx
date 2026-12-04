@@ -122,8 +122,9 @@ float hbgSGVirtualTextureFeedbackSelected(vec2 screenPos, float slot, float coun
 }
 vec4 hbgSGVirtualTextureMipSample(sampler2DArray pageTable,
                                   sampler2DArray physical, vec2 uv, float layer,
-                                  vec4 pageTableSize, vec4 cacheSize, float lod,
-                                  float trilinear, out float valid)
+                                  float physicalLayer, vec4 pageTableSize,
+                                  vec4 cacheSize, float lod, float trilinear,
+                                  out float valid)
 {
     valid = 1.0;
     vec2 basePages = max(pageTableSize.xy, vec2(1.0, 1.0));
@@ -144,7 +145,7 @@ vec4 hbgSGVirtualTextureMipSample(sampler2DArray pageTable,
         valid = 0.0;
         return vec4(1.0, 1.0, 1.0, 1.0);
     }
-    vec4 result = hbgSGVirtualTextureSamplePage(physical, layer, local, slot, cacheSize);
+    vec4 result = hbgSGVirtualTextureSamplePage(physical, physicalLayer, local, slot, cacheSize);
     if (trilinear > 0.5 && blend > 0.0 && mip < maxMip)
     {
         float nextMip = mip + 1.0;
@@ -160,19 +161,19 @@ vec4 hbgSGVirtualTextureMipSample(sampler2DArray pageTable,
             vec2 nextLocal = clamp(nextScaledUv - nextPage, vec2(0.0, 0.0),
                                    vec2(1.0, 1.0));
             vec4 nextSample = hbgSGVirtualTextureSamplePage(
-                physical, layer, nextLocal, nextSlot, cacheSize);
+                physical, physicalLayer, nextLocal, nextSlot, cacheSize);
             result = mix(result, nextSample, blend);
         }
     }
     return result;
 }
 vec4 hbgSGVirtualTextureSample(sampler2DArray pageTable, sampler2DArray physical,
-                               vec2 uv, float layer, vec4 pageTableSize,
-                               vec4 cacheSize, float feedbackEnabled, float lod,
-                               float quality, vec2 dx, vec2 dy, vec2 addressUv,
-                               float addressMode, float feedbackStack,
-                               vec2 feedbackScreen, float feedbackSlot,
-                               float feedbackCount)
+                               vec2 uv, float layer, float physicalLayer,
+                               vec4 pageTableSize, vec4 cacheSize,
+                               float feedbackEnabled, float lod, float quality,
+                               vec2 dx, vec2 dy, vec2 addressUv, float addressMode,
+                               float feedbackStack, vec2 feedbackScreen,
+                               float feedbackSlot, float feedbackCount)
 {
     vec2 basePages = max(pageTableSize.xy, vec2(1.0, 1.0));
     float maxMip = max(pageTableSize.w, 0.0);
@@ -223,7 +224,7 @@ vec4 hbgSGVirtualTextureSample(sampler2DArray pageTable, sampler2DArray physical
     }
     float baseValid;
     vec4 baseResult = hbgSGVirtualTextureMipSample(pageTable, physical, uv, layer,
-        pageTableSize, cacheSize, lod, quality, baseValid);
+        physicalLayer, pageTableSize, cacheSize, lod, quality, baseValid);
     if (taps <= 1.5)
     {
         return baseResult;
@@ -243,7 +244,8 @@ vec4 hbgSGVirtualTextureSample(sampler2DArray pageTable, sampler2DArray physical
             addressUv + axis * offset, addressMode);
         float tapValid;
         vec4 tapSample = hbgSGVirtualTextureMipSample(pageTable, physical,
-            tapUv, layer, pageTableSize, cacheSize, anisoLod, 1.0, tapValid);
+            tapUv, layer, physicalLayer, pageTableSize, cacheSize, anisoLod, 1.0,
+            tapValid);
         if (tapValid < 0.5)
         {
             tapSample = baseResult;
@@ -251,5 +253,23 @@ vec4 hbgSGVirtualTextureSample(sampler2DArray pageTable, sampler2DArray physical
         result += tapSample;
     }
     return result / taps;
+}
+vec4 hbgSGVirtualTexturePackFeedback()
+{
+    float id0 = floor(clamp(g_sg_vtFeedback.w, 0.0, 1.0) * 255.0 + 0.5);
+    float id1 = floor(clamp(g_sg_vtFeedbackSecondary.w, 0.0, 1.0) * 255.0 + 0.5);
+    float id2 = floor(clamp(g_sg_vtFeedbackTertiary.w, 0.0, 1.0) * 255.0 + 0.5);
+    float p0 = floor(clamp(g_sg_vtFeedback.x, 0.0, 1.0) * 255.0 + 0.5) +
+               floor(clamp(g_sg_vtFeedback.y, 0.0, 1.0) * 255.0 + 0.5) * 256.0 +
+               floor(clamp(g_sg_vtFeedback.z, 0.0, 1.0) * 255.0 + 0.5) * 65536.0;
+    float p1 = floor(clamp(g_sg_vtFeedbackSecondary.x, 0.0, 1.0) * 255.0 + 0.5) +
+               floor(clamp(g_sg_vtFeedbackSecondary.y, 0.0, 1.0) * 255.0 + 0.5) * 256.0 +
+               floor(clamp(g_sg_vtFeedbackSecondary.z, 0.0, 1.0) * 255.0 + 0.5) * 65536.0;
+    float p2 = floor(clamp(g_sg_vtFeedbackTertiary.x, 0.0, 1.0) * 255.0 + 0.5) +
+               floor(clamp(g_sg_vtFeedbackTertiary.y, 0.0, 1.0) * 255.0 + 0.5) * 256.0 +
+               floor(clamp(g_sg_vtFeedbackTertiary.z, 0.0, 1.0) * 255.0 + 0.5) * 65536.0;
+    float flags = (id0 > 0.5 ? 1.0 : 0.0) + (id1 > 0.5 ? 2.0 : 0.0) +
+                  (id2 > 0.5 ? 4.0 : 0.0);
+    return vec4(p0, p1, p2, id0 + flags * 256.0);
 }
 )VT_HELPERS";

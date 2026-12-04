@@ -1,0 +1,11 @@
+{
+  "materials": {
+    "GraphMat": {
+      "shader": "vt_vertex_displacement.sgb",
+      "textureOverrides": {
+        "_VT_Base": "../vt_golden/vt_golden_base.bmp"
+      },
+      "materialType": "lit"
+    }
+  }
+}

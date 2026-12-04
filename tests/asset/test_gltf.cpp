@@ -75,6 +75,14 @@ constexpr char kUastcAlphaKtx2Hex[] =
     "60000045020004031010193b44c06d8055d951101019bb45c06da057bc01c26d7c569c00c26d5c54d93844ccd9b845cc"
     "d9b901ced99900ce0900075002380238021c710812805dc02e33f7d43a2f";
 
+constexpr char kUastcHdrKtx2Hex[] =
+    "ab4b5458203230bb0d0a1a0ad0cb9b3b0100000008000000080000000000000000000000010000000100000002000000"
+    "680000002c000000940000002400000000000000000000000000000000000000b8000000000000004900000000000000"
+    "40000000000000002c0000000000000002002800a701010003030000000000000000000000007f000000000000000000"
+    "ffffffff1f0000004b545877726974657200426173697320556e6976657273616c20312e3530000028b52ffd20400102"
+    "004262ef58eeaadb15f93f3a235845000042626f586eaa9b15f33f3aa39c4980084262754eab594032df99ad9a9bbe45"
+    "30426279fa2a191e10a00c61a2edaccfa8";
+
 constexpr char kArrayEtc1sKtx2Hex[] =
     "ab4b5458203230bb0d0a1a0a000000000100000008000000080000000000000002000000010000000400000001000000"
     "b00000002c000000dc00000024000000000100000000000018010000000000001e020000000000000300000000000000"
@@ -1060,7 +1068,8 @@ TEST_CASE("glTF loader reads mesh material camera and light") {
                 "evsmVarianceBias":0.0005,
                 "evsmBlurPasses":3
             }
-        }]
+        }],
+        "cameras":[{"index":0,"frameSettings":{"litShaderMode":"forward","fields":{"SSAO":false,"SSR":true}}}]
     })";
     writeFile(sidecarPath, sidecar.data(), sidecar.size());
 
@@ -1132,6 +1141,12 @@ TEST_CASE("glTF loader reads mesh material camera and light") {
     REQUIRE(scene.cameras.size() == 1);
     CHECK(scene.cameras[0].projection == render::Camera::Projection::Perspective);
     CHECK(scene.cameras[0].yfov == doctest::Approx(0.7f));
+    CHECK(scene.cameras[0].hasCustomFrameSettings);
+    CHECK(scene.cameras[0].frameSettings.litShaderMode() == render::LitShaderMode::Forward);
+    CHECK(scene.cameras[0].frameSettingsMask.isOverridden(render::FrameSettingsField::SSAO));
+    CHECK(scene.cameras[0].frameSettingsMask.isOverridden(render::FrameSettingsField::SSR));
+    CHECK_FALSE(scene.cameras[0].frameSettings.isEnabled(render::FrameSettingsField::SSAO));
+    CHECK(scene.cameras[0].frameSettings.isEnabled(render::FrameSettingsField::SSR));
 
     REQUIRE(scene.lights.size() == 1);
     CHECK(scene.lights[0].type == render::LightType::Point);
@@ -1285,6 +1300,17 @@ TEST_CASE("glTF loader applies morph targets and weight animation") {
     CHECK(deformed[0].normal.x == doctest::Approx(0.4472136f));
     CHECK(deformed[0].normal.z == doctest::Approx(0.8944272f));
     CHECK(Mesh::computeBounds(deformed).max.x > Mesh::computeBounds(mesh.vertices).max.x);
+
+    const Bounds morphedBounds = mesh.computeMorphedBounds({0.5f});
+    const Bounds deformedBounds = Mesh::computeBounds(deformed);
+    CHECK(morphedBounds.min.x == doctest::Approx(deformedBounds.min.x));
+    CHECK(morphedBounds.min.y == doctest::Approx(deformedBounds.min.y));
+    CHECK(morphedBounds.max.x == doctest::Approx(deformedBounds.max.x));
+    CHECK(morphedBounds.max.y == doctest::Approx(deformedBounds.max.y));
+    const Bounds baseMorphBounds = mesh.computeMorphedBounds({0.0f});
+    const Bounds baseBounds = Mesh::computeBounds(mesh.vertices);
+    CHECK(baseMorphBounds.min.x == doctest::Approx(baseBounds.min.x));
+    CHECK(baseMorphBounds.max.x == doctest::Approx(baseBounds.max.x));
 
     REQUIRE(scene.animations.size() == 1u);
     REQUIRE(scene.animations[0].channels.size() == 1u);
@@ -1622,6 +1648,37 @@ TEST_CASE("mesh computes deformed bounds") {
     REQUIRE(skinnedBounds.valid());
     CHECK(skinnedBounds.min.x == doctest::Approx(deformedBounds.min.x));
     CHECK(skinnedBounds.max.x == doctest::Approx(deformedBounds.max.x));
+}
+
+TEST_CASE("mesh computes combined morph and skin bounds") {
+    Mesh mesh;
+    MeshVertex first;
+    first.position = Vec3(0.0f, 0.0f, 0.0f);
+    MeshVertex last;
+    last.position = Vec3(2.0f, 0.0f, 0.0f);
+    mesh.vertices = {first, last};
+    mesh.morphTargets.resize(1);
+    mesh.morphTargets[0].positionDeltas = {Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 3.0f, 0.0f)};
+    mesh.skinVertices.resize(2);
+    mesh.skinVertices[0] = {0, 1};
+    mesh.skinVertices[1] = {1, 1};
+    mesh.skinInfluences = {{0, 1.0f}, {0, 1.0f}};
+
+    Mat4 translated = Mat4::identity();
+    translated[12] = 3.0f;
+    const std::vector<Mat4> matrices = {translated};
+    std::vector<MeshVertex> deformed;
+    mesh.applyMorphWeights({0.5f}, deformed);
+    mesh.applySkinning(matrices, deformed);
+    const Bounds expected = Mesh::computeBounds(deformed);
+    REQUIRE(expected.valid());
+
+    const Bounds combined = mesh.computeSkinMorphedBounds({0.5f}, matrices);
+    REQUIRE(combined.valid());
+    CHECK(combined.min.x == doctest::Approx(expected.min.x));
+    CHECK(combined.min.y == doctest::Approx(expected.min.y));
+    CHECK(combined.max.x == doctest::Approx(expected.max.x));
+    CHECK(combined.max.y == doctest::Approx(expected.max.y));
 }
 
 TEST_CASE("glTF loader applies texture sampler wrap and filter") {
@@ -2073,12 +2130,14 @@ TEST_CASE("scene sidecar loads flat water settings") {
     const std::filesystem::path foamTexturePath = directory / "water_foam.png";
     const std::filesystem::path foamMaskPath = directory / "water_foam_mask.png";
     const std::filesystem::path waterMaskPath = directory / "water_mask.png";
+    const std::filesystem::path currentMapPath = directory / "water_current.png";
 
     const std::vector<uint8_t> buffer = makeTriangleBuffer();
     writeFile(bufferPath, buffer.data(), buffer.size());
     writeFile(foamTexturePath, kDecalPng, sizeof(kDecalPng));
     writeFile(foamMaskPath, kDecalPng, sizeof(kDecalPng));
     writeFile(waterMaskPath, kDecalPng, sizeof(kDecalPng));
+    writeFile(currentMapPath, kDecalPng, sizeof(kDecalPng));
     std::string json = makeGltf("", false, false);
     const std::size_t uri = json.find("\"uri\":\"triangle.bin\"");
     REQUIRE(uri != std::string::npos);
@@ -2108,7 +2167,22 @@ TEST_CASE("scene sidecar loads flat water settings") {
                 "ripplesOrientation": 120.0,
                 "ripplesOrientationInherit": false,
                 "currentSpeed": 3.5,
+                "largeCurrentSpeed": 2.5,
+                "ripplesCurrentSpeed": 1.25,
                 "currentDirection": [0.25, 0.75],
+                "largeCurrentMap": "water_current.png",
+                "largeCurrentRegionExtent": [70.0, 50.0],
+                "largeCurrentRegionOffset": [-2.0, 1.5],
+                "largeCurrentMapInfluence": 0.6,
+                "ripplesCurrentMap": "water_current.png",
+                "ripplesCurrentRegionExtent": [35.0, 25.0],
+                "ripplesCurrentRegionOffset": [3.0, -4.0],
+                "ripplesCurrentMapInfluence": 0.4,
+                "currentDecal": {
+                    "position": [1.0, 0.0, 2.0],
+                    "rotation": [0.0, 45.0, 0.0],
+                    "size": [30.0, 1.0, 40.0]
+                },
                 "normalStrength": 0.6,
                 "refraction": 0.75,
                 "maxRefractionDistance": 0.4,
@@ -2119,6 +2193,15 @@ TEST_CASE("scene sidecar loads flat water settings") {
                 "largeChaos": 0.35,
                 "ripplesWindSpeed": 16.0,
                 "ripplesChaos": 0.65,
+                "oceanThreeBand": true,
+                "largeBand1Multiplier": 0.7,
+                "largeBand1SizeRatio": 6.0,
+                "largeBand0FadeStart": 1200.0,
+                "largeBand0FadeDistance": 2400.0,
+                "largeBand1FadeStart": 250.0,
+                "largeBand1FadeDistance": 700.0,
+                "ripplesFadeStart": 40.0,
+                "ripplesFadeDistance": 180.0,
                 "foam": true,
                 "foamColor": [0.9, 0.95, 1.0],
                 "simulationFoamAmount": 0.6,
@@ -2167,7 +2250,25 @@ TEST_CASE("scene sidecar loads flat water settings") {
     CHECK_FALSE(water.surfaceRipplesOrientationInherit);
     CHECK(water.surfaceRipplesOrientation == doctest::Approx(120.0f));
     CHECK(water.surfaceCurrentSpeed == doctest::Approx(3.5f));
+    CHECK(water.surfaceLargeCurrentSpeed == doctest::Approx(2.5f));
+    CHECK(water.surfaceLargeCurrentSpeedSpecified);
+    CHECK(water.surfaceRipplesCurrentSpeed == doctest::Approx(1.25f));
+    CHECK(water.surfaceRipplesCurrentSpeedSpecified);
+    CHECK(water.surfaceLargeCurrentSpeedValue() == doctest::Approx(2.5f));
+    CHECK(water.surfaceRipplesCurrentSpeedValue() == doctest::Approx(1.25f));
     CHECK(water.surfaceCurrentDirection == Vec2(0.25f, 0.75f));
+    CHECK(water.surfaceLargeCurrentMapImage >= 0);
+    CHECK(water.surfaceLargeCurrentRegionExtent == Vec2(70.0f, 50.0f));
+    CHECK(water.surfaceLargeCurrentRegionOffset == Vec2(-2.0f, 1.5f));
+    CHECK(water.surfaceLargeCurrentMapInfluence == doctest::Approx(0.6f));
+    CHECK(water.surfaceRipplesCurrentMapImage >= 0);
+    CHECK(water.surfaceRipplesCurrentRegionExtent == Vec2(35.0f, 25.0f));
+    CHECK(water.surfaceRipplesCurrentRegionOffset == Vec2(3.0f, -4.0f));
+    CHECK(water.surfaceRipplesCurrentMapInfluence == doctest::Approx(0.4f));
+    CHECK(water.surfaceCurrentDecalEnabled);
+    CHECK(water.surfaceCurrentDecalPosition == Vec3(1.0f, 0.0f, 2.0f));
+    CHECK(water.surfaceCurrentDecalRotation == Vec3(0.0f, 45.0f, 0.0f));
+    CHECK(water.surfaceCurrentDecalSize == Vec3(30.0f, 1.0f, 40.0f));
     CHECK(water.surfaceNormalStrength == doctest::Approx(0.6f));
     CHECK(water.surfaceRefraction == doctest::Approx(0.75f));
     CHECK(water.surfaceMaxRefractionDistance == doctest::Approx(0.4f));
@@ -2182,6 +2283,15 @@ TEST_CASE("scene sidecar loads flat water settings") {
     CHECK(water.surfaceRipplesWindSpeed == doctest::Approx(16.0f));
     CHECK(water.surfaceRipplesChaos == doctest::Approx(0.65f));
     CHECK(water.surfaceRipplesChaosSpecified);
+    CHECK(water.surfaceOceanThreeBand);
+    CHECK(water.surfaceLargeBand1Multiplier == doctest::Approx(0.7f));
+    CHECK(water.surfaceLargeBand1SizeRatio == doctest::Approx(6.0f));
+    CHECK(water.surfaceLargeBand0FadeStart == doctest::Approx(1200.0f));
+    CHECK(water.surfaceLargeBand0FadeDistance == doctest::Approx(2400.0f));
+    CHECK(water.surfaceLargeBand1FadeStart == doctest::Approx(250.0f));
+    CHECK(water.surfaceLargeBand1FadeDistance == doctest::Approx(700.0f));
+    CHECK(water.surfaceRipplesFadeStart == doctest::Approx(40.0f));
+    CHECK(water.surfaceRipplesFadeDistance == doctest::Approx(180.0f));
     CHECK(water.surfaceLargeChaosAmount() == doctest::Approx(0.35f));
     CHECK(water.surfaceRipplesChaosAmount() == doctest::Approx(0.65f));
     CHECK(water.surfaceEnvPerceptualRoughness() == doctest::Approx(0.0f));
@@ -2256,7 +2366,21 @@ TEST_CASE("water settings sanitize surface parameters") {
     settings.surfaceRipplesOrientationInherit = false;
     settings.surfaceRipplesOrientation = 450.0f;
     settings.surfaceCurrentSpeed = -1.0f;
+    settings.surfaceLargeCurrentSpeed = -2.0f;
+    settings.surfaceLargeCurrentSpeedSpecified = true;
+    settings.surfaceRipplesCurrentSpeed = 200000.0f;
+    settings.surfaceRipplesCurrentSpeedSpecified = true;
     settings.surfaceCurrentDirection = Vec2(100000.0f, -100000.0f);
+    settings.surfaceLargeCurrentRegionExtent = Vec2(-4.0f, 200000.0f);
+    settings.surfaceLargeCurrentRegionOffset = Vec2(200000.0f, -200000.0f);
+    settings.surfaceLargeCurrentMapInfluence = 2.0f;
+    settings.surfaceRipplesCurrentRegionExtent = Vec2(200000.0f, -4.0f);
+    settings.surfaceRipplesCurrentRegionOffset = Vec2(-200000.0f, 200000.0f);
+    settings.surfaceRipplesCurrentMapInfluence = -1.0f;
+    settings.surfaceCurrentDecalEnabled = true;
+    settings.surfaceCurrentDecalPosition = Vec3(200000.0f, -200000.0f, 200000.0f);
+    settings.surfaceCurrentDecalRotation = Vec3(-200000.0f, 200000.0f, -200000.0f);
+    settings.surfaceCurrentDecalSize = Vec3(-4.0f, 0.0f, 200000.0f);
     settings.surfaceNormalStrength = 9.0f;
     settings.surfaceRefraction = 2.0f;
     settings.surfaceMaxRefractionDistance = -1.0f;
@@ -2269,6 +2393,15 @@ TEST_CASE("water settings sanitize surface parameters") {
     settings.surfaceRipplesWindSpeed = -1.0f;
     settings.surfaceRipplesChaos = -2.0f;
     settings.surfaceRipplesChaosSpecified = true;
+    settings.surfaceOceanThreeBand = true;
+    settings.surfaceLargeBand1Multiplier = 9.0f;
+    settings.surfaceLargeBand1SizeRatio = -2.0f;
+    settings.surfaceLargeBand0FadeStart = -1.0f;
+    settings.surfaceLargeBand0FadeDistance = -2.0f;
+    settings.surfaceLargeBand1FadeStart = 200000.0f;
+    settings.surfaceLargeBand1FadeDistance = -3.0f;
+    settings.surfaceRipplesFadeStart = -4.0f;
+    settings.surfaceRipplesFadeDistance = 200000.0f;
     settings.surfaceFoamColor = Vec3(-1.0f, 20.0f, 2.0f);
     settings.surfaceSimulationFoamAmount = 9.0f;
     settings.surfaceFoamSmoothness = -1.0f;
@@ -2295,7 +2428,20 @@ TEST_CASE("water settings sanitize surface parameters") {
     CHECK_FALSE(settings.surfaceRipplesOrientationInherit);
     CHECK(settings.surfaceRipplesOrientation == doctest::Approx(90.0f));
     CHECK(settings.surfaceCurrentSpeed == doctest::Approx(0.0f));
+    CHECK(settings.surfaceLargeCurrentSpeed == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesCurrentSpeed == doctest::Approx(1000.0f));
+    CHECK(settings.surfaceLargeCurrentSpeedValue() == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesCurrentSpeedValue() == doctest::Approx(1000.0f));
     CHECK(settings.surfaceCurrentDirection == Vec2(1000.0f, -1000.0f));
+    CHECK(settings.surfaceLargeCurrentRegionExtent == Vec2(1.0e-3f, 100000.0f));
+    CHECK(settings.surfaceLargeCurrentRegionOffset == Vec2(100000.0f, -100000.0f));
+    CHECK(settings.surfaceLargeCurrentMapInfluence == doctest::Approx(1.0f));
+    CHECK(settings.surfaceRipplesCurrentRegionExtent == Vec2(100000.0f, 1.0e-3f));
+    CHECK(settings.surfaceRipplesCurrentRegionOffset == Vec2(-100000.0f, 100000.0f));
+    CHECK(settings.surfaceRipplesCurrentMapInfluence == doctest::Approx(0.0f));
+    CHECK(settings.surfaceCurrentDecalPosition == Vec3(100000.0f, -100000.0f, 100000.0f));
+    CHECK(settings.surfaceCurrentDecalRotation == Vec3(-100000.0f, 100000.0f, -100000.0f));
+    CHECK(settings.surfaceCurrentDecalSize == Vec3(1.0e-3f, 1.0e-3f, 100000.0f));
     CHECK(settings.surfaceNormalStrength == doctest::Approx(4.0f));
     CHECK(settings.surfaceRefraction == doctest::Approx(1.0f));
     CHECK(settings.surfaceMaxRefractionDistance == doctest::Approx(0.0f));
@@ -2308,6 +2454,15 @@ TEST_CASE("water settings sanitize surface parameters") {
     CHECK(settings.surfaceLargeChaosAmount() == doctest::Approx(1.0f));
     CHECK(settings.surfaceRipplesChaos == doctest::Approx(0.0f));
     CHECK(settings.surfaceRipplesChaosAmount() == doctest::Approx(0.0f));
+    CHECK(settings.surfaceOceanThreeBand);
+    CHECK(settings.surfaceLargeBand1Multiplier == doctest::Approx(4.0f));
+    CHECK(settings.surfaceLargeBand1SizeRatio == doctest::Approx(1.0f));
+    CHECK(settings.surfaceLargeBand0FadeStart == doctest::Approx(0.0f));
+    CHECK(settings.surfaceLargeBand0FadeDistance == doctest::Approx(0.0f));
+    CHECK(settings.surfaceLargeBand1FadeStart == doctest::Approx(100000.0f));
+    CHECK(settings.surfaceLargeBand1FadeDistance == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesFadeStart == doctest::Approx(0.0f));
+    CHECK(settings.surfaceRipplesFadeDistance == doctest::Approx(100000.0f));
     CHECK(settings.surfaceLargeWindAmplitude() == doctest::Approx(1.0f));
     settings.surfaceLargeWindSpeedSpecified = true;
     settings.surfaceLargeWindSpeed = 30.0f;
@@ -2563,7 +2718,17 @@ TEST_CASE("scene sidecar loads VFX instances and properties") {
                 {"name": "Tint", "type": "color", "value": [1.0, 0.0, 0.0, 1.0]},
                 {"name": "Size", "type": "float", "value": 0.3},
                 {"name": "Direction", "type": "vector3", "value": [0.0, 1.0, 0.0]}
-            ]
+            ],
+            "fog": {
+                "enabled": true,
+                "albedo": [0.8, 0.9, 1.0],
+                "meanFreePath": 4.0,
+                "edgeFade": 0.35,
+                "boundsPadding": 0.75,
+                "falloff": "exponential",
+                "distanceFadeStart": 5.0,
+                "distanceFadeEnd": 20.0
+            }
         }]
     })";
     writeFile(sidecarPath, sidecar.data(), sidecar.size());
@@ -2583,6 +2748,16 @@ TEST_CASE("scene sidecar loads VFX instances and properties") {
     CHECK_FALSE(instance.playOnAwake);
     CHECK(instance.playRate == doctest::Approx(0.5f));
     CHECK(instance.randomSeed == 42u);
+    REQUIRE(instance.fog.enabled);
+    CHECK(instance.fog.albedo.x == doctest::Approx(0.8f));
+    CHECK(instance.fog.albedo.y == doctest::Approx(0.9f));
+    CHECK(instance.fog.albedo.z == doctest::Approx(1.0f));
+    CHECK(instance.fog.meanFreePath == doctest::Approx(4.0f));
+    CHECK(instance.fog.edgeFade == doctest::Approx(0.35f));
+    CHECK(instance.fog.boundsPadding == doctest::Approx(0.75f));
+    CHECK(instance.fog.falloff == render::LocalFogFalloff::Exponential);
+    CHECK(instance.fog.distanceFadeStart == doctest::Approx(5.0f));
+    CHECK(instance.fog.distanceFadeEnd == doctest::Approx(20.0f));
     REQUIRE(instance.properties.size() == 3u);
     CHECK(instance.properties[0].name == "Tint");
     CHECK(instance.properties[0].kind == render::VfxPropertyKind::Color);
@@ -2742,6 +2917,22 @@ TEST_CASE("texture loader transcodes BasisU UASTC alpha KTX2") {
     CHECK(image.format == gfx::TextureFormat::BC7);
     CHECK(image.isCompressed());
     CHECK(image.pixels.size() == 368u);
+    CHECK(std::any_of(image.pixels.begin(), image.pixels.end(), [](uint8_t value) { return value != 0; }));
+}
+
+TEST_CASE("texture loader transcodes BasisU UASTC HDR KTX2 to BC6HU") {
+    const std::vector<uint8_t> bytes = decodeHex(kUastcHdrKtx2Hex);
+    REQUIRE_FALSE(bytes.empty());
+
+    ImageAsset image;
+    std::string error;
+    REQUIRE_MESSAGE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error), error);
+    CHECK(image.width == 8u);
+    CHECK(image.height == 8u);
+    CHECK(image.mipCount == 1u);
+    CHECK(image.format == gfx::TextureFormat::BC6HU);
+    CHECK(image.isCompressed());
+    CHECK(image.pixels.size() == 64u);
     CHECK(std::any_of(image.pixels.begin(), image.pixels.end(), [](uint8_t value) { return value != 0; }));
 }
 

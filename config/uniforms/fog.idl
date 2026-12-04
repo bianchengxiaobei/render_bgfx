@@ -7,6 +7,10 @@ block Fog {
     vec4 params5; # x=maxPunctualLights, y=temporalJitter, z=useCluster, w=VBuffer log depth distribution
     vec4 params6; # x=localVolumeCount, y=localMaskCount, z=localVolumesEnabled, w=maxLocalVolumes
     vec4 vbuffer; # x=VBuffer depth extent, y=flags (1 active, 2 filtered, 4 history), z=multiple scattering, w=frame index
+    vec4 clouds; # x=coverage, y=extinction, z=base height, w=top height
+    vec4 clouds2; # x=noise scale, y=speed, z=cloudsEnabled, w=unused
+    vec4 cloudColor; # rgb=cloud albedo
+    vec4 lightingOptions; # x=areaLightsEnabled
     vec4 localObbRight[8]; # xyz=unit right, w=shape (0 box, 1 sphere)
     vec4 localObbUp[8]; # xyz=unit up, w=mask slot (-1 none)
     vec4 localObbExtents[8]; # xyz=half extents

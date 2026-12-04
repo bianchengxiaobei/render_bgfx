@@ -11,6 +11,8 @@ bool isBindlessMaterialTextureFormat(gfx::TextureFormat format) {
     case gfx::TextureFormat::BC1:
     case gfx::TextureFormat::BC3:
     case gfx::TextureFormat::BC5:
+    case gfx::TextureFormat::BC6H:
+    case gfx::TextureFormat::BC6HU:
     case gfx::TextureFormat::BC7:
         return true;
     default:
@@ -20,7 +22,8 @@ bool isBindlessMaterialTextureFormat(gfx::TextureFormat format) {
 
 bool isBindlessMaterialTextureCompressed(gfx::TextureFormat format) {
     return format == gfx::TextureFormat::BC1 || format == gfx::TextureFormat::BC3 ||
-           format == gfx::TextureFormat::BC5 || format == gfx::TextureFormat::BC7;
+           format == gfx::TextureFormat::BC5 || format == gfx::TextureFormat::BC6H ||
+           format == gfx::TextureFormat::BC6HU || format == gfx::TextureFormat::BC7;
 }
 
 uint32_t bindlessMaterialTextureBlockExtent(gfx::TextureFormat format) {
@@ -33,6 +36,8 @@ uint32_t bindlessMaterialTextureBlockBytes(gfx::TextureFormat format) {
     case gfx::TextureFormat::BC5:
         return 8;
     case gfx::TextureFormat::BC3:
+    case gfx::TextureFormat::BC6H:
+    case gfx::TextureFormat::BC6HU:
     case gfx::TextureFormat::BC7:
         return 16;
     default:

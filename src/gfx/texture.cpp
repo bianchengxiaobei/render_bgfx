@@ -46,6 +46,10 @@ bgfx::TextureFormat::Enum toBgfx(TextureFormat format) {
         return bgfx::TextureFormat::BC3;
     case TextureFormat::BC5:
         return bgfx::TextureFormat::BC5;
+    case TextureFormat::BC6H:
+        return bgfx::TextureFormat::BC6H;
+    case TextureFormat::BC6HU:
+        return bgfx::TextureFormat::BC6HU;
     case TextureFormat::BC7:
         return bgfx::TextureFormat::BC7;
     case TextureFormat::Count:
@@ -105,6 +109,10 @@ const char* textureFormatName(TextureFormat format) {
         return "BC3";
     case TextureFormat::BC5:
         return "BC5";
+    case TextureFormat::BC6H:
+        return "BC6H";
+    case TextureFormat::BC6HU:
+        return "BC6HU";
     case TextureFormat::BC7:
         return "BC7";
     case TextureFormat::Count:

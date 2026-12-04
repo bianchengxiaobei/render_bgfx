@@ -28,6 +28,8 @@ enum class TextureFormat : uint8_t {
     BC1,
     BC3,
     BC5,
+    BC6H,
+    BC6HU,
     BC7,
     RGBA32U,
     Count,

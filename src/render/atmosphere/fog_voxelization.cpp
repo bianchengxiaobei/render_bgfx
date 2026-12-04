@@ -80,6 +80,40 @@ float vBufferSliceDistance(uint32_t slice, uint32_t sliceCount, float depthExten
     return extent * (std::exp2(kLogDepthCurve * normalized) - 1.0f) / (curve - 1.0f);
 }
 
+FogAreaLightSample sampleFogAreaLight(const Vec3& center, const Vec3& right, float halfWidth,
+                                     const Vec3& up, float halfHeight, bool tube, float range,
+                                     const Vec3& samplePosition) {
+    FogAreaLightSample result;
+    const float width = std::max(finiteOr(halfWidth, 0.0f), 0.0f);
+    const float height = std::max(finiteOr(halfHeight, 0.0f), 0.0f);
+    if (width <= 1.0e-6f || (!tube && height <= 1.0e-6f)) {
+        return result;
+    }
+
+    const Vec3 rightDirection = normalize(right);
+    const Vec3 upDirection = normalize(up);
+    if (dot(rightDirection, rightDirection) <= 1.0e-8f || (!tube && dot(upDirection, upDirection) <= 1.0e-8f)) {
+        return result;
+    }
+
+    const Vec3 offset = samplePosition - center;
+    Vec3 closest = center + rightDirection * std::clamp(dot(offset, rightDirection), -width, width);
+    if (!tube) {
+        closest = closest + upDirection * std::clamp(dot(offset, upDirection), -height, height);
+    }
+    const Vec3 toLight = closest - samplePosition;
+    const float distanceSquared = std::max(dot(toLight, toLight), 1.0e-4f);
+    const float area = tube ? 2.0f * width : 4.0f * width * height;
+    const float areaFactor = std::clamp(area / std::max(area + distanceSquared, 1.0e-6f), 0.0f, 1.0f);
+    const float rangeSquared = std::max(finiteOr(range, 0.0f) * finiteOr(range, 0.0f), 1.0e-4f);
+    const float distanceRatioSquared = distanceSquared / rangeSquared;
+    const float window = std::max(1.0f - distanceRatioSquared * distanceRatioSquared, 0.0f);
+    result.direction = normalize(toLight);
+    result.distanceSquared = distanceSquared;
+    result.attenuation = (window * window) / distanceSquared * areaFactor;
+    return result;
+}
+
 Vec3 reconstructWorldPosition(const Mat4& invViewProj, const Vec2& uv, float rawDepth) {
     const float ndcX = uv.x * 2.0f - 1.0f;
     const float ndcY = uv.y * 2.0f - 1.0f;
@@ -101,6 +135,17 @@ Vec3 vBufferRayDirection(const Mat4& invViewProj, const Vec3& cameraPosition, co
     return normalize(farPosition - cameraPosition);
 }
 
+bool fogVBufferSurfaceHistoryMatches(float currentDistance, const Vec3& currentNormal, float previousDistance,
+                                     const Vec3& previousNormal) {
+    constexpr float kRelativeDepthTolerance = 0.02f;
+    constexpr float kAbsoluteDepthTolerance = 0.05f;
+    constexpr float kNormalThreshold = 0.9f;
+    const float tolerance =
+        std::max(kAbsoluteDepthTolerance, kRelativeDepthTolerance * std::max(std::abs(currentDistance), 1.0f));
+    return std::abs(currentDistance - previousDistance) <= tolerance &&
+           dot(normalize(currentNormal), normalize(previousNormal)) >= kNormalThreshold;
+}
+
 FogVBufferSample evaluateFogVBufferDensity(const VolumetricFogSettings& settings, const LocalFogVolume* volumes,
                                            std::size_t volumeCount, const Vec3& worldPosition,
                                            float cameraDistance, const asset::ImageAsset* maskImages,
@@ -117,7 +162,7 @@ FogVBufferSample evaluateFogVBufferDensity(const VolumetricFogSettings& settings
     result.extinction = globalExtinction;
     result.scattering = settings.albedo * globalExtinction;
 
-    if (!settings.localVolumes || volumes == nullptr) {
+    if ((!settings.localVolumes && !settings.vfxFog) || volumes == nullptr) {
         return result;
     }
 

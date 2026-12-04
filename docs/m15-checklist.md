@@ -1,7 +1,7 @@
 # hdrp-bgfx M15 Volumetric Fog v2（M12 台账 A05）清单
 
 > 工程根：`E:\Learn\hdrp-bgfx`。
-> 状态：**M15 核心完成，M15.5 验收完成**（2026-12-03）；M15.6/M16 继续 clouds/PBR atmosphere/local VFX。本清单对应 `docs/m12-checklist.md` A05；跨里程碑顺序见 `docs/roadmap-m15-m19.md`。
+> 状态：**M15.0–M15.6 完成（M15 核心 + density hook 完成）**（2026-12-03；transparent v1，逐层透明留 M16）；M16.1–M16.5 已完成（PBR sky v1、clouds v1、VFX fog v1、area light volumetrics v1、1080p 验收），A05 关闭。本清单对应 `docs/m12-checklist.md` A05；跨里程碑顺序见 `docs/roadmap-m15-m19.md`。
 > 前置：M4.0–M4.3 的 screen-space 体积雾（height fog + local volumes + temporal/low-res）、M6/M7 GPU light-list、M10 area lights、M11 shadow context、M13 Volume、M14 reflection probes。
 > 原则：先读 HDRP 源码再实现；本文只做索引，冲突时以源码为准；每一步都保留 M4 路径作为回退与回归基线。
 
@@ -74,13 +74,13 @@ HDRP：
 
 | 子项 | 内容 | 状态 | 验收 |
 |---|---|---|---|
-| **M15.0** | 3D VBuffer 基础设施与契约 | `in-progress`（settings/CLI + 3D gfx + VBuffer allocation + IDL `u_fog_vbuffer` done；验收待补） | gfx 3D compute 双后端测试；fog off 0 diff；settings/IDL；显存日志 |
+| **M15.0** | 3D VBuffer 基础设施与契约 | `done`（settings/CLI + 3D gfx + VBuffer allocation + IDL `u_fog_vbuffer` 已全部接入 M15.1–M15.6；显存日志/回退完成） | gfx 3D compute 双后端测试；fog off 0 diff；settings/IDL；显存日志 |
 | **M15.1** | Height/local fog voxelization | `done`（height/box/sphere GPU/CPU + M4 box/sphere/mask 0 diff；mask CPU 采样已接，`m42_local` slice3 GPU/CPU `max_delta=0.000082`） | density CPU reference；local box/sphere 与 M4.2 语义；双后端 |
 | **M15.2** | Volumetric lighting | `done`（compute + density/lighting VBuffer + directional/point/spot + directional shadow；点/聚光 CPU 对照与 1080p 性能通过；面光按 HDRP local volumetric 的 `LIGHTFEATUREFLAGS_PUNCTUAL` 范围排除，area/box volumetrics 留 M16） | 方向光/点光 in-scattering；shadow on/off；双后端；性能 |
-| **M15.3** | Filtering/temporal | `in-progress`（3D bilateral + 双缓冲 history/reprojection/density reject + voxel jitter + history radiance clamp done；scene depth/normal 通道与验收待做） | 收敛无 ghost；resize/scale/开关 reset；off/on 对比 |
-| **M15.4** | Atmospheric scattering 采样/composite | `in-progress`（raymarch 采样 filtered/unfiltered lighting VBuffer + M4 远景 fallback；forward/deferred/透明 v1、0.5 scale/远 fallback 双后端矩阵通过；逐层透明留待后续） | fog off 0 diff；forward/deferred/透明；VBuffer vs M4 参考 |
+| **M15.3** | Filtering/temporal | `done`（3D bilateral + 双缓冲 history/reprojection/density reject + voxel jitter + history radiance clamp + scene depth/normal history reject；固定相机/相机 orbit/0.5 scale 双后端通过） | 收敛无 ghost；resize/scale/开关 reset；off/on 对比 |
+| **M15.4** | Atmospheric scattering 采样/composite | `done`（raymarch 采样 filtered/unfiltered lighting VBuffer + M4 远景 fallback；forward/deferred/透明 v1、0.5 scale/远 fallback 双后端矩阵通过；逐层透明按 v1 opaque-depth 语义记录，留 M16） | fog off 0 diff；forward/deferred/透明；VBuffer vs M4 参考 |
 | **M15.5** | Debug + 验收 | `done`（readback slice + `--dump-fog` + lighting/density/extinction/light-count 四通道；forward/deferred/transparent/local box/sphere/mask/shadow/0.5/1080p 双后端矩阵通过；A05 核心回填） | VBuffer slice/dump；双后端矩阵；1080p；A05 核心回填 |
-| **M15.6** | 局部 VFX/cloud density hook（stretch） | `open` | hook 不改变默认路径；留给 M16 完整 clouds/PBR atmosphere |
+| **M15.6** | 局部 VFX/cloud density hook（stretch） | `done`（`shaders/common/fog_density_hook.sc` 单一扩展点；voxelization 在 base+local 后调用，返回 rgb scattering/a extinction；默认 no-op，布局/IDL 不变） | hook 不改变默认路径；留给 M16 完整 clouds/PBR atmosphere |
 
 ---
 
@@ -106,7 +106,7 @@ HDRP：
 - 测试：`hbg_tests -tc="*volumetric fog*,*parseCommandLine parses volumetric fog*"` = 8 cases / 182 assertions；CLI 实跑 `96x54x32 log` 日志正确，`vBufferBytes=2,654,208`。
 - `ForwardRenderer::ensureVolumetricFogVBuffer()`：按 `vBufferActive()` 创建 `RGBA16F` 3D texture（`computeWrite`），检查 compute/IMAGE_RW/3D 格式/caps 尺寸/预算；失败日志并回退，`release` 接 settings/scale/shutdown。日志示例：`VBuffer ready 160x90x64 RGBA16F (storage=7.03 MiB, required=14.06 MiB, budget=64.00 MiB, ...)`。
 - 验证：D3D11/Vulkan `--fog-vbuffer` render test + `--resize-test` exit 0；`Triangle` 截图 `--volumetric-fog` vs `--fog-vbuffer` SHA256 完全一致（0 diff）。
-- 待接：`config/uniforms/fog.idl` 的 VBuffer uniform/sampler、voxelization/lighting shader 实际使用；VBuffer 暂未参与渲染。
+- 后续 M15.1–M15.6 已把 `fog.idl` VBuffer uniform/sampler、voxelization/lighting/filtering/sampling 全部接入；VBuffer 已参与渲染。
 
 **验收**
 
@@ -175,16 +175,19 @@ HDRP：
 **实现**
 
 - 新增 `volumetric_lighting_filtering.cs.sc`：3D 3×3×3 bilateral blur，按 extinction 差异加权，读 lighting VBuffer、写独立 filtered `RGBA16F` VBuffer；由 `vBufferFiltering` 门控，失败回退 VBuffer。当前 plan 970 tasks，manifest 待统一构建生成。
-- history 双缓冲：按 prevViewProj 重投影、density reject、局部 density 范围校验、radiance min/max clamp、history weight；当前在 depth/filtering/temporal 配置变化时 reset，camera cut 由 `ViewState::historyValid` 门控并失效 VBuffer filtered history。VBuffer voxel jitter 使用 `u_fog_vbuffer.w` 帧号在 voxel 内抖动 sample position；scene depth/normal 拒绝需要额外 VBuffer 通道，暂以 density/radiance 局部范围作为代理。
+- history 双缓冲：按 prevViewProj 重投影、density reject、局部 density 范围校验、radiance min/max clamp、history weight；当前在 depth/filtering/temporal 配置变化时 reset，camera cut 由 `ViewState::historyValid` 门控并失效 VBuffer filtered history。VBuffer voxel jitter 使用 `u_fog_vbuffer.w` 帧号在 voxel 内抖动 sample position。
+- scene depth/normal reject 已接：新增 VBuffer 分辨率 `RGBA16F` surface 双缓冲（R=沿视线表面距离，GBA=世界法线），voxelization 在 `z==0` 从 depth/normal buffer 采样并写入；filtering 用 `prevViewProj` 的 `previousUv` 取上一帧 surface，与当前 surface 比较，距离容差 `max(0.05, 2%)`、法线 `dot>=0.9` 才允许 history；filtering 后交换 current/history（不再由 filter 写第二张 2D image，避免 Vulkan image-unit 冲突）。CPU 参考 `fogVBufferSurfaceHistoryMatches` 覆盖 depth/normal 接受/拒绝。
 - 验证（640×360，forward，VBuffer 64×36×32，filtering+temporal）：local fog + Uffizi sky 下 D3D11/Vulkan `--debug-view=volumetric-fog` **0 diff**；`--fog-vbuffer-debug-readback --fog-vbuffer-debug-slice=16` density GPU/CPU `max_delta=0`。
+- 2026-12-03 追加（m42_local，Uffizi sky，16 帧，camera orbit）：filter+temporal 最终图 D3D/VK **max7 / 34,644 px / 58.52 dB**；filter/no-temporal **max6 / 34,384 px / 58.54 dB**；no-filter **max6 / 34,290 px / 58.55 dB**；0.5 scale filter+temporal **max3 / 34,108 px / 58.64 dB**；固定相机 filter+temporal 32 帧 **max4 / 13,690 px / 62.35 dB**，同一 D3D 下 16→32 帧 **max13 / 55.50 dB**，全部 exit 0、无 leak。新增单测 `vBuffer surface history rejects depth and normal discontinuities`，`hbg_tests -tc="*vBuffer*"` **7/145**。
+- 1080p 300 帧性能（RelWithDebInfo，`m42_local`，VBuffer 160×90×64，filter+temporal）：D3D11 **61.6–64.1 fps**；Vulkan **65.5–168.1 fps**（环境波动大，仅记录范围）。该 1080p 运行仍复现仓库当前已有的 4-resource leak，`--no-fog-vbuffer` 同样复现，与 surface history 无关；640×360 功能矩阵全部 exit 0/无 leak。
 - history weight、temporal 开关、低分辨率上采样（如果 VBuffer 深度/像素比屏幕低）。
 - history debug（可选：`--debug-view=volumetric-fog-history`）。
 
 **验收**
 
-- temporal on 收敛且静态稳定；关闭 temporal 与 M4 temporal off 语义可比。
-- resize/scale/toggle reset 有日志与单测；history 不跨错误帧。
-- D3D11/Vulkan；性能记录；debug slice 不改变正常路径。
+- temporal on 收敛且静态稳定（固定相机 16→32 帧 55.50 dB）；关闭 temporal 与 M4 temporal off 语义可比。
+- resize/scale/toggle reset 有日志与单测（`ViewState` history reset 用例已通过）；history 不跨错误帧。
+- D3D11/Vulkan 通过；性能记录；debug slice 不改变正常路径。**M15.3 done**。
 
 ### M15.4 Atmospheric scattering 采样/composite
 
@@ -193,7 +196,8 @@ HDRP：
 - `volumetric_fog.fs.sc` 已增加 VBuffer 3D 采样分支：按 view ray 从 near→depth 取 lighting VBuffer，`inScattering += T * rgb * dt`、`T *= exp(-extinction * dt)`；filtered VBuffer 可用时优先采样 filtered，否则 unfiltered。
 - 新增 `u_fog_vbuffer.x=depthExtent`、`y=flags(active/filtered/history)`、`z=multipleScattering`；`u_fog_params6.w` 恢复只承载 local volume 容量，避免继续用参数 hack。
 - VBuffer 只覆盖 `vBufferDepthExtent`；视线超过该距离时在 `volumetric_fog.fs.sc` 用 M4 height/local fog 继续积分，VBuffer 段与 fallback 段共享 transmittance。默认两个 extent 相等时 fallback 不执行。
-- 透明路径沿用 M4 的 opaque depth 语义（v1），天空/无几何按 far depth 处理；0.5 scale、远 fallback 与透明 v1 双后端矩阵已通过，逐层透明仍待后续。
+- 透明路径按清单采用 M4 的 opaque depth 语义（v1），天空/无几何按 far depth 处理；0.5 scale、远 fallback 与透明 v1 双后端矩阵已通过。逐层透明（在 transparent shader 内按 fragment depth 采样 VBuffer）不在 M15 核心范围，留 M16；当前 transparent 场景与不透明对象共享 opaque-depth 雾合成。
+- transparent v1 回归（640×360，16 帧，m125_blend_boxes + Uffizi sky，VBuffer 64×36×32）：D3D11/Vulkan exit 0、无 leak，最终图 **max8 / 33,742 px / 58.71 dB**（平台精度差异）。
 - 验证（640×360，forward，local fog + Uffizi sky，`renderScale=0.5`，VBuffer extent=16 / fog extent=64）：D3D11/Vulkan exit 0；跨后端 **max6 / 117,132 px**，同场景 no-VBuffer 基线 **max4 / 39,400 px**（低幅精度差异，无崩溃/验证错误）。
 - forward/deferred/透明：
   - forward/deferred opaque 在 scene color 后合成；
@@ -207,7 +211,7 @@ HDRP：
 - fog off 与 M14/M4.3 基线 **0 diff**。
 - VBuffer on vs M4 screen-space on：简单 height/local 场景记录 PSNR/差异图（不是 0 diff，语义不同）；M4 回归不变。
 - forward/deferred、透明、0.5 render scale、双后端；D3D/VK 差异记录。
-- 采样 debug（VBuffer slice）与最终 fog 对照。
+- 采样 debug（VBuffer slice）与最终 fog 对照。**M15.4 done（透明 v1；逐层透明留 M16）**。
 
 ### M15.5 Debug + 验收
 
@@ -235,8 +239,17 @@ HDRP：
 
 ### M15.6 局部 VFX/cloud density hook（stretch）
 
-- 在 voxelization 中增加 VFX/cloud density 输入接口（不实现完整 clouds）；M16 接 VolumetricClouds/PBR atmosphere。
-- 默认关闭，开启不改变 M15.5 基线；文档记录接口/资产约定。
+**实现**
+
+- 新增 `shaders/common/fog_density_hook.sc`，提供 `hbgFogDensityHook(worldPosition, cameraDistance)`，返回 `rgb=额外 scattering`、`a=额外 extinction`；默认返回零，不做任何事。
+- `fog_voxelization.cs.sc` 在 height + local volume 之后调用该 hook，再写入 density VBuffer；VBuffer 布局、`fog.idl` 和现有 uniforms 均不变，M16 的 VFX/cloud density 只需替换该函数/输入。
+- 不新增 sampler、uniform 或资源；默认路径保持 M15.5 基线。
+
+**验收**
+
+- 默认 no-op；O3 DXBC/SPIR-V 编译通过。
+- `hbg_tests -tc="*vBuffer*"` **7/145**。
+- 同一 transparent fog 场景 16 帧 D3D11/Vulkan exit 0、无 leak；新 shader 与旧 shader 最终图 D3D11 **103.52 dB / max1 / 2 px**、Vulkan **0 diff**（静态 temporal 极小波动）。**M15.6 done（interface）**。
 
 ---
 
@@ -247,9 +260,10 @@ HDRP：
 | M15.0 | 3D gfx、settings/IDL/CLI | fog off 0 diff；3D compute |
 | M15.1 | density reference、local volume 边界 | density slice vs CPU；M4.2 local 语义 |
 | M15.2 | 单光源解析、light cap | 方向/点/面、shadow、双后端 |
-| M15.3 | history reset、temporal 参数 | 收敛/ghost、resize/scale |
+| M15.3 | history reset、surface depth/normal reject | 收敛/ghost、resize/scale |
 | M15.4 | 采样/积分边界 | fog off 0 diff；forward/deferred/透明 |
 | M15.5 | dump/debug 解析 | 双后端矩阵、1080p 性能 |
+| M15.6 | shader hook 编译 | 默认 no-op；transparent fog D3D/VK 回归 |
 
 公共命令：
 

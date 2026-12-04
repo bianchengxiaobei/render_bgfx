@@ -18,6 +18,8 @@ TEST_CASE("texture format mapping is stable") {
     CHECK(toBgfx(TextureFormat::RG32F) == bgfx::TextureFormat::RG32F);
     CHECK(toBgfx(TextureFormat::R16F) == bgfx::TextureFormat::R16F);
     CHECK(toBgfx(TextureFormat::R32U) == bgfx::TextureFormat::R32U);
+    CHECK(toBgfx(TextureFormat::BC6H) == bgfx::TextureFormat::BC6H);
+    CHECK(toBgfx(TextureFormat::BC6HU) == bgfx::TextureFormat::BC6HU);
     CHECK(toBgfx(TextureFormat::D24S8) == bgfx::TextureFormat::D24S8);
     CHECK(toBgfx(TextureFormat::Count) == bgfx::TextureFormat::Count);
 

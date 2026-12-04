@@ -544,12 +544,16 @@ class EffectImpl final : public Effect {
     UniformHandle m_softParamsUniform{};
     UniformHandle m_motionParamsUniform{};
     UniformHandle m_flipbookParamsUniform{};
+    UniformHandle m_uvParamsUniform{};
+    UniformHandle m_ribbonUVUniform{};
+    UniformHandle m_motionVectorParamsUniform{};
     UniformHandle m_prevWorldUniform{};
     UniformHandle m_shadowViewProjUniform{};
     UniformHandle m_shadowParamsUniform{};
     UniformHandle m_geometryParamsUniform{};
     SamplerHandle m_mainSampler{};
     SamplerHandle m_sceneDepthSampler{};
+    SamplerHandle m_motionSampler{};
     BufferHandle m_eventBuffer{};
     BufferHandle m_meshBuffer{};
     std::uint32_t m_eventPrefixProgram = kInvalidIndex;
@@ -642,6 +646,9 @@ EffectImpl::EffectImpl(Runtime& runtime, const std::shared_ptr<const Asset>& ass
     m_softParamsUniform = m_device.findUniform("u_vfxSoftParams", UniformType::Vec4);
     m_mainSampler = m_device.findSampler("s_vfxMain");
     m_sceneDepthSampler = m_device.findSampler("s_vfxSceneDepth");
+    m_motionSampler = m_device.findSampler("s_vfxMotionMap");
+    m_motionVectorParamsUniform =
+        m_device.findUniform("u_vfxMotionVectorParams", UniformType::Vec4);
     if (error.empty() &&
         (!m_paramsUniform.valid() || !m_idsUniform.valid() || !m_worldUniform.valid() ||
          !m_invViewUniform.valid() || !m_viewUniform.valid() || !m_viewProjUniform.valid() ||
@@ -2346,7 +2353,9 @@ void EffectImpl::bindOutputTexture(CommandSink& sink, const FrameContext& frame,
                 texture = configured;
             }
         }
-        sink.setTexture(binding.stage, m_mainSampler, texture);
+        const SamplerHandle sampler =
+            binding.stage == 1 && m_motionSampler.valid() ? m_motionSampler : m_mainSampler;
+        sink.setTexture(binding.stage, sampler, texture);
     }
 }
 
@@ -2409,12 +2418,24 @@ void EffectImpl::encodeOutputDraws(CommandSink& sink, const FrameContext& frame,
                 sink.setUniform(m_softParamsUniform, &softParams);
             }
             if (program.lit || program.ribbonTiling == RibbonTilingMode::Custom ||
-                program.uvMode == UVMode::ScaleAndBias || program.uvMode == UVMode::Flipbook) {
+                program.uvMode == UVMode::ScaleAndBias ||
+                program.uvMode == UVMode::Flipbook ||
+                program.uvMode == UVMode::FlipbookMotionBlend) {
                 for (std::size_t i = 0; i < m_propertyUniforms.size(); ++i) {
                     if (m_propertyUniforms[i].valid()) {
                         sink.setUniform(m_propertyUniforms[i], m_propertyValues[i].data());
                     }
                 }
+            }
+            if (program.uvMode == UVMode::FlipbookMotionBlend &&
+                m_motionVectorParamsUniform.valid()) {
+                float motionScale = program.motionVectorScale;
+                if (program.motionVectorScaleProperty != kInvalidIndex &&
+                    program.motionVectorScaleProperty < m_propertyValues.size()) {
+                    motionScale = m_propertyValues[program.motionVectorScaleProperty][0];
+                }
+                const Vec4 motionParams{motionScale, 0.0f, 0.0f, 0.0f};
+                sink.setUniform(m_motionVectorParamsUniform, &motionParams.x);
             }
             const bool lit = program.lit && m_runtime.m_shading != nullptr;
             if (lit) {
@@ -2524,6 +2545,12 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
     if (!m_flipbookParamsUniform.valid()) {
         m_flipbookParamsUniform = m_device.findUniform("u_vfxFlipbookParams", UniformType::Vec4);
     }
+    if (!m_uvParamsUniform.valid()) {
+        m_uvParamsUniform = m_device.findUniform("u_vfxUVParams", UniformType::Vec4);
+    }
+    if (!m_ribbonUVUniform.valid()) {
+        m_ribbonUVUniform = m_device.findUniform("u_vfxRibbonUV", UniformType::Vec4);
+    }
     if (!m_motionParamsUniform.valid()) {
         return;
     }
@@ -2614,13 +2641,51 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
                     flipbookSize = Vec2{m_propertyValues[output.flipbookSizeProperty][0],
                                         m_propertyValues[output.flipbookSizeProperty][1]};
                 }
+                Vec2 uvScale = output.uvScale;
+                if (output.uvScaleProperty != kInvalidIndex &&
+                    output.uvScaleProperty < m_propertyValues.size()) {
+                    uvScale = Vec2{m_propertyValues[output.uvScaleProperty][0],
+                                   m_propertyValues[output.uvScaleProperty][1]};
+                }
+                Vec2 uvBias = output.uvBias;
+                if (output.uvBiasProperty != kInvalidIndex &&
+                    output.uvBiasProperty < m_propertyValues.size()) {
+                    uvBias = Vec2{m_propertyValues[output.uvBiasProperty][0],
+                                  m_propertyValues[output.uvBiasProperty][1]};
+                }
+                const float uvMode = (output.uvMode == UVMode::Flipbook ||
+                                      output.uvMode == UVMode::FlipbookMotionBlend)
+                                         ? 1.0f
+                                         : (output.uvMode == UVMode::ScaleAndBias ? 2.0f : 0.0f);
                 const Vec4 flipbookParams{
                     output.flipbookShadow ? static_cast<float>(output.flipbookTexIndexOffset) : 0.0f,
                     output.flipbookShadow ? flipbookSize.x : 1.0f,
-                    output.flipbookShadow ? flipbookSize.y : 1.0f,
-                    output.flipbookShadow ? 1.0f : 0.0f};
+                    output.flipbookShadow ? flipbookSize.y : 1.0f, uvMode};
                 if (m_flipbookParamsUniform.valid()) {
                     sink.setUniform(m_flipbookParamsUniform, &flipbookParams.x);
+                }
+                if (output.uvMode == UVMode::FlipbookMotionBlend &&
+                    m_motionVectorParamsUniform.valid()) {
+                    float motionScale = output.motionVectorScale;
+                    if (output.motionVectorScaleProperty != kInvalidIndex &&
+                        output.motionVectorScaleProperty < m_propertyValues.size()) {
+                        motionScale = m_propertyValues[output.motionVectorScaleProperty][0];
+                    }
+                    const Vec4 motionParams{motionScale, 0.0f, 0.0f, 0.0f};
+                    sink.setUniform(m_motionVectorParamsUniform, &motionParams.x);
+                }
+                const Vec4 uvParams{uvScale.x, uvScale.y, uvBias.x, uvBias.y};
+                if (m_uvParamsUniform.valid()) {
+                    sink.setUniform(m_uvParamsUniform, &uvParams.x);
+                }
+                float ribbonTexCoord = output.ribbonTexCoord;
+                if (output.ribbonTexCoordProperty != kInvalidIndex &&
+                    output.ribbonTexCoordProperty < m_propertyValues.size()) {
+                    ribbonTexCoord = m_propertyValues[output.ribbonTexCoordProperty][0];
+                }
+                const Vec4 ribbonUVParams{ribbonTexCoord, 0.0f, 0.0f, 0.0f};
+                if (m_ribbonUVUniform.valid()) {
+                    sink.setUniform(m_ribbonUVUniform, &ribbonUVParams.x);
                 }
                 sink.setUniform(m_geometryParamsUniform, &geometryParams.x);
                 sink.setStorageBuffer(12, system.buffers[kAttributesBuffer].handle, Access::Read);
@@ -2638,6 +2703,19 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
                     texture = m_propertyTextures[output.textureProperty];
                 }
                 sink.setTexture(0, m_mainSampler, texture);
+                TextureHandle motionTexture = m_whiteTexture;
+                for (const AssetBinding& binding : output.fragmentBindings) {
+                    if (binding.kind == AssetBindingKind::Texture && binding.stage == 1u) {
+                        if (binding.index < m_propertyTextures.size() &&
+                            m_propertyTextures[binding.index].valid()) {
+                            motionTexture = m_propertyTextures[binding.index];
+                        }
+                        break;
+                    }
+                }
+                if (m_motionSampler.valid()) {
+                    sink.setTexture(1, m_motionSampler, motionTexture);
+                }
 
                 DrawState state;
                 state.depthTest = true;
@@ -2671,6 +2749,12 @@ void EffectImpl::encodeShadow(CommandSink& sink, const Mat4& shadowViewProjectio
     }
     if (!m_flipbookParamsUniform.valid()) {
         m_flipbookParamsUniform = m_device.findUniform("u_vfxFlipbookParams", UniformType::Vec4);
+    }
+    if (!m_uvParamsUniform.valid()) {
+        m_uvParamsUniform = m_device.findUniform("u_vfxUVParams", UniformType::Vec4);
+    }
+    if (!m_ribbonUVUniform.valid()) {
+        m_ribbonUVUniform = m_device.findUniform("u_vfxRibbonUV", UniformType::Vec4);
     }
     if (!m_geometryParamsUniform.valid()) {
         m_geometryParamsUniform = m_device.findUniform("u_vfxGeometryParams", UniformType::Vec4);
@@ -2755,13 +2839,51 @@ void EffectImpl::encodeShadow(CommandSink& sink, const Mat4& shadowViewProjectio
                     flipbookSize = Vec2{m_propertyValues[output.flipbookSizeProperty][0],
                                         m_propertyValues[output.flipbookSizeProperty][1]};
                 }
+                Vec2 uvScale = output.uvScale;
+                if (output.uvScaleProperty != kInvalidIndex &&
+                    output.uvScaleProperty < m_propertyValues.size()) {
+                    uvScale = Vec2{m_propertyValues[output.uvScaleProperty][0],
+                                   m_propertyValues[output.uvScaleProperty][1]};
+                }
+                Vec2 uvBias = output.uvBias;
+                if (output.uvBiasProperty != kInvalidIndex &&
+                    output.uvBiasProperty < m_propertyValues.size()) {
+                    uvBias = Vec2{m_propertyValues[output.uvBiasProperty][0],
+                                  m_propertyValues[output.uvBiasProperty][1]};
+                }
+                const float uvMode = (output.uvMode == UVMode::Flipbook ||
+                                      output.uvMode == UVMode::FlipbookMotionBlend)
+                                         ? 1.0f
+                                         : (output.uvMode == UVMode::ScaleAndBias ? 2.0f : 0.0f);
                 const Vec4 flipbookParams{
                     output.flipbookShadow ? static_cast<float>(output.flipbookTexIndexOffset) : 0.0f,
                     output.flipbookShadow ? flipbookSize.x : 1.0f,
-                    output.flipbookShadow ? flipbookSize.y : 1.0f,
-                    output.flipbookShadow ? 1.0f : 0.0f};
+                    output.flipbookShadow ? flipbookSize.y : 1.0f, uvMode};
                 if (m_flipbookParamsUniform.valid()) {
                     sink.setUniform(m_flipbookParamsUniform, &flipbookParams.x);
+                }
+                if (output.uvMode == UVMode::FlipbookMotionBlend &&
+                    m_motionVectorParamsUniform.valid()) {
+                    float motionScale = output.motionVectorScale;
+                    if (output.motionVectorScaleProperty != kInvalidIndex &&
+                        output.motionVectorScaleProperty < m_propertyValues.size()) {
+                        motionScale = m_propertyValues[output.motionVectorScaleProperty][0];
+                    }
+                    const Vec4 motionParams{motionScale, 0.0f, 0.0f, 0.0f};
+                    sink.setUniform(m_motionVectorParamsUniform, &motionParams.x);
+                }
+                const Vec4 uvParams{uvScale.x, uvScale.y, uvBias.x, uvBias.y};
+                if (m_uvParamsUniform.valid()) {
+                    sink.setUniform(m_uvParamsUniform, &uvParams.x);
+                }
+                float ribbonTexCoord = output.ribbonTexCoord;
+                if (output.ribbonTexCoordProperty != kInvalidIndex &&
+                    output.ribbonTexCoordProperty < m_propertyValues.size()) {
+                    ribbonTexCoord = m_propertyValues[output.ribbonTexCoordProperty][0];
+                }
+                const Vec4 ribbonUVParams{ribbonTexCoord, 0.0f, 0.0f, 0.0f};
+                if (m_ribbonUVUniform.valid()) {
+                    sink.setUniform(m_ribbonUVUniform, &ribbonUVParams.x);
                 }
                 sink.setUniform(m_geometryParamsUniform, &geometryParams.x);
                 sink.setStorageBuffer(12, system.buffers[kAttributesBuffer].handle, Access::Read);
@@ -2779,6 +2901,19 @@ void EffectImpl::encodeShadow(CommandSink& sink, const Mat4& shadowViewProjectio
                     texture = m_propertyTextures[output.textureProperty];
                 }
                 sink.setTexture(0, m_mainSampler, texture);
+                TextureHandle motionTexture = m_whiteTexture;
+                for (const AssetBinding& binding : output.fragmentBindings) {
+                    if (binding.kind == AssetBindingKind::Texture && binding.stage == 1u) {
+                        if (binding.index < m_propertyTextures.size() &&
+                            m_propertyTextures[binding.index].valid()) {
+                            motionTexture = m_propertyTextures[binding.index];
+                        }
+                        break;
+                    }
+                }
+                if (m_motionSampler.valid()) {
+                    sink.setTexture(1, m_motionSampler, motionTexture);
+                }
 
                 DrawState state;
                 state.depthTest = true;

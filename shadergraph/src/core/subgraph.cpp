@@ -1,10 +1,14 @@
 #include "sg/subgraph.h"
 
+#include "sg/serialize.h"
+
 #include <algorithm>
 #include <charconv>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <set>
+#include <system_error>
 
 namespace sg {
 namespace {
@@ -409,6 +413,86 @@ SubGraphExpansion expandSubgraphs(const Graph& graph, const NodeRegistry& regist
         result.error = "subgraph expansion failed";
     }
     return result;
+}
+
+
+bool loadSubGraph(const std::filesystem::path& path, const NodeRegistry& registry,
+                  SubGraphLibrary& library, std::string* error) {
+    const auto fail = [&](std::string message) {
+        if (error != nullptr) {
+            *error = std::move(message);
+        }
+        return false;
+    };
+    if (path.extension() != ".json" ||
+        !path.filename().string().ends_with(".ssubgraph.json")) {
+        return fail("subgraph asset must use the .ssubgraph.json suffix");
+    }
+    GraphLoadResult loaded = loadGraph(path, registry);
+    if (!loaded.ok) {
+        return fail("cannot load subgraph " + path.string() +
+                    (loaded.error.empty() ? std::string() : ": " + loaded.error));
+    }
+    if (loaded.graph.kind != GraphKind::SubGraph) {
+        return fail("subgraph asset is not a subgraph: " + path.string());
+    }
+    if (loaded.graph.name.empty()) {
+        return fail("subgraph asset has no name: " + path.string());
+    }
+    const std::string name = loaded.graph.name;
+    if (library.find(name) != nullptr) {
+        return fail("duplicate subgraph name '" + name + "': " + path.string());
+    }
+    library.add(name, std::move(loaded.graph));
+    return true;
+}
+
+bool loadSubGraphs(const std::filesystem::path& directory, const NodeRegistry& registry,
+                   SubGraphLibrary& library, std::string* error) {
+    const auto fail = [&](std::string message) {
+        if (error != nullptr) {
+            *error = std::move(message);
+        }
+        return false;
+    };
+
+    std::error_code fileError;
+    if (!std::filesystem::is_directory(directory, fileError)) {
+        return fail("subgraph directory does not exist: " + directory.string());
+    }
+
+    std::vector<std::filesystem::path> paths;
+    for (std::filesystem::recursive_directory_iterator iterator(directory, fileError), end;
+         iterator != end; iterator.increment(fileError)) {
+        if (fileError) {
+            return fail("cannot scan subgraph directory " + directory.string() + ": " +
+                        fileError.message());
+        }
+        if (!iterator->is_regular_file(fileError)) {
+            if (fileError) {
+                return fail("cannot inspect subgraph path: " + fileError.message());
+            }
+            continue;
+        }
+        if (iterator->path().filename().string().ends_with(".ssubgraph.json")) {
+            paths.push_back(iterator->path());
+        }
+    }
+    std::sort(paths.begin(), paths.end());
+
+    SubGraphLibrary loaded;
+    for (const std::filesystem::path& path : paths) {
+        if (!loadSubGraph(path, registry, loaded, error)) {
+            return false;
+        }
+    }
+    for (auto& [name, graph] : loaded.graphs) {
+        if (library.find(name) != nullptr) {
+            return fail("duplicate subgraph name '" + name + "'");
+        }
+        library.add(name, std::move(graph));
+    }
+    return true;
 }
 
 } // namespace sg

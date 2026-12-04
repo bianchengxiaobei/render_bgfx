@@ -52,6 +52,9 @@ bool applyOne(DocumentState& state, const Json& command, CommandResult& result, 
         if (!state.graph.addNode(std::move(node), &error)) {
             return fail(result, kErrorDuplicateId, error);
         }
+        if (NodeInstance* added = state.graph.findNode(id)) {
+            refreshSubGraphNode(state, *added);
+        }
         addMissingLayoutEntries(state);
         structural = true;
         affected.insert(id);
@@ -228,6 +231,7 @@ bool applyOne(DocumentState& state, const Json& command, CommandResult& result, 
             !definition->updateSlots(state.graph, *node)) {
             return fail(result, kErrorInvalidValue, "node settings could not be applied");
         }
+        refreshSubGraphNode(state, *node);
         structural = true;
         affected.insert(id);
         return true;
@@ -1144,8 +1148,26 @@ bool applyOne(DocumentState& state, const Json& command, CommandResult& result, 
         return true;
     }
 
-    if (op == "createSubgraph" || op == "createCustomFunction") {
-        return fail(result, kErrorTargetUnsupported, "operation is not available before SG-6");
+    if (op == "refreshSubGraphs" || op == "refreshSubgraphs") {
+        bool changed = false;
+        for (NodeInstance& node : state.graph.nodes) {
+            if (refreshSubGraphNode(state, node)) {
+                changed = true;
+                affected.insert(node.id);
+            }
+        }
+        if (syncSubGraphOutputs(state.graph)) {
+            changed = true;
+        }
+        structural = changed;
+        extra["changed"] = changed;
+        return true;
+    }
+    if (op == "createSubgraph") {
+        return createSubgraphFromSelection(state, command, result, structural, extra, affected);
+    }
+    if (op == "createCustomFunction") {
+        return createCustomFunctionAsset(state, command, result, structural, extra, affected);
     }
 
     return fail(result, kErrorInvalidValue, "unknown command: " + op);

@@ -87,6 +87,7 @@ class ShaderLibrary {
         PassFiles shadowEvsmBlurMoments;
         PassFiles shadowCopyDepth;
         PassFiles skinning;
+        PassFiles deformBounds;
         PassFiles prepass;
         PassFiles motionVectors;
         PassFiles transparentMotionVectors;

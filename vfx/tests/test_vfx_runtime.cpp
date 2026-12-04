@@ -2425,7 +2425,10 @@ TEST_CASE("vfx runtime creates mesh-specific shadow indirect args") {
             CHECK(program.vertexCount == 18u);
             CHECK(static_cast<int>(program.ribbonTiling) ==
                   static_cast<int>(vfx::RibbonTilingMode::Custom));
+            CHECK(program.ribbonTexCoord == doctest::Approx(0.0f));
+            CHECK(program.ribbonTexCoordProperty != vfx::kInvalidIndex);
             program.castShadows = true;
+            program.generateMotionVector = true;
         }
     }
     vfx::Effect* customEffect = runtime.createEffect(customAsset, {}, &error);
@@ -2449,6 +2452,27 @@ TEST_CASE("vfx runtime creates mesh-specific shadow indirect args") {
     CHECK(geometryValues[0] == doctest::Approx(18.0f));
     CHECK(geometryValues[1] == doctest::Approx(3.0f));
     CHECK(geometryValues[2] == doctest::Approx(2.0f));
+    const vfx::UniformHandle shadowRibbonUV = findUniform(backend, "u_vfxRibbonUV");
+    REQUIRE(shadowRibbonUV.valid());
+    const vfx::test::MockCommand* shadowRibbonUVCommand =
+        findLastUniformCommand(backend, shadowRibbonUV);
+    REQUIRE(shadowRibbonUVCommand != nullptr);
+    float shadowRibbonUVValues[4] = {};
+    std::memcpy(shadowRibbonUVValues, shadowRibbonUVCommand->data.data(),
+                sizeof(shadowRibbonUVValues));
+    CHECK(shadowRibbonUVValues[0] == doctest::Approx(0.25f));
+
+    backend.clearCommands();
+    runtime.encodeMotionVectors(backend, {});
+    const vfx::UniformHandle motionRibbonUV = findUniform(backend, "u_vfxRibbonUV");
+    REQUIRE(motionRibbonUV.valid());
+    const vfx::test::MockCommand* motionRibbonUVCommand =
+        findLastUniformCommand(backend, motionRibbonUV);
+    REQUIRE(motionRibbonUVCommand != nullptr);
+    float motionRibbonUVValues[4] = {};
+    std::memcpy(motionRibbonUVValues, motionRibbonUVCommand->data.data(),
+                sizeof(motionRibbonUVValues));
+    CHECK(motionRibbonUVValues[0] == doctest::Approx(0.25f));
 
     backend.clearCommands();
     runtime.encodeOutput(backend, {});
@@ -2501,7 +2525,91 @@ TEST_CASE("vfx runtime creates mesh-specific shadow indirect args") {
     CHECK(uvScaleValues[1] == doctest::Approx(3.0f));
     CHECK(uvBiasValues[0] == doctest::Approx(0.1f));
     CHECK(uvBiasValues[1] == doctest::Approx(0.2f));
+
+    backend.clearCommands();
+    runtime.encodeMotionVectors(backend, {});
+    const vfx::UniformHandle uvParamsUniform = findUniform(backend, "u_vfxUVParams");
+    REQUIRE(uvParamsUniform.valid());
+    const vfx::test::MockCommand* uvParamsCommand =
+        findLastUniformCommand(backend, uvParamsUniform);
+    REQUIRE(uvParamsCommand != nullptr);
+    float uvParamsValues[4] = {};
+    std::memcpy(uvParamsValues, uvParamsCommand->data.data(), sizeof(uvParamsValues));
+    CHECK(uvParamsValues[0] == doctest::Approx(2.0f));
+    CHECK(uvParamsValues[1] == doctest::Approx(3.0f));
+    CHECK(uvParamsValues[2] == doctest::Approx(0.1f));
+    CHECK(uvParamsValues[3] == doctest::Approx(0.2f));
+    const vfx::UniformHandle uvModeUniform = findUniform(backend, "u_vfxFlipbookParams");
+    REQUIRE(uvModeUniform.valid());
+    const vfx::test::MockCommand* uvModeCommand =
+        findLastUniformCommand(backend, uvModeUniform);
+    REQUIRE(uvModeCommand != nullptr);
+    float uvModeValues[4] = {};
+    std::memcpy(uvModeValues, uvModeCommand->data.data(), sizeof(uvModeValues));
+    CHECK(uvModeValues[3] == doctest::Approx(2.0f));
     runtime.destroyEffect(uvScaleEffect);
+
+    const std::shared_ptr<const vfx::Asset> motionBlendLoaded =
+        runtime.loadAsset(sourcePath() / "tests/assets/flipbook_motion_visual.vfxb", &error);
+    INFO(error);
+    REQUIRE(motionBlendLoaded != nullptr);
+    vfx::Asset motionBlendAsset = *motionBlendLoaded;
+    for (vfx::AssetProgram& program : motionBlendAsset.programs) {
+        if (program.output) {
+            CHECK(static_cast<int>(program.uvMode) ==
+                  static_cast<int>(vfx::UVMode::FlipbookMotionBlend));
+            CHECK(program.flipbookShadow);
+            CHECK(program.motionVectorScale == doctest::Approx(1.0f));
+            CHECK(program.motionVectorScaleProperty != vfx::kInvalidIndex);
+            REQUIRE(program.fragmentBindings.size() == 2u);
+            CHECK(program.fragmentBindings[1].kind == vfx::AssetBindingKind::Texture);
+            CHECK(program.fragmentBindings[1].stage == 1u);
+            program.castShadows = true;
+            program.generateMotionVector = true;
+        }
+    }
+    vfx::Effect* motionBlendEffect = runtime.createEffect(motionBlendAsset, {}, &error);
+    INFO(error);
+    REQUIRE(motionBlendEffect != nullptr);
+    runtime.update(0.1f);
+    runtime.encodeSimulation(backend, {});
+    backend.clearCommands();
+    runtime.encodeOutput(backend, {});
+    const vfx::UniformHandle motionParamsUniform =
+        findUniform(backend, "u_vfxMotionVectorParams");
+    REQUIRE(motionParamsUniform.valid());
+    const vfx::test::MockCommand* motionParamsCommand =
+        findLastUniformCommand(backend, motionParamsUniform);
+    REQUIRE(motionParamsCommand != nullptr);
+    float motionParamsValues[4] = {};
+    std::memcpy(motionParamsValues, motionParamsCommand->data.data(),
+                sizeof(motionParamsValues));
+    CHECK(motionParamsValues[0] == doctest::Approx(0.25f));
+
+    backend.clearCommands();
+    runtime.encodeShadow(backend, vfx::Mat4::identity());
+    const vfx::test::MockCommand* shadowFlipbookCommand =
+        findLastUniformCommand(backend, uvModeUniform);
+    REQUIRE(shadowFlipbookCommand != nullptr);
+    std::memcpy(motionParamsValues, shadowFlipbookCommand->data.data(),
+                sizeof(motionParamsValues));
+    CHECK(motionParamsValues[3] == doctest::Approx(3.0f));
+    const vfx::test::MockCommand* shadowMotionCommand =
+        findLastUniformCommand(backend, motionParamsUniform);
+    REQUIRE(shadowMotionCommand != nullptr);
+    std::memcpy(motionParamsValues, shadowMotionCommand->data.data(),
+                sizeof(motionParamsValues));
+    CHECK(motionParamsValues[0] == doctest::Approx(0.25f));
+    const vfx::test::MockCommand* shadowMotionTexture = nullptr;
+    for (const vfx::test::MockCommand& command : backend.commands()) {
+        if (command.type == vfx::test::MockCommand::Type::SetTexture &&
+            command.stage == 1u) {
+            shadowMotionTexture = &command;
+        }
+    }
+    REQUIRE(shadowMotionTexture != nullptr);
+    CHECK(shadowMotionTexture->texture == backend.textures()[0].handle);
+    runtime.destroyEffect(motionBlendEffect);
 
     const std::shared_ptr<const vfx::Asset> flipbookLoaded =
         runtime.loadAsset(sourcePath() / "tests/assets/flipbook_visual.vfxb", &error);

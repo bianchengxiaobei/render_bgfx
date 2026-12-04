@@ -1,6 +1,7 @@
 #include "sg/compile.h"
 #include "sg/node_library.h"
 #include "sg/serialize.h"
+#include "sg/subgraph.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -19,6 +20,7 @@ struct Options {
     std::filesystem::path shaderc;
     std::filesystem::path bgfxSource;
     std::filesystem::path cache;
+    std::vector<std::filesystem::path> subgraphPaths;
     std::vector<sg::Backend> backends{sg::Backend::Dxbc, sg::Backend::Spirv};
     sg::VariantPolicy variants = sg::VariantPolicy::Used;
     bool check = false;
@@ -38,6 +40,7 @@ void usage() {
     std::cout << "  --shaderc <path>   bgfx shaderc executable\n";
     std::cout << "  --bgfx-src <path>  bgfx source root\n";
     std::cout << "  --cache <path>     generated shader cache\n";
+    std::cout << "  --subgraph <path>  .ssubgraph.json or directory (repeatable; auto: input/check dir)\n";
     std::cout << "  --keep-hlsl        include generated HLSL in the asset\n";
     std::cout << "  --verbose          print per-asset progress\n";
     std::cout << "  --max-variants N   variant cap (default: 64)\n";
@@ -97,6 +100,14 @@ bool parseArguments(int argc, char** argv, Options& options, int& exitCode) {
             if (argument == "--bgfx-src" && !value(options.bgfxSource)) return false;
         } else if (argument == "--cache" || equals("--cache=", options.cache)) {
             if (argument == "--cache" && !value(options.cache)) return false;
+        } else if (argument == "--subgraph" || argument.starts_with("--subgraph=")) {
+            std::filesystem::path path;
+            if (argument.starts_with("--subgraph=")) {
+                path = argument.substr(std::string("--subgraph=").size());
+            } else if (!value(path)) {
+                return false;
+            }
+            options.subgraphPaths.push_back(std::move(path));
         } else if (argument == "--backend" || argument.starts_with("--backend=")) {
             std::string text;
             if (argument.starts_with("--backend=")) {
@@ -228,8 +239,42 @@ void printDiagnostics(const sg::CompileResult& result) {
     }
 }
 
+bool loadSubgraphPaths(const Options& options, const sg::NodeRegistry& registry,
+                        sg::SubGraphLibrary& library) {
+    for (const std::filesystem::path& path : options.subgraphPaths) {
+        std::error_code fileError;
+        std::string error;
+        const bool ok = std::filesystem::is_directory(path, fileError)
+                            ? sg::loadSubGraphs(path, registry, library, &error)
+                            : sg::loadSubGraph(path, registry, library, &error);
+        if (!ok) {
+            std::cerr << "sgbake: " << (error.empty() ? "cannot load subgraph" : error) << "\n";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool loadAutomaticSubgraphs(const sg::NodeRegistry& registry, sg::SubGraphLibrary& library,
+                            const std::filesystem::path& directory) {
+    if (directory.empty()) {
+        return true;
+    }
+    std::error_code fileError;
+    if (!std::filesystem::is_directory(directory, fileError)) {
+        return true;
+    }
+    std::string error;
+    if (!sg::loadSubGraphs(directory, registry, library, &error)) {
+        std::cerr << "sgbake: " << (error.empty() ? "cannot load subgraphs" : error) << "\n";
+        return false;
+    }
+    return true;
+}
+
 bool compileOne(const std::filesystem::path& input, const std::filesystem::path& output,
-                const Options& options, const sg::NodeRegistry& registry, bool check) {
+                const Options& options, const sg::NodeRegistry& registry,
+                const sg::SubGraphLibrary& subgraphs, bool check) {
     sg::GraphLoadResult loaded = sg::loadGraph(input, registry);
     if (!loaded.ok) {
         std::cerr << "sgbake: failed to load " << input.string() << ": " << loaded.error << "\n";
@@ -243,6 +288,7 @@ bool compileOne(const std::filesystem::path& input, const std::filesystem::path&
     compileOptions.shaderc = options.shaderc;
     compileOptions.bgfxSource = options.bgfxSource;
     compileOptions.cacheDirectory = options.cache;
+    compileOptions.subgraphs = subgraphs;
     compileOptions.backends = options.backends;
     compileOptions.variants = options.variants;
     compileOptions.keepHlsl = options.keepHlsl;
@@ -279,7 +325,8 @@ bool compileOne(const std::filesystem::path& input, const std::filesystem::path&
     return true;
 }
 
-bool bakeDirectory(const Options& options, const sg::NodeRegistry& registry) {
+bool bakeDirectory(const Options& options, const sg::NodeRegistry& registry,
+                   const sg::SubGraphLibrary& subgraphs) {
     std::error_code error;
     if (!std::filesystem::is_directory(options.checkDirectory, error)) {
         std::cerr << "sgbake: not a directory: " << options.checkDirectory.string() << "\n";
@@ -298,7 +345,7 @@ bool bakeDirectory(const Options& options, const sg::NodeRegistry& registry) {
     }
     bool ok = true;
     for (const auto& input : inputs) {
-        if (!compileOne(input, bakedPathFor(input), options, registry, true)) {
+        if (!compileOne(input, bakedPathFor(input), options, registry, subgraphs, true)) {
             ok = false;
         }
     }
@@ -317,16 +364,28 @@ int main(int argc, char** argv) {
         return exitCode;
     }
     sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    sg::SubGraphLibrary subgraphs;
+    if (!loadSubgraphPaths(options, registry, subgraphs)) {
+        return 1;
+    }
     if (options.check) {
         if (options.checkDirectory.empty()) {
             usage();
             return 2;
         }
-        return bakeDirectory(options, registry) ? 0 : 1;
+        if (options.subgraphPaths.empty() &&
+            !loadAutomaticSubgraphs(registry, subgraphs, options.checkDirectory)) {
+            return 1;
+        }
+        return bakeDirectory(options, registry, subgraphs) ? 0 : 1;
     }
     if (options.input.empty() || options.output.empty()) {
         usage();
         return 2;
     }
-    return compileOne(options.input, options.output, options, registry, false) ? 0 : 1;
+    if (options.subgraphPaths.empty() &&
+        !loadAutomaticSubgraphs(registry, subgraphs, options.input.parent_path())) {
+        return 1;
+    }
+    return compileOne(options.input, options.output, options, registry, subgraphs, false) ? 0 : 1;
 }

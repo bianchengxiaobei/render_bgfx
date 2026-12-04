@@ -229,15 +229,15 @@ int Application::run(const AppOptions& options) {
             m_device.resources(), options.renderTestPath, static_cast<uint16_t>(m_window.width()),
             static_cast<uint16_t>(m_window.height()), static_cast<uint32_t>(options.frames), options.screenshotPath,
             options.debugDisplayMode, options.debugLightmapMask, options.debugLightClusterSlice,
-            !options.disableLightCluster, options.cameraOrbit,
+            !options.disableLightCluster, options.cameraOrbit, options.cameraCycle,
             !options.disableShadows, options.clusterStatsReadback, m_pipelineSettings, m_frameSettings,
-            m_shadowSettings, m_ssaoSettings, m_ssrSettings, m_ssgiSettings, m_postProcessProfile,
+            m_frameSettingsDocument, m_shadowSettings, m_ssaoSettings, m_ssrSettings, m_ssgiSettings, m_postProcessProfile,
             m_volumetricFogSettings, options.renderScale, options.dynamicResolutionSettings, options.skyPath,
             options.skyIntensity, options.skyRotation, options.resizeTest, options.volumesEnabled,
             options.volumeLayerMask, options.hasVolumeTrigger, options.volumeTrigger, options.dumpVolumeStack,
             options.cameraIndex, volumeDefaults, options.probeCapture.value_or(true),
             options.probeGpuConvolve.value_or(true), options.dumpProbes, options.fogVBufferDebugReadback,
-            options.fogVBufferDebugSlice, options.dumpFog);
+            options.fogVBufferDebugSlice, options.dumpFog, options.pbrAtmosphere);
         shutdown();
         return ok ? 0 : 1;
     }
@@ -262,7 +262,14 @@ int Application::run(const AppOptions& options) {
         return 1;
     }
     if (m_forwardRenderer.valid()) {
-        if (!options.skyPath.empty()) {
+        if (options.pbrAtmosphere) {
+            const Vec3 sunDirection =
+                m_scene != nullptr ? render::primarySunDirection(*m_scene) : Vec3(0.3f, 0.6f, 0.2f);
+            if (!m_forwardRenderer.setPbrAtmosphereSky(render::PbrAtmosphereSettings{}, sunDirection,
+                                                       options.skyIntensity, options.skyRotation)) {
+                HBG_LOGW("PBR atmosphere sky generation failed; continuing without an environment");
+            }
+        } else if (!options.skyPath.empty()) {
             if (!m_forwardRenderer.setSky(options.skyPath, options.skyIntensity, options.skyRotation)) {
                 HBG_LOGW("sky load failed; continuing without an environment");
             }
@@ -586,10 +593,13 @@ bool Application::loadSettings(const AppOptions& options) {
              m_shadowSettings.contactShadows.minDistance, m_shadowSettings.contactShadows.maxDistance,
              m_shadowSettings.contactShadows.fadeInDistance, m_shadowSettings.contactShadows.fadeDistance,
              m_shadowSettings.contactShadows.rayBias, m_shadowSettings.contactShadows.thicknessScale);
-    if (!options.frameSettingsPath.empty() &&
-        !render::loadFrameSettings(options.frameSettingsPath, m_frameSettings, error)) {
-        HBG_LOGE("frame settings load failed: {}", error);
-        return false;
+    m_frameSettingsDocument.defaults = m_frameSettings;
+    if (!options.frameSettingsPath.empty()) {
+        if (!render::loadFrameSettingsDocument(options.frameSettingsPath, m_frameSettingsDocument, error)) {
+            HBG_LOGE("frame settings load failed: {}", error);
+            return false;
+        }
+        m_frameSettings = m_frameSettingsDocument.defaults;
     }
     if (m_shadowSettings.contactShadows.enabled) {
         m_pipelineSettings.supportContactShadows = true;
@@ -614,6 +624,10 @@ bool Application::loadSettings(const AppOptions& options) {
     }
     applyVolumetricFogOverrides(options.volumetricFogOverrides, m_volumetricFogSettings);
     render::sanitizeVolumetricFogSettings(m_volumetricFogSettings);
+    if (m_volumetricFogSettings.clouds) {
+        m_volumetricFogSettings.enabled = true;
+        m_volumetricFogSettings.vBuffer = true;
+    }
     if (m_volumetricFogSettings.enabled) {
         m_pipelineSettings.supportVolumetrics = true;
         m_frameSettings.setEnabled(render::FrameSettingsField::AtmosphericScattering, true);
@@ -623,7 +637,7 @@ bool Application::loadSettings(const AppOptions& options) {
     }
     HBG_LOGI("volumetric fog: enabled={} mean_free_path={:.2f} base_height={:.2f} maximum_height={:.2f} "
              "anisotropy={:.2f} depth_extent={:.2f} steps={} shadows={} scale={:.2f} temporal={} "
-             "punctual_lights={} punctual_shadows={} max_punctual_lights={} local_volumes={}",
+             "punctual_lights={} punctual_shadows={} max_punctual_lights={} local_volumes={} vfx_fog={}",
              m_volumetricFogSettings.enabled ? "true" : "false", m_volumetricFogSettings.meanFreePath,
              m_volumetricFogSettings.baseHeight, m_volumetricFogSettings.maximumHeight,
              m_volumetricFogSettings.anisotropy, m_volumetricFogSettings.depthExtent,
@@ -632,7 +646,8 @@ bool Application::loadSettings(const AppOptions& options) {
              m_volumetricFogSettings.punctualLights ? "true" : "false",
              m_volumetricFogSettings.punctualShadows ? "true" : "false",
              m_volumetricFogSettings.maxPunctualLights,
-             m_volumetricFogSettings.localVolumes ? "true" : "false");
+             m_volumetricFogSettings.localVolumes ? "true" : "false",
+             m_volumetricFogSettings.vfxFog ? "true" : "false");
     HBG_LOGI("fog vbuffer: enabled={} resolution={}x{}x{} depth={} depth_extent={:.2f} max_lights={} "
              "filtering={} temporal={} history_weight={:.2f} multiple_scattering={} fallback_screen_space={} "
              "bytes={}",
@@ -645,6 +660,12 @@ bool Application::loadSettings(const AppOptions& options) {
              m_volumetricFogSettings.vBufferMultipleScattering ? "true" : "false",
              m_volumetricFogSettings.vBufferFallbackScreenSpace ? "true" : "false",
              m_volumetricFogSettings.vBufferBytes());
+    HBG_LOGI("volumetric clouds: enabled={} coverage={:.2f} extinction={:.3f} base={:.2f} top={:.2f} "
+             "scale={:.3f} speed={:.2f}",
+             m_volumetricFogSettings.clouds ? "true" : "false", m_volumetricFogSettings.cloudCoverage,
+             m_volumetricFogSettings.cloudExtinction, m_volumetricFogSettings.cloudBaseHeight,
+             m_volumetricFogSettings.cloudTopHeight, m_volumetricFogSettings.cloudScale,
+             m_volumetricFogSettings.cloudSpeed);
 
     if (options.litShaderMode) {
         m_frameSettings.setLitShaderMode(*options.litShaderMode);
@@ -721,6 +742,9 @@ bool Application::loadSettings(const AppOptions& options) {
     }
     if (options.vfxInstanceBatchSize) {
         m_pipelineSettings.vfxInstanceBatchSize = *options.vfxInstanceBatchSize;
+    }
+    if (m_volumetricFogSettings.vfxFog && !m_pipelineSettings.supportVFX) {
+        HBG_LOGW("volumetric fog: VFX fog volumes are enabled but VFX support is disabled; use --vfx");
     }
     if (options.gpuLightList) {
         m_pipelineSettings.supportGpuLightList = *options.gpuLightList;
@@ -822,12 +846,19 @@ bool Application::loadSettings(const AppOptions& options) {
 }
 
 bool Application::loadScene(const std::string& path) {
+    std::string error;
     asset::SceneLoadResult loaded = asset::SceneLoader::load(path);
     if (!loaded.ok()) {
         HBG_LOGE("scene load failed: {}", loaded.error);
         return false;
     }
     m_scene = std::move(loaded.scene);
+
+    if (!render::applyCameraFrameSettingsOverrides(m_scene->cameras, m_frameSettingsDocument.cameras, &error)) {
+        HBG_LOGE("camera frame settings: {}", error);
+        m_scene.reset();
+        return false;
+    }
 
     if (!m_forwardRenderer.init(m_device.resources(), *m_scene, static_cast<uint16_t>(m_window.width()),
                                 static_cast<uint16_t>(m_window.height()))) {
@@ -883,6 +914,12 @@ void Application::frame(const WindowInput& input, double deltaSeconds, bool fina
         m_debugUi.setGpuSkinningStatus(diagnostics.gpuSkinningRequested, diagnostics.gpuSkinningActive,
                                       diagnostics.gpuSkinningMeshes, diagnostics.gpuSkinningVertices,
                                       diagnostics.gpuSkinningDispatches);
+        m_debugUi.setGpuMorphStatus(diagnostics.gpuMorphRequested, diagnostics.gpuMorphActive,
+                                   diagnostics.gpuMorphMeshes, diagnostics.gpuMorphVertices,
+                                   diagnostics.gpuMorphDispatches);
+        m_debugUi.setGpuDeformBoundsStatus(diagnostics.gpuDeformBoundsPending,
+                                          diagnostics.gpuDeformBoundsValidMeshes,
+                                          diagnostics.gpuDeformBoundsHistoryUses);
         m_debugUi.setDepthPyramidStatus(diagnostics.depthPyramidComputeRequested,
                                         diagnostics.depthPyramidComputeActive, diagnostics.depthPyramidMips);
         m_debugUi.setGpuDrivenStatus(
@@ -898,6 +935,9 @@ void Application::frame(const WindowInput& input, double deltaSeconds, bool fina
             diagnostics.clusterStatsClusters, diagnostics.clusterStatsActiveClusters,
             diagnostics.clusterStatsOverflowClusters, diagnostics.clusterStatsOverflowLights,
             diagnostics.clusterStatsMaxOverflow, diagnostics.clusterStatsMaxLights);
+        if (m_forwardRenderer.valid() && m_forwardRenderer.frameSettingsHistoryValid()) {
+            m_debugUi.setFrameSettingsHistory(m_forwardRenderer.frameSettingsHistory());
+        }
         m_debugUi.beginFrame(input, width, height, deltaSeconds);
         if (m_vfxEditor.valid()) {
             m_vfxEditor.draw();

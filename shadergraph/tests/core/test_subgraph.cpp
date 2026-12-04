@@ -1,8 +1,10 @@
 #include "test_helpers.h"
 
+#include "sg/node_library.h"
 #include "sg/serialize.h"
 #include "sg/subgraph.h"
 
+#include <filesystem>
 #include <string>
 
 TEST_CASE("subgraph expansion namespaces properties and rewires outputs") {
@@ -133,4 +135,92 @@ TEST_CASE("nested subgraphs expand recursively") {
     REQUIRE(expanded.ok);
     CHECK(expanded.graph.findNode(1) == nullptr);
     CHECK(expanded.graph.incomingEdge(2, 0) != nullptr);
+}
+
+
+TEST_CASE("builtin registry exposes a subgraph output context node") {
+    const sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    const sg::NodeDef* definition = registry.find("SubGraphOutput");
+    REQUIRE(definition != nullptr);
+    CHECK_FALSE(definition->allowInMainGraph);
+    CHECK(definition->allowInSubGraph);
+    CHECK_FALSE(definition->hasPreview);
+    REQUIRE(definition->slots.size() == 16);
+    CHECK(static_cast<int>(definition->slots.front().direction) ==
+          static_cast<int>(sg::SlotDirection::Input));
+    CHECK(definition->slots.front().hidden);
+
+    sg::Graph child;
+    child.kind = sg::GraphKind::SubGraph;
+    child.name = "BuiltinChild";
+    sg::NodeInstance constant = registry.instantiate("Float", 1);
+    constant.setSetting("value", sg::Value::makeFloat(0.5f));
+    REQUIRE(child.addNode(std::move(constant)));
+    REQUIRE(child.addNode(registry.instantiate("SubGraphOutput", 2)));
+    REQUIRE(child.addEdge({1, 0, 2, 0}));
+    child.outputs.push_back({"Out", sg::ValueType::Float, 0});
+
+    const std::string text = sg::serialize(child);
+    const sg::GraphLoadResult loaded = sg::deserialize(text, registry);
+    REQUIRE(loaded.ok);
+    REQUIRE(loaded.graph.findNode(2) != nullptr);
+    CHECK(loaded.graph.findNode(2)->type == "SubGraphOutput");
+
+    sg::SubGraphLibrary library;
+    library.add("BuiltinChild", loaded.graph);
+    sg::Graph parent;
+    parent.name = "BuiltinParent";
+    parent.target.id = "preview";
+    parent.target.subTarget = "preview";
+    sg::NodeInstance subgraph = registry.instantiate("Sub-graph", 1);
+    subgraph.setSetting("subgraph", sg::Value::makeString(sg::ValueType::String, "BuiltinChild"));
+    REQUIRE(parent.addNode(std::move(subgraph)));
+    REQUIRE(parent.addNode(registry.instantiate("BlockBaseColor", 2)));
+    REQUIRE(parent.addEdge({1, 1, 2, 0}));
+
+    const sg::SubGraphExpansion expanded = sg::expandSubgraphs(parent, registry, library);
+    REQUIRE(expanded.ok);
+    CHECK(expanded.graph.findNode(1) == nullptr);
+    CHECK(expanded.graph.incomingEdge(2, 0) != nullptr);
+}
+
+
+TEST_CASE("subgraph library loads serialized subgraph assets") {
+    sgt::NodeRegistry registry = sgt::makeRegistry();
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "hbg_sg_subgraph_loader";
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    REQUIRE(std::filesystem::create_directories(directory));
+    const std::filesystem::path childPath = directory / "Child.ssubgraph.json";
+    const std::filesystem::path invalidPath = directory / "NotSubgraph.ssubgraph.json";
+    REQUIRE(sg::saveGraph(childPath, sgt::makeSubgraphChild(registry)));
+    REQUIRE(sg::saveGraph(invalidPath, sgt::makeGraph()));
+
+    sg::SubGraphLibrary library;
+    std::string error;
+    CHECK(sg::loadSubGraph(childPath, registry, library, &error));
+    CHECK(error.empty());
+    REQUIRE(library.find("Child") != nullptr);
+    CHECK(static_cast<int>(library.find("Child")->kind) ==
+          static_cast<int>(sg::GraphKind::SubGraph));
+
+    CHECK_FALSE(sg::loadSubGraph(childPath, registry, library, &error));
+    CHECK(error.find("duplicate subgraph name") != std::string::npos);
+
+    error.clear();
+    CHECK_FALSE(sg::loadSubGraph(invalidPath, registry, library, &error));
+    CHECK(error.find("not a subgraph") != std::string::npos);
+
+    sg::SubGraphLibrary scanned;
+    error.clear();
+    CHECK_FALSE(sg::loadSubGraphs(directory, registry, scanned, &error));
+    CHECK(error.find("not a subgraph") != std::string::npos);
+
+    std::filesystem::remove(invalidPath, ignored);
+    scanned = {};
+    CHECK(sg::loadSubGraphs(directory, registry, scanned, &error));
+    REQUIRE(scanned.find("Child") != nullptr);
+
+    std::filesystem::remove_all(directory, ignored);
 }

@@ -5,10 +5,13 @@ endif()
 if(NOT DEFINED HBG_FRAMES)
     set(HBG_FRAMES 12)
 endif()
+if(NOT DEFINED HBG_LIT_MODE)
+    set(HBG_LIT_MODE forward)
+endif()
 
 execute_process(
     COMMAND "${HBG_EXE}" "--backend=${HBG_BACKEND}" "--render-test=${HBG_SCENE}"
-            "--lit-shader-mode=forward" "--frames=${HBG_FRAMES}" "--width=640"
+            "--lit-shader-mode=${HBG_LIT_MODE}" "--frames=${HBG_FRAMES}" "--width=640"
             "--height=360" "--no-vsync" "--screenshot=${HBG_OUTPUT}"
     WORKING_DIRECTORY "${HBG_WORKDIR}"
     RESULT_VARIABLE render_result

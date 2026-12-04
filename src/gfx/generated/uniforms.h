@@ -567,6 +567,10 @@ struct FogUniforms {
     Vec4 params5;
     Vec4 params6;
     Vec4 vbuffer;
+    Vec4 clouds;
+    Vec4 clouds2;
+    Vec4 cloudColor;
+    Vec4 lightingOptions;
     std::array<Vec4, 8> localObbRight;
     std::array<Vec4, 8> localObbUp;
     std::array<Vec4, 8> localObbExtents;
@@ -583,7 +587,7 @@ class FogUniformBinder {
   public:
     static constexpr std::string_view kPrefix = "u_fog_";
 
-    inline static const std::array<UniformDesc, 18> kDescriptors = {
+    inline static const std::array<UniformDesc, 22> kDescriptors = {
         UniformDesc{"u_fog_params", UniformType::Vec4, 1},
         UniformDesc{"u_fog_params2", UniformType::Vec4, 1},
         UniformDesc{"u_fog_albedo", UniformType::Vec4, 1},
@@ -592,6 +596,10 @@ class FogUniformBinder {
         UniformDesc{"u_fog_params5", UniformType::Vec4, 1},
         UniformDesc{"u_fog_params6", UniformType::Vec4, 1},
         UniformDesc{"u_fog_vbuffer", UniformType::Vec4, 1},
+        UniformDesc{"u_fog_clouds", UniformType::Vec4, 1},
+        UniformDesc{"u_fog_clouds2", UniformType::Vec4, 1},
+        UniformDesc{"u_fog_cloudColor", UniformType::Vec4, 1},
+        UniformDesc{"u_fog_lightingOptions", UniformType::Vec4, 1},
         UniformDesc{"u_fog_localObbRight", UniformType::Vec4, 8},
         UniformDesc{"u_fog_localObbUp", UniformType::Vec4, 8},
         UniformDesc{"u_fog_localObbExtents", UniformType::Vec4, 8},
@@ -618,16 +626,20 @@ class FogUniformBinder {
         m_block.set(5, uniforms.params5);
         m_block.set(6, uniforms.params6);
         m_block.set(7, uniforms.vbuffer);
-        m_block.setArray(8, uniforms.localObbRight.data(), 8);
-        m_block.setArray(9, uniforms.localObbUp.data(), 8);
-        m_block.setArray(10, uniforms.localObbExtents.data(), 8);
-        m_block.setArray(11, uniforms.localObbCenter.data(), 8);
-        m_block.setArray(12, uniforms.localScattering.data(), 8);
-        m_block.setArray(13, uniforms.localFaceFadePos.data(), 8);
-        m_block.setArray(14, uniforms.localFaceFadeNeg.data(), 8);
-        m_block.setArray(15, uniforms.localDistanceFade.data(), 8);
-        m_block.setArray(16, uniforms.localMaskTiling.data(), 8);
-        m_block.setArray(17, uniforms.localMaskScroll.data(), 8);
+        m_block.set(8, uniforms.clouds);
+        m_block.set(9, uniforms.clouds2);
+        m_block.set(10, uniforms.cloudColor);
+        m_block.set(11, uniforms.lightingOptions);
+        m_block.setArray(12, uniforms.localObbRight.data(), 8);
+        m_block.setArray(13, uniforms.localObbUp.data(), 8);
+        m_block.setArray(14, uniforms.localObbExtents.data(), 8);
+        m_block.setArray(15, uniforms.localObbCenter.data(), 8);
+        m_block.setArray(16, uniforms.localScattering.data(), 8);
+        m_block.setArray(17, uniforms.localFaceFadePos.data(), 8);
+        m_block.setArray(18, uniforms.localFaceFadeNeg.data(), 8);
+        m_block.setArray(19, uniforms.localDistanceFade.data(), 8);
+        m_block.setArray(20, uniforms.localMaskTiling.data(), 8);
+        m_block.setArray(21, uniforms.localMaskScroll.data(), 8);
     }
 
   private:

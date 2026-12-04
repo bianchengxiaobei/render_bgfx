@@ -19,17 +19,22 @@ struct GpuMesh {
     gfx::BufferHandle cpuVertexBuffer;
     gfx::BufferHandle indexBuffer;
     gfx::BufferHandle wireframeIndexBuffer;
-    gfx::BufferHandle skinBaseBuffer;
+    gfx::BufferHandle deformBaseBuffer;
+    gfx::BufferHandle deformOutputBuffer;
     gfx::BufferHandle skinInfoBuffer;
     gfx::BufferHandle skinInfluenceBuffer;
     gfx::BufferHandle skinJointBuffer;
-    gfx::BufferHandle skinOutputBuffer;
+    gfx::BufferHandle morphDeltasBuffer;
+    gfx::BufferHandle morphWeightsBuffer;
     std::vector<Mat4> previousJointMatrices;
+    std::vector<float> previousMorphWeights;
     uint32_t wireframeIndexCount = 0;
+    uint32_t morphTargetCount = 0;
     uint32_t bindlessVertexBase = 0;
     uint32_t bindlessIndexBase = 0;
     bool dynamicVertex = false;
     bool gpuSkinCapable = false;
+    bool gpuMorphCapable = false;
     bool bindlessEligible = false;
     std::vector<Vec3> previousPositions;
 };
@@ -106,6 +111,16 @@ class MaterialSystem {
     void setGpuSkinningEnabled(bool enabled) { m_gpuSkinningEnabled = enabled; }
     bool gpuSkinningEnabled() const { return m_gpuSkinningEnabled; }
     const std::vector<uint32_t>& gpuSkinMeshes() const { return m_gpuSkinMeshes; }
+    const std::vector<uint32_t>& gpuMorphMeshes() const { return m_gpuMorphMeshes; }
+    uint32_t gpuMorphMeshCount() const {
+        return static_cast<uint32_t>(m_gpuMorphMeshes.size() + m_gpuCombinedMeshes.size());
+    }
+    const gfx::BufferHandle& deformBoundsBuffer() const { return m_deformBoundsBuffer; }
+    void pollGpuDeformBounds(uint32_t frameIndex);
+    void submitGpuDeformBoundsReadback();
+    bool gpuDeformBoundsPending() const { return m_deformBoundsPending; }
+    uint32_t gpuDeformBoundsValidMeshes() const;
+    uint32_t gpuDeformBoundsHistoryUses() const { return m_gpuDeformBoundsHistoryUses; }
     void shutdown(gfx::ResourceManager& resources);
 
     const std::vector<GpuMesh>& meshes() const { return m_meshes; }
@@ -124,6 +139,10 @@ class MaterialSystem {
   private:
     bool updateGpuSkinMesh(uint32_t meshIndex, const asset::Mesh& mesh,
                            const std::vector<Mat4>& jointMatrices);
+    bool updateGpuMorphMesh(uint32_t meshIndex, const asset::Mesh& mesh,
+                            const std::vector<float>& weights);
+    bool ensureDeformBoundsBuffer(gfx::ResourceManager& resources);
+    void releaseDeformBounds();
     bool syncMeshes(gfx::ResourceManager& resources, const RenderScene& scene);
     bool createMesh(gfx::ResourceManager& resources, const asset::Mesh& mesh, GpuMesh& gpuMesh);
     void destroyMesh(gfx::ResourceManager& resources, GpuMesh& gpuMesh);
@@ -139,6 +158,15 @@ class MaterialSystem {
     std::vector<GpuMesh> m_meshes;
     std::vector<std::uint64_t> m_meshIds;
     std::vector<uint32_t> m_gpuSkinMeshes;
+    std::vector<uint32_t> m_gpuMorphMeshes;
+    std::vector<uint32_t> m_gpuCombinedMeshes;
+    gfx::BufferHandle m_deformBoundsBuffer;
+    std::vector<uint32_t> m_deformBoundsReadbackData;
+    std::vector<Bounds> m_gpuDeformBounds;
+    uint32_t m_deformBoundsReadbackFrame = 0;
+    uint32_t m_gpuDeformBoundsHistoryUses = 0;
+    bool m_deformBoundsPending = false;
+    bool m_deformBoundsLogged = false;
     std::vector<GpuMaterial> m_materials;
     std::vector<std::uint64_t> m_materialIds;
     std::vector<std::uint64_t> m_imageIds;

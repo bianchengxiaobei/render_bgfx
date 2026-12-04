@@ -37,6 +37,7 @@ class Application {
     render::ForwardRenderer m_forwardRenderer;
     render::PipelineSettings m_pipelineSettings;
     render::FrameSettings m_frameSettings;
+    render::FrameSettingsDocument m_frameSettingsDocument;
     render::PostProcessProfile m_postProcessProfile;
     render::SsaoSettings m_ssaoSettings;
     render::SsrSettings m_ssrSettings;

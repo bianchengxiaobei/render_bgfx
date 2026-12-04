@@ -7,6 +7,8 @@ SAMPLER2D(s_bakedIndirect, 13);
 SAMPLER2D(s_waterFoamTexture, 12);
 SAMPLER2D(s_waterFoamMaskTexture, 8);
 SAMPLER2D(s_waterMaskTexture, 3);
+SAMPLER2D(s_waterLargeCurrentTexture, 4);
+SAMPLER2D(s_waterRipplesCurrentTexture, 5);
 SAMPLER2D(s_refractionSourceDepth, 0);
 SAMPLER2D(s_refractionPreColor, 1);
 SAMPLER2D(s_distortionMap, 2);
@@ -20,6 +22,11 @@ uniform vec4 u_waterSurfaceWave;
 uniform vec4 u_waterSurfaceRefraction;
 uniform vec4 u_waterSurfaceFade;
 uniform vec4 u_waterWind;
+uniform vec4 u_waterCurrent;
+uniform mat4 u_waterCurrentDecal;
+uniform vec4 u_waterBands;
+uniform vec4 u_waterBandFade;
+uniform vec4 u_waterBandFade2;
 uniform vec4 u_waterCaustics;
 uniform vec4 u_waterFoam;
 uniform vec4 u_waterFoamColor;
@@ -27,6 +34,10 @@ uniform vec4 u_waterFoam2;
 uniform vec4 u_waterFoamMask;
 uniform vec4 u_waterMask;
 uniform vec4 u_waterMaskRemap;
+uniform vec4 u_waterLargeCurrent;
+uniform vec4 u_waterLargeCurrentParams;
+uniform vec4 u_waterRipplesCurrent;
+uniform vec4 u_waterRipplesCurrentParams;
 
 float hbgColorPyramidGaussianWeight(float index)
 {
@@ -150,6 +161,72 @@ float hbgWaterChaosAngle(float baseAngle, float chaos, vec2 p, float seed)
     return baseAngle + warp * clamp(chaos, 0.0, 1.0) * 1.4;
 }
 
+float hbgWaterCurrentAngleFromMap(vec3 encoded, float groupOrientation, float baseAngle, float influence)
+{
+    // HDRP EvaluateAngle() turns the map direction into an angle relative to
+    // the group orientation, then rotates the wave direction by that delta.
+    // B is the per-texel influence weight; keep chaos/orientation intact at
+    // partial influence instead of snapping to an absolute map angle.
+    const float weight = clamp(influence, 0.0, 1.0) * clamp(encoded.z, 0.0, 1.0);
+    if (weight <= 1.0e-4) {
+        return baseAngle;
+    }
+    const vec2 direction = encoded.xy * 2.0 - 1.0;
+    if (dot(direction, direction) <= 1.0e-6) {
+        return baseAngle;
+    }
+    const float mapAngle = atan2(direction.y, direction.x);
+    const float delta = mapAngle - groupOrientation;
+    return baseAngle + atan2(sin(delta), cos(delta)) * weight;
+}
+
+vec2 hbgWaterCurrentUV(vec3 surfacePos, vec4 region, float decalEnabled)
+{
+    if (decalEnabled > 0.5) {
+        const vec3 local = mul(u_waterCurrentDecal, vec4(surfacePos, 1.0)).xyz;
+        if (abs(local.x) > 0.5 || abs(local.z) > 0.5) {
+            return vec2(2.0, 2.0);
+        }
+        return local.xz + vec2(0.5, 0.5);
+    }
+    return (surfacePos.xz - region.zw) * region.xy + vec2(0.5, 0.5);
+}
+
+float hbgWaterLargeCurrentAngle(vec3 surfacePos, float groupOrientation, float baseAngle)
+{
+    if (u_waterLargeCurrentParams.y <= 0.5 || u_waterLargeCurrentParams.x <= 1.0e-4) {
+        return baseAngle;
+    }
+    const vec2 uv = hbgWaterCurrentUV(surfacePos, u_waterLargeCurrent, u_waterLargeCurrentParams.z);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return baseAngle;
+    }
+    const vec3 encoded = texture2D(s_waterLargeCurrentTexture, uv).xyz;
+    return hbgWaterCurrentAngleFromMap(encoded, groupOrientation, baseAngle, u_waterLargeCurrentParams.x);
+}
+
+float hbgWaterRipplesCurrentAngle(vec3 surfacePos, float groupOrientation, float baseAngle)
+{
+    if (u_waterRipplesCurrentParams.y <= 0.5 || u_waterRipplesCurrentParams.x <= 1.0e-4) {
+        return baseAngle;
+    }
+    const vec2 uv = hbgWaterCurrentUV(surfacePos, u_waterRipplesCurrent, u_waterRipplesCurrentParams.z);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return baseAngle;
+    }
+    const vec3 encoded = texture2D(s_waterRipplesCurrentTexture, uv).xyz;
+    return hbgWaterCurrentAngleFromMap(encoded, groupOrientation, baseAngle, u_waterRipplesCurrentParams.x);
+}
+
+float hbgWaterBandFade(vec3 surfacePos, float start, float distance)
+{
+    if (distance <= 1.0e-3) {
+        return 1.0;
+    }
+    const float cameraDistance = length(surfacePos.xz - u_global_cameraPos.xz);
+    return 1.0 - smoothstep(max(start, 0.0), max(start + distance, start + 1.0e-3), cameraDistance);
+}
+
 vec3 hbgWaterWaveNormalScaled(vec3 surfacePos, bool cameraUnderWater, float phaseScale)
 {
     const float strength = clamp(u_waterSurfaceWave.z, 0.0, 4.0);
@@ -187,26 +264,44 @@ vec3 hbgWaterWaveNormalScaled(vec3 surfacePos, bool cameraUnderWater, float phas
     {
         // HDRP River evaluates two bands: the large band uses repetitionSize
         // (the River preset uses 75m) and band 1 uses k_RipplesBandSize=10m.
-        // Use separate mask channels for the two bands. HDRP current advects
-        // the simulation; v1 shifts both procedural bands by one current
-        // vector packed into unused uniform slots.
+        // Use separate mask channels for the two bands. The legacy path keeps
+        // one currentSpeed/currentDirection pair; a current map adds per-band
+        // direction and phase advection with independent speeds.
         const vec2 currentDirection = vec2(u_waterSurfaceColor.w, u_waterCaustics.w);
         const float currentLength = length(currentDirection);
         const vec2 flowDirection =
             currentLength > 1.0e-6 ? currentDirection / currentLength : vec2(1.0, 0.0);
-        const vec2 flowOffset = flowDirection * max(u_waterSurfaceRefraction.w, 0.0) * t;
-        const vec2 largeP =
-            (surfacePos.xz - flowOffset) * scale * max(phaseScale, 1.0e-4);
-        const vec2 rippleP =
-            (surfacePos.xz - flowOffset) * (1.0 / 10.0) * max(phaseScale, 1.0e-4);
+        const vec2 legacyFlowOffset = flowDirection * max(u_waterSurfaceRefraction.w, 0.0) * t;
+        const vec2 legacyLargeP =
+            (surfacePos.xz - legacyFlowOffset) * scale * max(phaseScale, 1.0e-4);
+        const vec2 legacyRippleP =
+            (surfacePos.xz - legacyFlowOffset) * (1.0 / 10.0) * max(phaseScale, 1.0e-4);
         const float rippleT = t * 1.6;
         // HDRP patchOrientation rotates each band. u_waterParams.w carries
         // largeOrientation and u_waterFoamColor.w carries the effective
         // ripplesOrientation (inherited from large on CPU when requested).
+        const float largeBaseAngle =
+            hbgWaterChaosAngle(u_waterParams.w, hbgWaterLargeChaos(), legacyLargeP, 0.0);
         const float largeChaosAngle =
-            hbgWaterChaosAngle(u_waterParams.w, hbgWaterLargeChaos(), largeP, 0.0);
+            hbgWaterLargeCurrentAngle(surfacePos, u_waterParams.w, largeBaseAngle);
+        const float rippleBaseAngle =
+            hbgWaterChaosAngle(u_waterFoamColor.w, hbgWaterRipplesChaos(), legacyRippleP, 1.7);
         const float rippleChaosAngle =
-            hbgWaterChaosAngle(u_waterFoamColor.w, hbgWaterRipplesChaos(), rippleP, 1.7);
+            hbgWaterRipplesCurrentAngle(surfacePos, u_waterFoamColor.w, rippleBaseAngle);
+        const bool largeMapActive = u_waterLargeCurrentParams.y > 0.5;
+        const bool ripplesMapActive = u_waterRipplesCurrentParams.y > 0.5;
+        const vec2 largeFlowDirection =
+            largeMapActive ? vec2(cos(largeChaosAngle), sin(largeChaosAngle)) : flowDirection;
+        const vec2 rippleFlowDirection =
+            ripplesMapActive ? vec2(cos(rippleChaosAngle), sin(rippleChaosAngle)) : flowDirection;
+        const vec2 largeFlowOffset =
+            largeFlowDirection * max(u_waterCurrent.x, 0.0) * t;
+        const vec2 rippleFlowOffset =
+            rippleFlowDirection * max(u_waterCurrent.y, 0.0) * t;
+        const vec2 largeP =
+            (surfacePos.xz - largeFlowOffset) * scale * max(phaseScale, 1.0e-4);
+        const vec2 rippleP =
+            (surfacePos.xz - rippleFlowOffset) * (1.0 / 10.0) * max(phaseScale, 1.0e-4);
         const vec2 largeDirection = vec2(cos(largeChaosAngle), sin(largeChaosAngle));
         const vec2 largePerpendicular = vec2(-largeDirection.y, largeDirection.x);
         const vec2 rippleDirection = vec2(cos(rippleChaosAngle), sin(rippleChaosAngle));
@@ -233,21 +328,90 @@ vec3 hbgWaterWaveNormalScaled(vec3 surfacePos, bool cameraUnderWater, float phas
     }
     else
     {
-        const float largeChaosAngle =
+        const float largeBaseAngle =
             hbgWaterChaosAngle(0.0, hbgWaterLargeChaos(), p, 0.0);
-        const float rippleChaosAngle =
+        const float largeChaosAngle = hbgWaterLargeCurrentAngle(surfacePos, 0.0, largeBaseAngle);
+        const float rippleBaseAngle =
             hbgWaterChaosAngle(0.0, hbgWaterRipplesChaos(), p, 1.7);
+        const float rippleChaosAngle = hbgWaterRipplesCurrentAngle(surfacePos, 0.0, rippleBaseAngle);
+        const bool largeMapActive = u_waterLargeCurrentParams.y > 0.5;
+        const bool ripplesMapActive = u_waterRipplesCurrentParams.y > 0.5;
+        const vec2 largeFlowOffset =
+            (largeMapActive ? vec2(cos(largeChaosAngle), sin(largeChaosAngle)) : vec2(0.0, 0.0)) *
+            max(u_waterCurrent.x, 0.0) * t;
+        const vec2 rippleFlowOffset =
+            (ripplesMapActive ? vec2(cos(rippleChaosAngle), sin(rippleChaosAngle)) : vec2(0.0, 0.0)) *
+            max(u_waterCurrent.y, 0.0) * t;
+        const vec2 largeP =
+            (surfacePos.xz - largeFlowOffset) * scale * max(phaseScale, 1.0e-4);
+        const vec2 rippleP =
+            (surfacePos.xz - rippleFlowOffset) * scale * max(phaseScale, 1.0e-4);
         const vec2 largeDirection = vec2(cos(largeChaosAngle), sin(largeChaosAngle));
         const vec2 largePerpendicular = vec2(-largeDirection.y, largeDirection.x);
         const vec2 rippleDirection = vec2(cos(rippleChaosAngle), sin(rippleChaosAngle));
         const vec2 ripplePerpendicular = vec2(-rippleDirection.y, rippleDirection.x);
-        const vec2 largeLocal = vec2(dot(p, largeDirection), dot(p, largePerpendicular));
-        const vec2 rippleLocal = vec2(dot(p, rippleDirection), dot(p, ripplePerpendicular));
-        gradient = vec2(
-            (cos(largeLocal.x * 1.7 + t * 1.3) * 0.6 + cos(largeLocal.y * 2.9 - t * 0.7) * 0.4) *
-                waterMask.x * hbgWaterLargeWindAmplitude(),
-            (cos(rippleLocal.y * 1.9 - t * 1.1) * 0.6 + cos(rippleLocal.x * 3.1 + t * 0.9) * 0.4) *
-                waterMask.y * hbgWaterRipplesWindAmplitude());
+        const vec2 largeLocal = vec2(dot(largeP, largeDirection), dot(largeP, largePerpendicular));
+        const vec2 rippleLocal = vec2(dot(rippleP, rippleDirection), dot(rippleP, ripplePerpendicular));
+        if (u_waterBands.y > 0.5)
+        {
+            // HDRP Ocean defaults to three bands: band0/band1 are large swells
+            // with the same orientation and wind speed but different patch
+            // sizes, band2 is the 10m ripple band. Keep this opt-in so stock
+            // assets retain the historical two-component output.
+            const float band1Ratio = max(u_waterBands.z, 1.0);
+            const vec2 large1P =
+                (surfacePos.xz - largeFlowOffset) * scale * band1Ratio * max(phaseScale, 1.0e-4);
+            const float large1BaseAngle =
+                hbgWaterChaosAngle(u_waterParams.w, hbgWaterLargeChaos(), large1P, 0.7);
+            const float large1Angle =
+                hbgWaterLargeCurrentAngle(surfacePos, u_waterParams.w, large1BaseAngle);
+            const vec2 large1Direction = vec2(cos(large1Angle), sin(large1Angle));
+            const vec2 large1Perpendicular = vec2(-large1Direction.y, large1Direction.x);
+            const vec2 large1Local =
+                vec2(dot(large1P, large1Direction), dot(large1P, large1Perpendicular));
+            const float large0 =
+                cos(largeLocal.x * 1.7 + t * 1.3) * 0.6 + cos(largeLocal.y * 2.9 - t * 0.7) * 0.4;
+            const float large1 =
+                cos(large1Local.x * 2.3 + t * 1.1) * 0.6 + cos(large1Local.y * 2.7 - t * 0.9) * 0.4;
+            const vec2 rippleP3 =
+                (surfacePos.xz - rippleFlowOffset) * (1.0 / 10.0) * max(phaseScale, 1.0e-4);
+            const float rippleBase3 =
+                hbgWaterChaosAngle(0.0, hbgWaterRipplesChaos(), rippleP3, 1.7);
+            const float rippleAngle3 =
+                hbgWaterRipplesCurrentAngle(surfacePos, 0.0, rippleBase3);
+            const vec2 rippleDirection3 = vec2(cos(rippleAngle3), sin(rippleAngle3));
+            const vec2 ripplePerpendicular3 = vec2(-rippleDirection3.y, rippleDirection3.x);
+            const vec2 rippleLocal3 =
+                vec2(dot(rippleP3, rippleDirection3), dot(rippleP3, ripplePerpendicular3));
+            const float ripple3 =
+                cos(rippleLocal3.y * 1.9 - t * 1.1) * 0.6 + cos(rippleLocal3.x * 3.1 + t * 0.9) * 0.4;
+            const float band0Fade =
+                hbgWaterBandFade(surfacePos, u_waterBandFade.x, u_waterBandFade.y);
+            const float band1Fade =
+                hbgWaterBandFade(surfacePos, u_waterBandFade.z, u_waterBandFade.w);
+            const float rippleFade =
+                hbgWaterBandFade(surfacePos, u_waterBandFade2.x, u_waterBandFade2.y);
+            gradient = vec2(
+                (large0 * band0Fade + large1 * band1Fade * max(u_waterBands.x, 0.0)) *
+                    waterMask.x * hbgWaterLargeWindAmplitude(),
+                ripple3 * rippleFade * waterMask.y * hbgWaterRipplesWindAmplitude());
+            if (u_waterParams.z <= 0.5)
+            {
+                gradient.y = 0.0;
+            }
+        }
+        else
+        {
+            gradient = vec2(
+                (cos(largeLocal.x * 1.7 + t * 1.3) * 0.6 + cos(largeLocal.y * 2.9 - t * 0.7) * 0.4) *
+                    waterMask.x * hbgWaterLargeWindAmplitude(),
+                (cos(rippleLocal.y * 1.9 - t * 1.1) * 0.6 + cos(rippleLocal.x * 3.1 + t * 0.9) * 0.4) *
+                    waterMask.y * hbgWaterRipplesWindAmplitude());
+            if (u_waterParams.z <= 0.5)
+            {
+                gradient.y = 0.0;
+            }
+        }
     }
     vec3 normal = normalize(vec3(-gradient.x * strength, 1.0, -gradient.y * strength));
     if (cameraUnderWater)

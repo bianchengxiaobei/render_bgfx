@@ -231,12 +231,13 @@ TEST_CASE("SG-6 Screen Position and UV settings emit configured modes") {
     REQUIRE(uv7.ok);
     CHECK(uv7.source.find("n1_s0 = gi.uv0;") != std::string::npos);
 }
-TEST_CASE("SG-6 GBuffer template writes three virtual texture feedback pages") {
+TEST_CASE("SG-6 GBuffer template packs virtual texture feedback into one attachment") {
     std::ifstream file(std::string(SG_ROOT) + "/shaders/shadergraph/gbuffer_graph.fs.sc");
     std::ostringstream stream;
     stream << file.rdbuf();
     const std::string fragment = stream.str();
-    CHECK(fragment.find("gl_FragData[5] = g_sg_vtFeedback;") != std::string::npos);
-    CHECK(fragment.find("gl_FragData[6] = g_sg_vtFeedbackSecondary;") != std::string::npos);
-    CHECK(fragment.find("gl_FragData[7] = g_sg_vtFeedbackTertiary;") != std::string::npos);
+    CHECK(fragment.find("gl_FragData[5] = hbgSGVirtualTexturePackFeedback();") !=
+          std::string::npos);
+    CHECK(fragment.find("gl_FragData[6]") == std::string::npos);
+    CHECK(fragment.find("gl_FragData[7]") == std::string::npos);
 }

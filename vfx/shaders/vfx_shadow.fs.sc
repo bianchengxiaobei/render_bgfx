@@ -1,15 +1,32 @@
-$input v_uv
+$input v_uv, v_uv2, v_frameBlend
 
 #include "bgfx_shader.sh"
 
 SAMPLER2D(s_vfxMain, 0);
+SAMPLER2D(s_vfxMotionMap, 1);
 uniform vec4 u_vfxShadowParams;
+uniform vec4 u_vfxFlipbookParams;
+uniform vec4 u_vfxMotionVectorParams;
 
 void main()
 {
-    if (u_vfxShadowParams.y > 0.5 && texture2D(s_vfxMain, v_uv).a < u_vfxShadowParams.x)
+    if (u_vfxShadowParams.y > 0.5)
     {
-        discard;
+        float alpha = texture2D(s_vfxMain, v_uv).a;
+        if (u_vfxFlipbookParams.w > 2.5)
+        {
+            const float blend = saturate(v_frameBlend);
+            const vec2 mvPrev = (texture2D(s_vfxMotionMap, v_uv).rg * 2.0 - 1.0) *
+                (-u_vfxMotionVectorParams.x * blend);
+            const vec2 mvNext = (texture2D(s_vfxMotionMap, v_uv2).rg * 2.0 - 1.0) *
+                (u_vfxMotionVectorParams.x * (1.0 - blend));
+            alpha = mix(texture2D(s_vfxMain, v_uv + mvPrev).a,
+                texture2D(s_vfxMain, v_uv2 + mvNext).a, blend);
+        }
+        if (alpha < u_vfxShadowParams.x)
+        {
+            discard;
+        }
     }
     gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
 }

@@ -131,6 +131,7 @@ enum class PassId : uint8_t {
     ShadowEvsmBlurMoments,
     ShadowCopyDepth,
     Skinning,
+    DeformBounds,
     FogVoxelization,
     VolumetricLighting,
     VolumetricLightingFiltering,

@@ -4,6 +4,7 @@
 #include "core/profiler.h"
 #include "gfx/resource_manager.h"
 #include "render/debug/debug_display.h"
+#include "render/pipeline/frame_settings.h"
 #include "shader/shader_library.h"
 
 #include <cstdint>
@@ -62,6 +63,21 @@ class DebugUI {
         m_gpuSkinningDispatches = dispatches;
     }
 
+    void setGpuMorphStatus(bool requested, bool active, uint32_t meshes, uint32_t vertices,
+                           uint32_t dispatches) {
+        m_gpuMorphRequested = requested;
+        m_gpuMorphActive = active;
+        m_gpuMorphMeshes = meshes;
+        m_gpuMorphVertices = vertices;
+        m_gpuMorphDispatches = dispatches;
+    }
+
+    void setGpuDeformBoundsStatus(bool pending, uint32_t validMeshes, uint32_t historyUses) {
+        m_gpuDeformBoundsPending = pending;
+        m_gpuDeformBoundsValidMeshes = validMeshes;
+        m_gpuDeformBoundsHistoryUses = historyUses;
+    }
+
     void setDepthPyramidStatus(bool requested, bool active, uint32_t mips) {
         m_depthPyramidComputeRequested = requested;
         m_depthPyramidComputeActive = active;
@@ -107,6 +123,11 @@ class DebugUI {
         return requested;
     }
 
+    void setFrameSettingsHistory(const render::FrameSettingsHistory& history) {
+        m_frameSettingsHistory = history;
+        m_frameSettingsHistoryValid = true;
+    }
+
     void setEditorPanel(std::function<void()> panel) { m_editorPanel = std::move(panel); }
     void setDockingEnabled(bool enabled) { m_dockingEnabled = enabled; }
     void setVisible(bool visible) { m_visible = visible; }
@@ -127,6 +148,8 @@ class DebugUI {
     std::vector<gfx::TextureHandle> m_textures;
 
     render::DebugDisplaySettings m_settings;
+    render::FrameSettingsHistory m_frameSettingsHistory;
+    bool m_frameSettingsHistoryValid = false;
     Profiler m_profiler;
     std::function<void()> m_editorPanel;
     bool m_valid = false;
@@ -146,6 +169,14 @@ class DebugUI {
     uint32_t m_gpuSkinningMeshes = 0;
     uint32_t m_gpuSkinningVertices = 0;
     uint32_t m_gpuSkinningDispatches = 0;
+    bool m_gpuMorphRequested = false;
+    bool m_gpuMorphActive = false;
+    uint32_t m_gpuMorphMeshes = 0;
+    uint32_t m_gpuMorphVertices = 0;
+    uint32_t m_gpuMorphDispatches = 0;
+    bool m_gpuDeformBoundsPending = false;
+    uint32_t m_gpuDeformBoundsValidMeshes = 0;
+    uint32_t m_gpuDeformBoundsHistoryUses = 0;
     bool m_depthPyramidComputeRequested = false;
     bool m_depthPyramidComputeActive = false;
     uint32_t m_depthPyramidMips = 0;

@@ -42,9 +42,11 @@ void updateOrbitCamera(render::RenderScene& scene, uint32_t frame, uint16_t widt
 bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uint16_t width, uint16_t height,
                    uint32_t frames, const std::string& screenshotPath, render::DebugDisplayMode debugMode,
                    bool debugLightmapMask, int lightClusterSlice, bool lightClusterEnabled, bool cameraOrbit,
-                   bool shadowsEnabled,
+                   bool cameraCycle, bool shadowsEnabled,
                    bool clusterStatsReadback, const render::PipelineSettings& pipelineSettings,
-                   const render::FrameSettings& frameSettings, const render::ShadowSettings& shadowSettings,
+                   const render::FrameSettings& frameSettings,
+                   const render::FrameSettingsDocument& frameSettingsDocument,
+                   const render::ShadowSettings& shadowSettings,
                    const render::SsaoSettings& ssaoSettings, const render::SsrSettings& ssrSettings,
                    const render::SsgiSettings& ssgiSettings,
                    const render::PostProcessProfile& postProcessProfile,
@@ -54,7 +56,8 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
                    bool volumesEnabled, uint32_t volumeLayerMask, bool hasVolumeTrigger,
                    const Vec3& volumeTrigger, bool dumpVolumeStack, uint32_t cameraIndex,
                    const render::VolumeDefaultProfiles& volumeDefaultProfiles, bool probeCaptureEnabled,
-                   bool probeGpuConvolveEnabled, bool dumpProbes, bool fogVBufferDebugReadback, int fogVBufferDebugSlice, bool dumpFog) {
+                   bool probeGpuConvolveEnabled, bool dumpProbes, bool fogVBufferDebugReadback, int fogVBufferDebugSlice,
+                   bool dumpFog, bool pbrAtmosphere) {
     HBG_LOGI("running render test: '{}'", path);
     asset::SceneLoadResult loaded = asset::SceneLoader::load(path);
     if (!loaded.ok()) {
@@ -63,6 +66,10 @@ bool runRenderTest(gfx::ResourceManager& resources, const std::string& path, uin
     }
     if (cameraOrbit) {
         updateOrbitCamera(*loaded.scene, 0, width, height, cameraIndex);
+    }
+    if (!render::applyCameraFrameSettingsOverrides(loaded.scene->cameras, frameSettingsDocument.cameras, &loaded.error)) {
+        HBG_LOGE("camera frame settings: {}", loaded.error);
+        return false;
     }
 
 render::ForwardRenderer renderer;
@@ -105,7 +112,13 @@ renderer.setPostProcessProfile(postProcessProfile);
     renderer.setDebugLightClusterSlice(lightClusterSlice);
     renderer.setLightClusterEnabled(lightClusterEnabled);
     renderer.setShadowsEnabled(shadowsEnabled);
-    if (!skyPath.empty()) {
+if (pbrAtmosphere) {
+        if (!renderer.setPbrAtmosphereSky(render::PbrAtmosphereSettings{},
+                                          render::primarySunDirection(*loaded.scene), skyIntensity, skyRotation)) {
+            renderer.shutdown(resources);
+            return false;
+        }
+    } else if (!skyPath.empty()) {
         if (!renderer.setSky(skyPath, skyIntensity, skyRotation)) {
             renderer.shutdown(resources);
             return false;
@@ -133,6 +146,9 @@ renderer.setPostProcessProfile(postProcessProfile);
         asset::applyAnimation(*loaded.scene, sceneTime);
         if (cameraOrbit) {
             updateOrbitCamera(*loaded.scene, frame, renderWidth, renderHeight, cameraIndex);
+        }
+        if (cameraCycle && loaded.scene->cameras.size() > 1) {
+            renderer.setCameraIndex(frame % static_cast<uint32_t>(loaded.scene->cameras.size()));
         }
         const auto frameStart = std::chrono::steady_clock::now();
         renderer.render(*loaded.scene, renderWidth, renderHeight, sceneTime);
@@ -185,6 +201,13 @@ renderer.setPostProcessProfile(postProcessProfile);
                  diagnostics.gpuSkinningRequested ? "true" : "false",
                  diagnostics.gpuSkinningActive ? "true" : "false", diagnostics.gpuSkinningMeshes,
                  diagnostics.gpuSkinningVertices, diagnostics.gpuSkinningDispatches);
+        HBG_LOGI("gpu morph: requested={} active={} meshes={} vertices={} dispatches={}",
+                 diagnostics.gpuMorphRequested ? "true" : "false",
+                 diagnostics.gpuMorphActive ? "true" : "false", diagnostics.gpuMorphMeshes,
+                 diagnostics.gpuMorphVertices, diagnostics.gpuMorphDispatches);
+        HBG_LOGI("gpu deform bounds: pending={} valid_meshes={} history_uses={}",
+                 diagnostics.gpuDeformBoundsPending ? "true" : "false",
+                 diagnostics.gpuDeformBoundsValidMeshes, diagnostics.gpuDeformBoundsHistoryUses);
         HBG_LOGI("gpu-driven geometry: requested={} active={} hi_z={} forward={} gbuffer={} transparent={} "
                  "sort={} prepass={} bindless={} items={} prepass_items={} batches={} culling_passes={} "
                  "indirect_count_cap={}",
@@ -201,7 +224,8 @@ renderer.setPostProcessProfile(postProcessProfile);
                  diagnostics.gpuDrivenCullingPasses,
                  diagnostics.gpuDrivenIndirectCountSupported ? "true" : "false");
         HBG_LOGI("render performance: frames={} avg_frame_ms={:.3f} fps={:.1f} cpu_submit_ms={:.3f} "
-                 "gpu_frame_ms={:.3f} draw={} compute={} textures={} triangles={} passes={} deferred={} "
+                 "gpu_frame_ms={:.3f} draw={} compute={} textures={} tex_mem_mb={:.2f} rt_mem_mb={:.2f} gpu_mem_mb={:.2f} "
+                 "triangles={} passes={} deferred={} "
                  "vfx={} vfx_effects={} vfx_systems={} vfx_particles={} vfx_draws={} vfx_shadow_draws={} vfx_dispatches={} "
                  "vfx_sort_passes={} vfx_events={} vfx_ms={:.3f} vfx_update_ms={:.3f} "
                  "vfx_sim_ms={:.3f} vfx_output_ms={:.3f} "
@@ -224,6 +248,9 @@ renderer.setPostProcessProfile(postProcessProfile);
                  "ssgi_frames={} gpuFrame={}",
                  count, averageFrameMs, averageFrameMs > 0.0 ? 1000.0 / averageFrameMs : 0.0, cpuSubmitMs,
                  gpuFrameMs, stats->numDraw, stats->numCompute, stats->numTextures,
+                 static_cast<double>(stats->textureMemoryUsed) / (1024.0 * 1024.0),
+                 static_cast<double>(stats->rtMemoryUsed) / (1024.0 * 1024.0),
+                 static_cast<double>(stats->gpuMemoryUsed) / (1024.0 * 1024.0),
                  stats->numPrims[bgfx::Topology::TriList], diagnostics.passCount,
                  diagnostics.deferred ? "true" : "false",
                  diagnostics.vfxActive ? "true" : "false", diagnostics.vfxEffects, diagnostics.vfxSystems,

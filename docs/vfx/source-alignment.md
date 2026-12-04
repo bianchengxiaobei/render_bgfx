@@ -94,10 +94,10 @@
 | 主题 | 参考 | 行为 | 本项目落点 |
 |---|---|---|---|
 | VFX camera 准备 | `Runtime/RenderPipeline/HDRenderPipeline.cs:1706-1711` | `VFXManager.PrepareCamera` | 适配层 `FrameContext`（view/proj/camera） |
-| 体积雾 CB | `Runtime/RenderPipeline/HDRenderPipeline.cs:3044` | `PrepareAndPushVolumetricCBufferForVFXUpdate` | V1 不做 VFX fog；V2+ |
+| 体积雾 CB | `Runtime/RenderPipeline/HDRenderPipeline.cs:3044` | `PrepareAndPushVolumetricCBufferForVFXUpdate` | M16.3 v1 用 effect bounds → local fog，不写 VFX volumetric CB；逐粒子 V2+ |
 | VFX 渲染命令 | `Runtime/RenderPipeline/HDRenderPipeline.cs:3049-3054` | `VFXManager.ProcessCameraCommand` | `VfxRenderer::encodeSimulation/encodeOutput` + RenderGraph |
 | camera buffers | `Runtime/RenderPipeline/HDRenderPipeline.RenderGraph.cs:1932-1970,2050-2100` | 按需绑定 depth/normal/color | V1 输出 pass 显式 `readTexture(depth)`；color 作为 attachment |
-| VFX fog voxelization | `Runtime/Lighting/VolumetricLighting/HDRenderPipeline.VolumetricLighting.cs:765,1141-1204` | `s_VolumetricFogVFXName` pass | V1 不做 |
+| VFX fog voxelization | `Runtime/Lighting/VolumetricLighting/HDRenderPipeline.VolumetricLighting.cs:765,1141-1204` | `s_VolumetricFogVFXName` pass | M16.3 v1 复用 local fog/VBuffer，不做 HDRP 逐粒子 raster voxelization |
 | 透明门控 | `Runtime/RenderPipeline/Settings/FrameSettings.cs:107,137-138` | `TransparentObjects = 3` | hdrp-bgfx `src/render/pipeline/frame_settings.h:60` 同 bit |
 
 ## 7. hdrp-bgfx 对齐
@@ -833,3 +833,73 @@
 | LUT | Curve LUT rows sample normalized 0..1. | Wrap affects the time passed to the LUT, not the LUT itself. | LUT remains 256 samples; `vfxSampleCurve_*` wraps `t` only when Loop/PingPong is requested. |
 | Verification | Unity curve evaluation. | Prove parsing and generated shader. | hbg_vfx_tests 103/103 (38,535); compiler 39/39 (917/793); runtime 36/36 (1038); GPU flipbook 2/2; 50 assets; CTest 174/VFX 118. |
 | Limits | Unity also stores tangents/weights and can use runtime curves. | Keep v1 linear metadata. | `Effect::setCurve` still clamps; no Inspector wrap editing; Once/Default approximate Clamp; no CPU-reference wrap beyond 0..1. |
+## 73. V3.53 Curve wrap Inspector editing
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Wrap editing | Unity AnimationCurve inspector exposes pre/post wrap context. | Users can select wrap without editing serialized JSON. | Curve property panel adds `Pre wrap`/`Post wrap` combos. |
+| Persistence | `VFXSerializer` stores pre/post wrap on the AnimationCurve. | Wrap is part of the curve value. | `Document::setPropertyCurveWrapMode` writes `preWrapMode`/`postWrapMode` strings and records undo. |
+| Compiler path | Wrap is consumed by curve evaluation. | UI metadata must reach shader generation. | V3.52 JSON parser/compiler path reads the edited fields; no runtime/asset format change. |
+| Preview | Unity curve field previews the visible curve range. | The 0..1 preview need not simulate out-of-range wrap. | Existing 64-point preview remains clamped to control-key range; wrap applies only to out-of-range sampling. |
+| Verification | Unity inspector. | Prove edit and round-trip. | hbg_vfx_tests 104/104 (38,548); hbg_vfx_editor_compile 1/1; compiler 39/39 (917/793); runtime 36/36 (1038); GPU flipbook 2/2; 50 assets; CTest 174/VFX 118. |
+| Limits | Unity also has tangents/weights and runtime curve evaluation. | Keep v1 metadata editing. | `Effect::setCurve` still clamps; preview ignores pre/post; no gradient wrap. |
+## 74. V3.54 Shadow/MV scaleAndBias UV
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Output UV mode | `VFXAbstractParticleOutput` exposes `UVMode.ScaleAndBias` with `uvScale`/`uvBias` slots. | Shadow alpha clip and motion vectors should use the same transformed UV as color. | Shadow/MV VS apply `v_uv * uvScale + uvBias` for scaleAndBias outputs. |
+| Data path | Output slots can be constants, properties, or expressions. | Constants/properties can be evaluated per draw; expressions need per-particle code. | New optional `UVTRANSFORM` section stores constants and vector2 property indexes; expressions remain color-only. |
+| Flipbook compatibility | Flipbook has its own atlas transform. | Do not break existing flipbook shadow/MV. | `u_vfxFlipbookParams.w` encodes 0=default/1=flipbook/2=scaleAndBias; flipbook path remains unchanged. |
+| Runtime binding | Output material uniforms. | Bind per-output scale/bias for shadow/MV draws. | `u_vfxUVParams` = `{scale.xy, bias.xy}`; runtime resolves property values through `m_propertyValues`. |
+| Verification | Unity shadow sampling. | Prove parser/binding. | runtime 36/36 (1047): `uv_scale_visual` MV emits `{2,3,0.1,0.2}` and mode 2; compiler 39/39 (919/795); hbg_vfx_tests 104/104 (38,548); GPU flipbook 2/2; 50 assets; CTest 174/VFX 118. |
+| Limits | Unity evaluates UV slot expressions in shadow paths. | Keep v1 constants/properties only. | No per-particle UV expressions or ribbon custom texCoord in shadow/MV; no GPU screenshot for shadow UV; no per-output clamp/Texture2DArray. |
+## 75. V3.55 Shadow/MV ribbon custom texCoord
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Custom texCoord | `VFXConfigPlanarPrimitive.template.hlsl:73-74` loads `texCoord` and writes `uv.x = texCoord`; `VFXSubTarget.cs:281` exposes the texCoord attribute load. | Ribbon shadow alpha clip and motion vectors should use the same custom U coordinate as color. | Shadow/MV VS use `u_vfxRibbonUV.x` for `tilingMode:"custom"`, with the same swap-UV handling as color. |
+| Data path | Output slot can be a constant, property, or expression. | Constants/properties can be evaluated per draw; expressions need per-particle code. | Optional `RIBBONUV` section id 16 stores a float constant and property index; expressions remain color-only. |
+| Tiling compatibility | Stretch/RepeatPerSegment keep segment UVs. | Do not change existing ribbon modes. | `u_vfxGeometryParams.z == 2` selects custom; the previous `==1` and swap branches are nested under the non-custom path. |
+| Runtime binding | Ribbon output material uniform. | Bind custom U for shadow/MV draws. | `u_vfxRibbonUV = {texCoord,0,0,0}`; property values resolve through `m_propertyValues`. |
+| Verification | Unity planar primitive UV path. | Prove metadata, parser, and uniform. | runtime 36/36 (1055): `ribbon_custom_uv` shadow/MV emit `u_vfxRibbonUV.x=0.25`; compiler 39/39 (921/797); hbg_vfx_tests 104/104 (38,548); targeted `vfx_shadow`/`vfx_motion_vectors` 4/4 each; 50 assets; CTest 174/VFX 118. |
+| Limits | Unity evaluates slot expressions in shadow paths. | Keep v1 constant/property only. | No per-particle texCoord expression in shadow/MV; no GPU screenshot for custom UV; no per-output clamp/Texture2DArray. |
+## 76. V3.56 Inspector ribbon UV editing
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Custom texCoord | `VFXConfigPlanarPrimitive.template.hlsl:73-74` writes `uv.x = texCoord`. | Output settings should be editable without touching JSON. | Output Inspector edits ribbon tiling, custom U, swap UV, and segment count. |
+| Document API | Unity output settings drive generated shader variants. | Edits must round-trip through JSON and undo/redo. | `Document::{setOutputRibbonTiling,setOutputRibbonSwapUV,setOutputRibbonSegments,setOutputRibbonTexCoord}` mutate ordered JSON and reparse. |
+| Validation | Unity clamps/configures output fields. | Invalid outputs should reject cleanly. | Ribbon-only checks; segments `[2,7]`; custom U rejects property/expression values. |
+| Tiling transition | Unity output mode changes invalidate dependent fields. | Leaving custom must not leave a stale `texCoord`. | Switching to Stretch/RepeatPerSegment erases `texCoord`; switching back defaults to constant 0. |
+| Verification | Unity inspector behavior. | Prove edit, validation, and round-trip. | hbg_vfx_tests 105/105 (38,574); standalone `vfx_editor_ui.cpp` compile; compiler/runtime/assets unchanged; CTest 174/VFX 118. |
+| Limits | Unity can evaluate slot expressions. | Keep v1 constant editing. | Property/expression custom U is read-only in the inspector; segment changes require Save/Compile to rebake. |
+## 77. V3.57 Output UV property binding
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| UV slots | Unity output UV mode uses constant/property/expression slots. | Inspector should bind matching graph properties without hand-editing JSON. | Scale/bias, flipbook size, and ribbon custom U each expose a source combo. |
+| Document API | Unity serializes slot bindings in the asset. | Bindings must round-trip and preserve mode constraints. | `Document::setOutputUVScaleProperty/UVBiasProperty/FlipbookSizeProperty/RibbonTexCoordProperty` write JSON strings and clear back to constants. |
+| Validation | Unity uses typed slots. | Reject wrong property types and expression replacement. | Vector2 required for scale/bias/size; float required for custom U; expressions remain read-only. |
+| Inspector | Unity output inspector selects properties. | Show values only for constants and read-only text for properties. | Source combos list `(constant)` plus matching graph properties; numeric editors appear only for constants. |
+| Verification | Unity inspector behavior. | Prove bind, clear, type rejection, and round-trip. | hbg_vfx_tests 106/106 (38,605); standalone `vfx_editor_ui.cpp` compile; compiler/runtime/assets unchanged; CTest 174/VFX 118. |
+| Limits | Unity evaluates slot expressions. | Keep v1 property/constant binding. | Expressions cannot be replaced; clearing a property uses the current parsed constant; no auto-created properties. |
+## 78. V3.58 Flipbook motion blend v1
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Motion UV data | `VFXCommonOutput.hlsl:3-17` samples `motionVectorMap` at previous/next frame UVs, decodes RG to [-1,1], and scales by `motionVectorScale`. | Color output should warp each flipbook frame before blending. | Fragment samples stage-1 `s_vfxMotionMap` twice and offsets `v_uv`/`v_uv2` with `u_vfxMotionVectorParams.x`. |
+| Blend formula | `GetFlipbookMotionVectors` uses `mvPrev * (-scale * blend)` and `mvNext * (scale * (1-blend))`; `SampleTexture(VFXUVData)` lerps the two samples. | Preserve Unity sign and blend weighting. | Generated expression follows the same formula and reuses `saturate(v_frameBlend)`. |
+| Output mode | Unity `UVMode.FlipbookMotionBlend` combines flipbook layout and frame blending. | No new section for the texture binding; only scale metadata. | `UVMode::FlipbookMotionBlend`; optional `FLIPBOOKMOTION` id 17 stores scale/property; `FLIPBOOK` still provides atlas/texIndex. |
+| Shadow/MV | Unity depth/MV paths can consume UV data. | Keep v1 color-only. | Shadow/MV use the existing flipbook atlas alpha clip and ignore the motion map. |
+| Verification | Unity texture sampling. | Prove metadata, shader source, bindings, and runtime uniform. | compiler 39/39 (936/812); runtime 36/36 (1067) with `u_vfxMotionVectorParams.x=0.25`; hbg 106/106 (38,605); 51 assets; CTest 174/VFX 118. |
+| Limits | Unity supports separate map import and array layout. | Keep v1 2D color-only. | No GPU screenshot, no map/scale Inspector editing, no Texture2DArray or motion-map import/compression. |
+## 79. V3.59 Motion blend Inspector editing
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Motion map slot | Unity `VFXAbstractParticleOutput` exposes a motionVectorMap texture slot for FlipbookMotionBlend. | Inspector should bind a texture property instead of requiring JSON edits. | `Document::setOutputMotionVectorMap` writes/erases the texture property name; UI lists texture properties. |
+| Motion scale slot | Unity exposes motionVectorScale as a float slot. | Support constant and float-property binding. | `setOutputMotionVectorScale` and `setOutputMotionVectorScaleProperty` write numeric/string JSON values. |
+| Validation | Unity hides/shows fields by UV mode. | Reject edits on non-motion outputs and wrong property types. | All setters require `uvMode:"flipbookMotionBlend"`; map must be texture, scale property must be float. |
+| Mode transition | Unity invalidates mode-specific fields. | Switching UV mode must not leave stale motion fields. | `setOutputUVMode` erases `motionVectorMap`/`motionVectorScale`. |
+| Verification | Unity output inspector. | Prove edits and round-trip. | hbg_vfx_tests 107/107 (38,627); standalone UI compile; compiler/runtime/assets unchanged; CTest 174/VFX 118. |
+| Limits | Unity supports expression slots and texture import. | Keep v1 property/constant binding. | No scale expression editing, no direct file path/streaming, shadow/MV still ignore motion map. |

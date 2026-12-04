@@ -119,7 +119,7 @@ py -3 tools/sg_protocol_smoke.py --port 8777 --token <token>
 
 验证：
 
-- `hbg_tests`：293 cases / 33208 assertions（含 host 节点预览/catalog slots/dev Origin）；`hbg_sg_tests`：36 cases / 1419 assertions（含无 layout fixture 位置 fallback）。
+- 本轮相关测试：`hbg_sg_tests --test-case="*editor*"` 15/15、323 assertions；`createSubgraph` 3/3、117 assertions（含 5 入/出、单 SubGraphOutput 与 keyword 复制）；SubGraph asset refresh 1/1、27 assertions；`createCustomFunction` 1/1、40 assertions；SubGraphOutput sync 1/1、17 assertions（含 open）；SubGraph slots 1/1、23 assertions；SubGraph open refresh 1/1、15 assertions；`hbg_tests` 未在本轮重建。
 - `hbg` 启动 `--sg-editor` 后 HTTP health/session/document 可用；主线程命令与保存已验证；关闭后端口释放。
 - D3D11 实测：`mode=preview` 单 pass/2 shader 成功；预览 128²~512² 返回有效 JPEG；MJPEG 512² 3s 收到 29 帧。
 - D3D11 节点预览：首请求 202+`Retry-After`，随后 128² PNG；UV 节点 2D quad 1030 B，Position 节点 3D sphere 9418 B；Block/未知节点 404，旧 revision 409，重复请求 `X-SG-Node-Preview-Cache: hit`。
@@ -130,7 +130,7 @@ py -3 tools/sg_protocol_smoke.py --port 8777 --token <token>
 
 - 预览（含节点预览）目前走 `preview` target 的单 unlit pass，未应用材质纹理路径；纹理属性按 `defaultType` 使用对应 1x1 fallback（默认 white）；未实现完整 SRP 灯光预览；`Time` 节点使用固定 0 时间。
 - 预览编译冷启动仍受 shaderc/Debug 影响（Vulkan 约 3.3s），60 节点 <1s 仅在缓存命中时成立。
-- `createSubgraph`/`createCustomFunction` 命令仍返回 `SG_TARGET_UNSUPPORTED`；Sub-graph 与 Custom Function 节点编译 v1 已支持，编辑器资产创建命令待接入。
+- `createSubgraph` 已接入：写入 `subgraphs/<name>.ssubgraph.json`、复制选中节点与 Keyword 定义、转换边界 Property/SubGraphOutput 并替换为 Sub-graph 节点；`createCustomFunction` v1 已接入：写入 `shaders/custom-functions/<name>.hlsl` 并插入 Custom Function 文件节点；按 HLSL 签名推导输入/输出槽，推导失败回退 `Out|vector4`。
 - 取消任务目前只设置状态/丢弃结果，尚未终止 shaderc 子进程树；preview/bake job 还没有进度回调。
 - Web 前端 v1 已由 SG-5 接入；`--sg-web-root` 可托管 `web/dist`（Vite dev 使用 `/api` proxy）；CMake 嵌入 dist 尚未实现。
 - `assets` 仅列白名单纹理，未解析图像尺寸；`open/save` 仅单文档。

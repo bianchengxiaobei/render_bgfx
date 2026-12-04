@@ -1,0 +1,40 @@
+{
+  "vfx": [
+    {
+      "name": "FogParticles",
+      "asset": "auto_bounds.vfxb",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "play": true,
+      "playRate": 1.0,
+      "seed": 7,
+      "fog": {
+        "enabled": true,
+        "albedo": [
+          0.72,
+          0.84,
+          1.0
+        ],
+        "meanFreePath": 3.0,
+        "edgeFade": 0.3,
+        "boundsPadding": 0.35,
+        "falloff": "linear",
+        "distanceFadeStart": 1000.0,
+        "distanceFadeEnd": 1000.0
+      }
+    }
+  ]
+}

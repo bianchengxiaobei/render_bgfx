@@ -326,6 +326,9 @@
       "skinning": {
         "compute": "build/dxbc/skinning.cs.bin"
       },
+      "deformBounds": {
+        "compute": "build/dxbc/deform_bounds.cs.bin"
+      },
       "shadowMoments": {
         "compute": "build/dxbc/shadow_moments.cs.bin"
       },
@@ -962,10 +965,6 @@
         "vertex": "build/dxbc/sprite.vs.bin",
         "fragment": "build/dxbc/sprite.fs.bin"
       },
-      "ui": {
-        "vertex": "build/dxbc/imgui.vs.bin",
-        "fragment": "build/dxbc/imgui.fs.bin"
-      },
       "spritePlanarLit": {
         "vertex": "build/dxbc/sprite_planar_lit.vs.bin",
         "fragment": "build/dxbc/sprite_planar_lit.fs.bin"
@@ -989,6 +988,10 @@
       "planarShadowVolume": {
         "vertex": "build/dxbc/planar_shadow.vs.bin",
         "fragment": "build/dxbc/planar_shadow.fs.bin"
+      },
+      "ui": {
+        "vertex": "build/dxbc/imgui.vs.bin",
+        "fragment": "build/dxbc/imgui.fs.bin"
       }
     },
     "spirv": {
@@ -1313,6 +1316,9 @@
       },
       "skinning": {
         "compute": "build/spirv/skinning.cs.bin"
+      },
+      "deformBounds": {
+        "compute": "build/spirv/deform_bounds.cs.bin"
       },
       "shadowMoments": {
         "compute": "build/spirv/shadow_moments.cs.bin"
@@ -1950,10 +1956,6 @@
         "vertex": "build/spirv/sprite.vs.bin",
         "fragment": "build/spirv/sprite.fs.bin"
       },
-      "ui": {
-        "vertex": "build/spirv/imgui.vs.bin",
-        "fragment": "build/spirv/imgui.fs.bin"
-      },
       "spritePlanarLit": {
         "vertex": "build/spirv/sprite_planar_lit.vs.bin",
         "fragment": "build/spirv/sprite_planar_lit.fs.bin"
@@ -1977,6 +1979,10 @@
       "planarShadowVolume": {
         "vertex": "build/spirv/planar_shadow.vs.bin",
         "fragment": "build/spirv/planar_shadow.fs.bin"
+      },
+      "ui": {
+        "vertex": "build/spirv/imgui.vs.bin",
+        "fragment": "build/spirv/imgui.fs.bin"
       }
     }
   }

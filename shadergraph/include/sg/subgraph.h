@@ -3,6 +3,7 @@
 #include "sg/graph.h"
 #include "sg/registry.h"
 
+#include <filesystem>
 #include <map>
 #include <string>
 #include <string_view>
@@ -26,5 +27,10 @@ struct SubGraphExpansion {
 
 SubGraphExpansion expandSubgraphs(const Graph& graph, const NodeRegistry& registry,
                                  const SubGraphLibrary& library, int maxDepth = 16);
+
+bool loadSubGraph(const std::filesystem::path& path, const NodeRegistry& registry,
+                  SubGraphLibrary& library, std::string* error = nullptr);
+bool loadSubGraphs(const std::filesystem::path& directory, const NodeRegistry& registry,
+                   SubGraphLibrary& library, std::string* error = nullptr);
 
 } // namespace sg

@@ -51,7 +51,7 @@ bool Device::init(const DeviceDesc& desc) {
     init.debug = desc.debug;
     init.profile = desc.profile;
     init.fallback = false;
-    m_callback = std::make_unique<BgfxCallback>();
+    m_callback = std::make_unique<BgfxCallback>(desc.psoCache);
     init.callback = m_callback.get();
 
     HBG_LOGI("initializing bgfx backend '{}' ({}x{})", rendererName(desc.backend), desc.width, desc.height);
@@ -63,6 +63,10 @@ bool Device::init(const DeviceDesc& desc) {
 
     m_initialized = true;
     m_resetFlags = init.reset;
+
+    if (const bgfx::Caps* caps = bgfx::getCaps(); caps != nullptr) {
+        m_callback->setCacheSupported(caps->rendererType == bgfx::RendererType::Vulkan);
+    }
 
     m_resources = std::make_unique<ResourceManager>();
     m_resources->init();
@@ -103,6 +107,26 @@ void Device::resize(uint16_t width, uint16_t height) {
 
 const bgfx::Caps* Device::caps() const {
     return m_initialized ? bgfx::getCaps() : nullptr;
+}
+
+PsoCacheStats Device::psoCacheStats() const {
+    return m_callback != nullptr ? m_callback->cacheStats() : PsoCacheStats{};
+}
+
+bool Device::clearPsoCache(std::string* error) {
+    if (m_callback == nullptr) {
+        if (error != nullptr) {
+            *error = "PSO cache is unavailable";
+        }
+        return false;
+    }
+    return m_callback->clearCache(error);
+}
+
+void Device::setPsoCacheEnabled(bool enabled) {
+    if (m_callback != nullptr) {
+        m_callback->setCacheEnabled(enabled);
+    }
 }
 
 ResourceManager& Device::resources() {

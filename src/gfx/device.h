@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gfx/pso_cache.h"
+
 #include <bgfx/bgfx.h>
 
 #include <cstdint>
@@ -18,6 +20,7 @@ struct DeviceDesc {
     bool vsync = true;
     bool debug = false;
     bool profile = true;
+    PsoCacheConfig psoCache;
 };
 
 class Device {
@@ -32,6 +35,10 @@ class Device {
 
     const bgfx::Caps* caps() const;
     bool isValid() const { return m_initialized; }
+
+    PsoCacheStats psoCacheStats() const;
+    bool clearPsoCache(std::string* error = nullptr);
+    void setPsoCacheEnabled(bool enabled);
 
     ResourceManager& resources();
     const ResourceManager& resources() const;

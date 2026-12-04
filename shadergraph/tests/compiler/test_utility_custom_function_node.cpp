@@ -203,6 +203,41 @@ TEST_CASE("Custom Function maps texture slot types to sampler parameters") {
     }
 }
 
+TEST_CASE("Custom Function passes a paired sampler to its generated function") {
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    sg::Graph graph = makeGraph();
+    graph.properties.push_back(textureProperty(sg::ValueType::Texture2D, "_MainTex"));
+
+    sg::NodeInstance node = registry.instantiate("Custom Function", 1);
+    node.settings["sourceType"] = sg::Value::makeString(sg::ValueType::String, "string");
+    node.settings["functionName"] =
+        sg::Value::makeString(sg::ValueType::String, "HbgCustomSampler");
+    node.settings["functionBody"] =
+        sg::Value::makeString(sg::ValueType::String,
+                              "Out = texture2D(Sampler, vec2(0.5, 0.5)).r;");
+    node.settings["inputSlots"] = sg::Value::makeString(
+        sg::ValueType::String, "Tex|texture2d;Sampler|samplerstate");
+    node.settings["outputSlots"] = sg::Value::makeString(sg::ValueType::String, "Out|float");
+    REQUIRE(graph.addNode(std::move(node)));
+
+    sg::NodeInstance property = registry.instantiate("Property", 2);
+    property.settings["property"] =
+        sg::Value::makeString(sg::ValueType::String, "_MainTex");
+    REQUIRE(graph.addNode(std::move(property)));
+    REQUIRE(graph.addNode(registry.instantiate("Sampler State", 3)));
+    REQUIRE(graph.addNode(registry.instantiate("BlockBaseColor", 100)));
+    REQUIRE(graph.addEdge({2, 0, 1, 0}));
+    REQUIRE(graph.addEdge({3, 0, 1, 1}));
+    REQUIRE(graph.addEdge({1, 100, 100, 0}));
+
+    const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+    REQUIRE(emitted.ok);
+    CHECK(emitted.source.find("void HbgCustomSampler(sampler2D Tex, sampler2D Sampler, out float Out)") !=
+          std::string::npos);
+    CHECK(emitted.source.find("HbgCustomSampler(s_sg__MainTex, s_sg__MainTex, n1_s100);") !=
+          std::string::npos);
+}
+
 TEST_CASE("Custom Function rejects unsupported texture and sampler slots") {
     sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
 

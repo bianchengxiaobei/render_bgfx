@@ -2561,6 +2561,8 @@ TEST_CASE("vfx runtime creates mesh-specific shadow indirect args") {
             CHECK(program.flipbookShadow);
             CHECK(program.motionVectorScale == doctest::Approx(1.0f));
             CHECK(program.motionVectorScaleProperty != vfx::kInvalidIndex);
+            CHECK(program.alphaThreshold == doctest::Approx(0.5f));
+            CHECK(program.alphaThresholdProperty == vfx::kInvalidIndex);
             REQUIRE(program.fragmentBindings.size() == 2u);
             CHECK(program.fragmentBindings[1].kind == vfx::AssetBindingKind::Texture);
             CHECK(program.fragmentBindings[1].stage == 1u);
@@ -2600,15 +2602,29 @@ TEST_CASE("vfx runtime creates mesh-specific shadow indirect args") {
     std::memcpy(motionParamsValues, shadowMotionCommand->data.data(),
                 sizeof(motionParamsValues));
     CHECK(motionParamsValues[0] == doctest::Approx(0.25f));
+    const vfx::UniformHandle shadowParamsUniform =
+        findUniform(backend, "u_vfxShadowParams");
+    REQUIRE(shadowParamsUniform.valid());
+    const vfx::test::MockCommand* shadowParamsCommand =
+        findLastUniformCommand(backend, shadowParamsUniform);
+    REQUIRE(shadowParamsCommand != nullptr);
+    std::memcpy(motionParamsValues, shadowParamsCommand->data.data(),
+                sizeof(motionParamsValues));
+    CHECK(motionParamsValues[0] == doctest::Approx(0.5f));
     const vfx::test::MockCommand* shadowMotionTexture = nullptr;
+    const vfx::test::MockCommand* shadowMainTexture = nullptr;
     for (const vfx::test::MockCommand& command : backend.commands()) {
         if (command.type == vfx::test::MockCommand::Type::SetTexture &&
             command.stage == 1u) {
             shadowMotionTexture = &command;
+        } else if (command.type == vfx::test::MockCommand::Type::SetTexture &&
+                   command.stage == 0u) {
+            shadowMainTexture = &command;
         }
     }
     REQUIRE(shadowMotionTexture != nullptr);
-    CHECK(shadowMotionTexture->texture == backend.textures()[0].handle);
+    REQUIRE(shadowMainTexture != nullptr);
+    CHECK(shadowMotionTexture->texture == shadowMainTexture->texture);
     runtime.destroyEffect(motionBlendEffect);
 
     const std::shared_ptr<const vfx::Asset> flipbookLoaded =

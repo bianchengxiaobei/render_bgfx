@@ -37,7 +37,7 @@
         ]
       },
       "outputs": [
-        {"type": "quad", "uvMode": "flipbookMotionBlend", "flipbookSize": "Grid", "motionVectorMap": "MotionMap", "motionVectorScale": "MotionScale", "lit": false, "blend": "alpha", "texture": "MainTex"}
+        {"type": "quad", "uvMode": "flipbookMotionBlend", "flipbookSize": "Grid", "motionVectorMap": "MotionMap", "motionVectorScale": "MotionScale", "alphaThreshold": 0.5, "lit": false, "blend": "alpha", "texture": "MainTex"}
       ]
     }
   ]

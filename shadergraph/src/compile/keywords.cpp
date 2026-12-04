@@ -79,11 +79,11 @@ KeywordSet collectKeywords(const Graph& graph, const TargetSpec& target, Variant
         result.bitOffsets.push_back(bitOffset);
         bitOffset += bits;
     }
-    if (bitOffset > 16) {
+    if (bitOffset > 64) {
         Diagnostic diagnostic;
         diagnostic.severity = Severity::Error;
         diagnostic.code = kErrorKeywordLimit;
-        diagnostic.message = "graph uses more than eight keyword bits";
+        diagnostic.message = "graph uses more than 56 keyword bits";
         result.diagnostics.push_back(std::move(diagnostic));
         result.ok = false;
     }

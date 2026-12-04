@@ -1,16 +1,19 @@
 #include "editor_internal.h"
 
+#include "nodes/switch_cases.h"
 #include "sg/subgraph.h"
 #include "sg/validate.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -259,6 +262,84 @@ bool nodeTargetAllowed(const Graph& graph, const NodeDef& definition) {
                      graph.target.id) != definition.allowedTargets.end();
 }
 
+std::string switchCaseComparisonText(const Json& value) {
+    if (value.is_string()) {
+        return normalizeSwitchComparison(value.get<std::string>());
+    }
+    if (value.is_number_integer() || value.is_number_unsigned()) {
+        switch (value.get<int>()) {
+        case 1:
+            return "notEqual";
+        case 2:
+            return "less";
+        case 3:
+            return "lessOrEqual";
+        case 4:
+            return "greater";
+        case 5:
+            return "greaterOrEqual";
+        default:
+            return "equal";
+        }
+    }
+    if (value.is_object() && value.contains("m_Value")) {
+        return switchCaseComparisonText(value["m_Value"]);
+    }
+    return "equal";
+}
+
+bool encodeSwitchCasesJson(const Json& value, std::string& encoded, std::string& error) {
+    const Json* cases = &value;
+    if (value.is_object() && value.contains("m_Cases")) {
+        cases = &value["m_Cases"];
+    }
+    if (!cases->is_array()) {
+        error = "Switch cases must be an array";
+        return false;
+    }
+    std::ostringstream output;
+    bool first = true;
+    for (const Json& item : *cases) {
+        if (!item.is_object()) {
+            error = "Switch case must be an object";
+            return false;
+        }
+        std::string name;
+        for (const char* key : {"name", "displayName", "m_Name"}) {
+            if (item.contains(key) && item[key].is_string()) {
+                name = item[key].get<std::string>();
+                break;
+            }
+        }
+        std::string comparison = "equal";
+        for (const char* key : {"comparison", "m_Comparison"}) {
+            if (item.contains(key)) {
+                comparison = switchCaseComparisonText(item[key]);
+                break;
+            }
+        }
+        double threshold = 0.0;
+        for (const char* key : {"threshold", "m_Threshold"}) {
+            if (!item.contains(key)) {
+                continue;
+            }
+            if (item[key].is_number()) {
+                threshold = item[key].get<double>();
+            } else if (item[key].is_string()) {
+                threshold = std::strtod(item[key].get_ref<const std::string&>().c_str(), nullptr);
+            }
+            break;
+        }
+        if (!first) {
+            output << ';';
+        }
+        first = false;
+        output << name << '|' << comparison << '|' << threshold;
+    }
+    encoded = output.str();
+    return true;
+}
+
 bool applyNodeSettings(NodeInstance& node, const Json& settings, CommandResult& result) {
     if (!settings.is_object()) {
         return fail(result, kErrorInvalidJson, "settings must be an object");
@@ -273,6 +354,16 @@ bool applyNodeSettings(NodeInstance& node, const Json& settings, CommandResult& 
                 return fail(result, kErrorInvalidValue, "unknown node precision");
             }
             node.precision = *parsed;
+            continue;
+        }
+        if (key == "cases" && (value.is_array() || value.is_object())) {
+            std::string encoded;
+            std::string error;
+            if (!encodeSwitchCasesJson(value, encoded, error)) {
+                return fail(result, kErrorInvalidJson, error);
+            }
+            node.settings.insert_or_assign(
+                key, Value::makeString(ValueType::String, std::move(encoded)));
             continue;
         }
         const Value* existing = node.setting(key);
@@ -426,6 +517,8 @@ bool createSubgraphFromSelection(DocumentState& state, const Json& command, Comm
     Graph subgraph;
     subgraph.kind = GraphKind::SubGraph;
     subgraph.name = name;
+    subgraph.defaultGraphPrecision = state.graph.defaultGraphPrecision;
+    subgraph.defaultPrecision = state.graph.defaultPrecision;
 
     std::set<std::string> copiedProperties;
     for (NodeId id : selection) {
@@ -436,6 +529,27 @@ bool createSubgraphFromSelection(DocumentState& state, const Json& command, Comm
                 subgraph.properties.push_back(*property);
             }
         }
+    }
+
+    std::set<std::string> copiedCategories;
+    const auto copyCategory = [&](const std::string& categoryName) {
+        std::vector<std::string> pending{categoryName};
+        while (!pending.empty()) {
+            std::string name = std::move(pending.back());
+            pending.pop_back();
+            if (name.empty() || !copiedCategories.insert(name).second) {
+                continue;
+            }
+            if (const Category* category = state.graph.findCategory(name)) {
+                subgraph.categories.push_back(*category);
+                for (const std::string& child : category->children) {
+                    pending.push_back(child);
+                }
+            }
+        }
+    };
+    for (const Property& property : subgraph.properties) {
+        copyCategory(property.category);
     }
 
     std::set<std::string> copiedDropdowns;
@@ -453,6 +567,7 @@ bool createSubgraphFromSelection(DocumentState& state, const Json& command, Comm
             if (!ref.empty() && copiedDropdowns.insert(ref).second) {
                 if (const Dropdown* dropdown = state.graph.findDropdown(ref)) {
                     subgraph.dropdowns.push_back(*dropdown);
+                    copyCategory(dropdown->category);
                 }
             }
         }
@@ -476,6 +591,7 @@ bool createSubgraphFromSelection(DocumentState& state, const Json& command, Comm
         if (!ref.empty() && copiedKeywords.insert(ref).second) {
             if (const Keyword* keyword = state.graph.findKeyword(ref)) {
                 subgraph.keywords.push_back(*keyword);
+                copyCategory(keyword->category);
             }
         }
     }
@@ -1217,6 +1333,7 @@ bool refreshSubGraphNode(DocumentState& state, NodeInstance& node) {
         slots.push_back(std::move(slot));
     }
 
+    bool changed = true;
     if (slots.size() == node.slots.size()) {
         bool same = true;
         for (std::size_t index = 0; index < slots.size(); ++index) {
@@ -1229,11 +1346,59 @@ bool refreshSubGraphNode(DocumentState& state, NodeInstance& node) {
             }
         }
         if (same) {
-            return false;
+            changed = false;
         }
     }
+
+    std::set<SlotId> validInputs;
+    std::set<SlotId> validOutputs;
+    for (const SlotInstance& slot : slots) {
+        if (slot.isInput()) {
+            validInputs.insert(slot.spec.id);
+        } else {
+            validOutputs.insert(slot.spec.id);
+        }
+    }
+    std::vector<Edge> invalidEdges;
+    for (const Edge& edge : state.graph.edges) {
+        if ((edge.toNode == node.id && !validInputs.contains(edge.toSlot)) ||
+            (edge.fromNode == node.id && !validOutputs.contains(edge.fromSlot))) {
+            invalidEdges.push_back(edge);
+        }
+    }
+    for (const Edge& edge : invalidEdges) {
+        state.graph.removeEdge(edge);
+        changed = true;
+    }
+
     node.slots = std::move(slots);
-    return true;
+    return changed;
+}
+
+void refreshKeywordNodes(DocumentState& state, std::string_view refName,
+                         std::set<NodeId>& affected) {
+    const NodeDef* definition = state.registry.find("Keyword");
+    if (definition == nullptr || definition->updateSlots == nullptr) {
+        return;
+    }
+    for (NodeInstance& node : state.graph.nodes) {
+        if (node.type != "Keyword") {
+            continue;
+        }
+        std::string ref;
+        for (const char* key : {"keyword", "keywordRef", "refName"}) {
+            if (const Value* value = node.setting(key)) {
+                if (const std::string* text = value->asString();
+                    text != nullptr && !text->empty()) {
+                    ref = *text;
+                    break;
+                }
+            }
+        }
+        if (ref == refName && definition->updateSlots(state.graph, node)) {
+            affected.insert(node.id);
+        }
+    }
 }
 
 bool applyOne(DocumentState& state, const Json& command, CommandResult& result, bool& structural,

@@ -2632,7 +2632,12 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
                 sink.setUniform(m_prevWorldUniform, &previousWorld);
                 setInstanceDrawParams(sink, batch ? m_batchInstanceCount : 1u, localInstances,
                                       activeBase, batch && m_activeIndirection);
-                const Vec4 motionParams{0.001f, output.blend != BlendMode::Opaque ? 1.0f : 0.0f,
+                float alphaThreshold = output.alphaThreshold;
+                if (output.alphaThresholdProperty != kInvalidIndex &&
+                    output.alphaThresholdProperty < m_propertyValues.size()) {
+                    alphaThreshold = m_propertyValues[output.alphaThresholdProperty][0];
+                }
+                const Vec4 motionParams{alphaThreshold, output.blend != BlendMode::Opaque ? 1.0f : 0.0f,
                                         reverseSort ? 1.0f : 0.0f, strideWords};
                 sink.setUniform(m_motionParamsUniform, &motionParams.x);
                 Vec2 flipbookSize = output.flipbookSize;
@@ -2653,10 +2658,12 @@ void EffectImpl::encodeMotionVectors(CommandSink& sink, const FrameContext& fram
                     uvBias = Vec2{m_propertyValues[output.uvBiasProperty][0],
                                   m_propertyValues[output.uvBiasProperty][1]};
                 }
-                const float uvMode = (output.uvMode == UVMode::Flipbook ||
-                                      output.uvMode == UVMode::FlipbookMotionBlend)
-                                         ? 1.0f
-                                         : (output.uvMode == UVMode::ScaleAndBias ? 2.0f : 0.0f);
+                const float uvMode =
+                    output.uvMode == UVMode::FlipbookMotionBlend
+                        ? 3.0f
+                        : (output.uvMode == UVMode::Flipbook
+                               ? 1.0f
+                               : (output.uvMode == UVMode::ScaleAndBias ? 2.0f : 0.0f));
                 const Vec4 flipbookParams{
                     output.flipbookShadow ? static_cast<float>(output.flipbookTexIndexOffset) : 0.0f,
                     output.flipbookShadow ? flipbookSize.x : 1.0f,
@@ -2830,7 +2837,12 @@ void EffectImpl::encodeShadow(CommandSink& sink, const Mat4& shadowViewProjectio
                 sink.setUniform(m_shadowViewProjUniform, shadowViewProjection.data());
                 setInstanceDrawParams(sink, batch ? totalInstances : 1u, localInstances, batchOffset,
                                       false);
-                const Vec4 shadowParams{0.001f, output.blend != BlendMode::Opaque ? 1.0f : 0.0f,
+                float alphaThreshold = output.alphaThreshold;
+                if (output.alphaThresholdProperty != kInvalidIndex &&
+                    output.alphaThresholdProperty < m_propertyValues.size()) {
+                    alphaThreshold = m_propertyValues[output.alphaThresholdProperty][0];
+                }
+                const Vec4 shadowParams{alphaThreshold, output.blend != BlendMode::Opaque ? 1.0f : 0.0f,
                                         strideWords, reverseSort ? 1.0f : 0.0f};
                 sink.setUniform(m_shadowParamsUniform, &shadowParams.x);
                 Vec2 flipbookSize = output.flipbookSize;
@@ -2851,10 +2863,12 @@ void EffectImpl::encodeShadow(CommandSink& sink, const Mat4& shadowViewProjectio
                     uvBias = Vec2{m_propertyValues[output.uvBiasProperty][0],
                                   m_propertyValues[output.uvBiasProperty][1]};
                 }
-                const float uvMode = (output.uvMode == UVMode::Flipbook ||
-                                      output.uvMode == UVMode::FlipbookMotionBlend)
-                                         ? 1.0f
-                                         : (output.uvMode == UVMode::ScaleAndBias ? 2.0f : 0.0f);
+                const float uvMode =
+                    output.uvMode == UVMode::FlipbookMotionBlend
+                        ? 3.0f
+                        : (output.uvMode == UVMode::Flipbook
+                               ? 1.0f
+                               : (output.uvMode == UVMode::ScaleAndBias ? 2.0f : 0.0f));
                 const Vec4 flipbookParams{
                     output.flipbookShadow ? static_cast<float>(output.flipbookTexIndexOffset) : 0.0f,
                     output.flipbookShadow ? flipbookSize.x : 1.0f,

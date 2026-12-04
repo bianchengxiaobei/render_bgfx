@@ -1029,6 +1029,10 @@ TEST_CASE("vfx editor edits flipbook motion blend settings") {
             static_cast<int>(vfx::UVMode::FlipbookMotionBlend));
     CHECK(output().motionVectorMap == "MotionMap");
     CHECK(output().motionVectorScaleProperty == "MotionScale");
+    CHECK(output().alphaThreshold == doctest::Approx(0.5f));
+    CHECK_FALSE(document->setOutputAlphaThreshold(0, 0, 1.5f));
+    CHECK_FALSE(document->setOutputAlphaThresholdProperty(0, 0, "Grid"));
+    REQUIRE(document->setOutputAlphaThreshold(0, 0, 0.25f));
     CHECK_FALSE(document->setOutputMotionVectorMap(0, 0, "Tint"));
     CHECK_FALSE(document->setOutputMotionVectorScaleProperty(0, 0, "Grid"));
 
@@ -1046,6 +1050,12 @@ TEST_CASE("vfx editor edits flipbook motion blend settings") {
     CHECK(saved.motionVectorMap == "MainTex");
     CHECK(saved.motionVectorScaleProperty.empty());
     CHECK(saved.motionVectorScale == doctest::Approx(0.5f));
+    CHECK(saved.alphaThreshold == doctest::Approx(0.25f));
+    REQUIRE(reloaded->setOutputAlphaThresholdProperty(0, 0, "MotionScale"));
+    CHECK(reloaded->graph().systems[0].outputs[0].alphaThresholdProperty == "MotionScale");
+    REQUIRE(reloaded->setOutputAlphaThresholdProperty(0, 0, ""));
+    CHECK(reloaded->graph().systems[0].outputs[0].alphaThresholdProperty.empty());
+    CHECK(reloaded->graph().systems[0].outputs[0].alphaThreshold == doctest::Approx(0.001f));
 
     REQUIRE(reloaded->setOutputMotionVectorMap(0, 0, ""));
     REQUIRE(reloaded->setOutputMotionVectorScaleProperty(0, 0, "MotionScale"));

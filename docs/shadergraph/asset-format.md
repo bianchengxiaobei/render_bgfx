@@ -75,6 +75,8 @@ assets/ 或 tests/shadergraph/
 | `name` | string | 是 | 显示名；不等于文件名 |
 | `generatorVersion` | string | 否 | 生成该文件的工具版本，仅诊断 |
 | `target` | object | graph 必填 | 见 §7 |
+| `defaultGraphPrecision` | string | 否 | 无 target 的子图默认图精度（`single`/`half`/`graph`） |
+| `defaultPrecision` | string | 否 | 无 target 的子图默认具体精度（`single`/`half`） |
 | `properties` | array | 否 | 见 §4 |
 | `keywords` | array | 否 | 见 §5 |
 | `dropdowns` | array | 否 | Dropdown 定义，见 §5.1 |
@@ -112,7 +114,7 @@ assets/ 或 tests/shadergraph/
 | `type` | 稳定节点类型名（见 `nodes.md`）；不写 C# 类型全名 |
 | `typeVersion` | 节点 spec 版本；用于迁移 |
 | `position` | 初始布局；若 sidecar 存在则以 sidecar 为准；不参与内容哈希（见 §9/§12） |
-| `settings` | 节点级设置（精度、模式、枚举等）；由节点 spec 声明；`Switch.cases` 使用 `"名称|比较|阈值;..."` 字符串，编辑模式显示 A-Z；`Custom Function.inputSlots/outputSlots` 使用 `"名称|类型;..."` 编码 |
+| `settings` | 节点级设置（精度、模式、枚举等）；由节点 spec 声明；`Switch.cases` 使用 `"名称|比较|阈值;..."` 字符串（图加载与编辑器命令均接受 Unity `List<EntryCase>` JSON 数组/`m_Cases` 包装并归一化），编辑模式显示 A-Z；`Custom Function.inputSlots/outputSlots` 使用 `"名称|类型;..."` 编码 |
 | `slots` | key 为稳定 slot id；缺省表示使用节点默认值 |
 
 槽位值模式：
@@ -226,7 +228,7 @@ v1 的 `Custom Function` 节点使用节点 settings 描述函数和槽位：
 - 输入 slot id 为 `0..15`，输出 slot id 为 `100..115`，最多各 16 个；边引用这些稳定 id。
 - 纹理输入必须连接 `Property`/`Texture Asset` 指向的纹理属性；调用参数为该属性的 sampler uniform（`s_sg_<refName>`），不自动应用 Tiling/Offset、HDR decode 或纹理类型专用采样；函数体直接使用 `texture2D`/`texture2DArray`/`texture3D`/`textureCube`。
 - `sourceType` 为 `string` 时使用 `functionBody` 生成 `void <functionName>(...)`；为 `file` 时使用 `functionSource` 作为 `#include` 路径（相对 shader include 根），可用 `.hlsl`/`.cginc`/`.cg`。
-- 纹理输入必须连接 Property/Texture Asset，参数映射为对应属性的 `sampler2D`/`sampler2DArray`/`sampler3D`/`samplerCube`；未连接、`samplerstate` 输入以及纹理/采样器输出会被拒绝并给出诊断。SamplerState 语义仍需通过纹理属性 sampler 表达。`functionSourceUsePragmas` 已保留但 v1 不改变 include 行为；Unity GUID 源引用待补；include 白名单已实现：`functionSource` 必须为相对路径，规范路径需位于 `shaders/` 根内，绝对路径、包含 `..`、逃逸白名单或文件缺失都会报诊断。
+- 纹理输入必须连接 Property/Texture Asset，参数映射为对应属性的 `sampler2D`/`sampler2DArray`/`sampler3D`/`samplerCube`；SamplerState 输入映射为 `sampler2D` 参数，连接 SamplerState Property 时用其 sampler，否则从同节点第一个纹理输入属性取 sampler，无法配对时拒绝并给出诊断；纹理/采样器输出仍会被拒绝。`functionSourceUsePragmas` 已保留但 v1 不改变 include 行为；Unity GUID 源引用待补；include 白名单已实现：`functionSource` 必须为相对路径，规范路径需位于 `shaders/` 根内，绝对路径、包含 `..`、逃逸白名单或文件缺失都会报诊断。
 - 顶层 `customFunctions` 字段仍保留给后续编辑器资产格式，当前编译器以节点 settings 为准。
 
 ## 5. 关键字
@@ -358,6 +360,8 @@ Dropdown 是独立于 Keyword 的图级选择集合；v1 以活动 `value` 选�
   "schemaVersion": 1,
   "kind": "subgraph",
   "name": "Blend",
+  "defaultGraphPrecision": "single",
+  "defaultPrecision": "single",
   "outputs": [
     { "name": "Out", "type": "vector3", "slot": 0 }
   ],
@@ -367,7 +371,7 @@ Dropdown 是独立于 Keyword 的图级选择集合；v1 以活动 `value` 选�
 }
 ```
 
-- 子图不包含 Target；编译期展开（flatten），属性重命名加命名空间前缀。
+- 子图不包含 Target；无 Target 时用 `defaultGraphPrecision`/`defaultPrecision` 保存默认精度；编译期展开（flatten），属性重命名加命名空间前缀。
 - 子图可以有 exposed properties；展开时与父图属性合并，冲突报错。
 - 递归/循环引用在加载时检测并报错；最大展开深度默认 16。
 

@@ -983,3 +983,20 @@ V1.0b.3 åœ¨ `vfx/include/vfx/expression.h` / `vfx/src/compiler/expression.cpp` å
 - No runtime/compiler/binary/asset/shader changes; no rebake.
 - Reference: Unity `VFXAbstractParticleOutput` motionVectorMap/motionVectorScale slots.
 - Verification: hbg_vfx_tests 107/107 (38,627); standalone UI compile; compiler 39/39 (936/812), runtime 36/36 (1067), 51 assets, CTest 174/VFX 118 unchanged.
+## 73. V3.60 Motion blend shadow/MV alpha clip
+
+- Fixed `vfx_shadow`/`vfx_motion_vectors` shaders now carry `v_uv2` and `v_frameBlend`; motion blend VS emits current/next atlas tiles, other modes duplicate `v_uv`.
+- Shadow/MV fragment shaders sample stage 1 `s_vfxMotionMap`, apply per-frame motion scale, mix two alpha samples, then run the existing alpha clip.
+- Runtime binds the configured motion texture (or white) at stage 1 for shadow/MV draws and uploads `u_vfxMotionVectorParams`; `u_vfxFlipbookParams.w` is 3 for motion blend.
+- No compiler/binary/asset changes; no `.vfxb` rebake. Eight fixed shader variants rebuilt.
+- Reference: Unity `VFXCommonOutput.hlsl:3-17` and `VFXCommon.hlsl:742-751`.
+- Verification: runtime 36/36 (1,074); hbg 107/107 (38,627); compiler 39/39 (936/812); 51 assets; CTest 174/VFX 118.
+## 74. V3.61 Output alpha threshold
+
+- `OutputDesc`/`OutputProgram` add optional `alphaThreshold` plus float-property binding; absent keeps legacy 0.001.
+- Optional binary `ALPHACLIP` section id 18 stores `{program, threshold, property}`; no OUTPUTS record or version change.
+- Runtime resolves the threshold/property and writes `u_vfxShadowParams.x` / `u_vfxMotionParams.x` for shadow/MV alpha clip.
+- Editor adds constant/property setters and Output Inspector controls.
+- One fixture (`flipbook_motion_visual`) gains `alphaThreshold:0.5`; only its `.vfxb` is rebaked. Old `flipbook_visual.vfxb` rebuild is byte-identical.
+- Reference: Unity `VFXAbstractParticleOutput.exposeAlphaThreshold`.
+- Verification: hbg 107/107 (38,637); compiler 39/39 (939 shaderc / 815 direct); runtime 36/36 (1,079); standalone UI compile; 51 assets.

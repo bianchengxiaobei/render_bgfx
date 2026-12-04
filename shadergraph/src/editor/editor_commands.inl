@@ -870,6 +870,7 @@ bool applyOne(DocumentState& state, const Json& command, CommandResult& result, 
         if (!state.graph.addKeyword(std::move(keyword), &error)) {
             return fail(result, kErrorNameConflict, error);
         }
+        refreshKeywordNodes(state, refName, affected);
         structural = true;
         return true;
     }
@@ -938,6 +939,7 @@ bool applyOne(DocumentState& state, const Json& command, CommandResult& result, 
         } else {
             return fail(result, kErrorInvalidValue, "unknown keyword entry field: " + field);
         }
+        refreshKeywordNodes(state, refName, affected);
         structural = true;
         return true;
     }

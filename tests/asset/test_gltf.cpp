@@ -232,6 +232,40 @@ std::vector<uint8_t> makeKtx2Bc1() {
     return result;
 }
 
+std::vector<uint8_t> makeKtx2Bc5() {
+    bx::DefaultAllocator allocator;
+    bx::Error error;
+    bimg::ImageContainer* image =
+        bimg::imageAlloc(&allocator, bimg::TextureFormat::BC5, 8, 8, 0, 1, false, false);
+    if (image == nullptr) {
+        return {};
+    }
+
+    std::array<uint8_t, 8 * 8 * 4> rgba{};
+    for (uint32_t y = 0; y < 8; ++y) {
+        for (uint32_t x = 0; x < 8; ++x) {
+            const std::size_t offset = (static_cast<std::size_t>(y) * 8 + x) * 4u;
+            rgba[offset + 0] = static_cast<uint8_t>(96u + x * 18u);
+            rgba[offset + 1] = static_cast<uint8_t>(160u - y * 12u);
+            rgba[offset + 2] = 255;
+            rgba[offset + 3] = 255;
+        }
+    }
+    bimg::imageEncodeFromRgba8(&allocator, image->m_data, rgba.data(), 8, 8, 1,
+                               bimg::TextureFormat::BC5, bimg::Quality::NormalMapHighest, &error);
+
+    bx::MemoryBlock block(&allocator);
+    bx::MemoryWriter writer(&block);
+    bimg::imageWriteKtx2(&writer, *image, image->m_data, image->m_size, &error);
+    const auto* data = static_cast<const uint8_t*>(block.more());
+    std::vector<uint8_t> result;
+    if (data != nullptr && block.getSize() > 0) {
+        result.assign(data, data + block.getSize());
+    }
+    bimg::imageFree(image);
+    return result;
+}
+
 std::vector<uint8_t> makeKtx2Rgba8Mips() {
     bx::DefaultAllocator allocator;
     bx::Error error;
@@ -2780,6 +2814,22 @@ TEST_CASE("texture loader preserves KTX2 block-compressed mips") {
     CHECK(image.format == gfx::TextureFormat::BC1);
     CHECK(image.isCompressed());
     CHECK(image.pixels.size() == 56u);
+}
+
+TEST_CASE("texture loader preserves BC5 KTX2 normal map blocks") {
+    const std::vector<uint8_t> bytes = makeKtx2Bc5();
+    REQUIRE_FALSE(bytes.empty());
+
+    ImageAsset image;
+    std::string error;
+    REQUIRE_MESSAGE(TextureLoader::loadFromMemory(bytes.data(), bytes.size(), image, &error), error);
+    CHECK(image.width == 8u);
+    CHECK(image.height == 8u);
+    CHECK(image.mipCount == 1u);
+    CHECK(image.format == gfx::TextureFormat::BC5);
+    CHECK(image.isCompressed());
+    CHECK(image.pixels.size() == 64u);
+    CHECK(std::any_of(image.pixels.begin(), image.pixels.end(), [](uint8_t value) { return value != 0; }));
 }
 
 TEST_CASE("texture loader preserves uncompressed KTX2 mips") {

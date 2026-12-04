@@ -11440,6 +11440,35 @@ void ForwardRenderer::addExternalDynamicMeshPass(RenderGraph& graph,
     });
 }
 
+void ForwardRenderer::addExternalTerrainSplatPass(RenderGraph& graph,
+                                                  const FramePassResources& resources) {
+    if (!m_externalTerrainSplatPassCallback || !resources.color.valid() ||
+        !resources.depth.valid()) {
+        return;
+    }
+    RenderGraphBuilder pass = graph.addRasterPass("External Terrain Splat");
+    pass.setColorAttachment(resources.color);
+    pass.readTexture(resources.depth);
+    pass.setDepthAttachment(resources.depth, 0, true);
+    pass.allowCulling(false);
+    pass.setRenderFunc([this, resources](RenderGraphContext& context) {
+        context.encoder().setViewRect(context.viewId(), 0, 0, m_viewState.renderWidth(),
+                                      m_viewState.renderHeight());
+        context.encoder().setViewFrameBuffer(context.viewId(), context.frameBuffer());
+        ExternalTerrainSplatPassContext splat{
+            context.encoder(),
+            context.viewId(),
+            context.frameBuffer(),
+            context.texture(resources.color),
+            context.texture(resources.depth),
+            m_viewState.constants().viewProj,
+            Vec2{static_cast<float>(m_viewState.renderWidth()),
+                 static_cast<float>(m_viewState.renderHeight())},
+        };
+        m_externalTerrainSplatPassCallback(splat);
+    });
+}
+
 void ForwardRenderer::addPresentationPass(RenderGraph& graph, const FramePassResources& resources,
                                           RenderGraphTextureHandle presentationColor, DebugDisplayMode debugMode,
                                           RenderGraphTextureHandle bloomColor, RenderGraphTextureHandle taaHistory,
@@ -14494,6 +14523,11 @@ void ForwardRenderer::setExternalDynamicMeshPassCallback(ExternalDynamicMeshPass
     m_externalDynamicMeshPassCallback = std::move(callback);
 }
 
+void ForwardRenderer::setExternalTerrainSplatPassCallback(
+    ExternalTerrainSplatPassCallback callback) {
+    m_externalTerrainSplatPassCallback = std::move(callback);
+}
+
 void ForwardRenderer::render(RenderScene& scene, uint16_t width, uint16_t height, float time) {
     if (!m_valid || width == 0 || height == 0) {
         return;
@@ -15536,6 +15570,7 @@ void ForwardRenderer::renderFrame(RenderScene& scene, uint16_t width, uint16_t h
     }
     addExternalVideoPass(m_renderGraph, resources);
     addExternalDynamicMeshPass(m_renderGraph, resources);
+    addExternalTerrainSplatPass(m_renderGraph, resources);
     if ((debugMode == DebugDisplayMode::SSAOHistory && !resources.ssaoHistoryPrevious.valid()) ||
         (debugMode == DebugDisplayMode::SSRHistory && !resources.ssrHistoryPrevious.valid()) ||
         (debugMode == DebugDisplayMode::SSGIHistory && !resources.ssgiHistoryPrevious.valid()) ||

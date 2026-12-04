@@ -122,6 +122,36 @@ TEST_CASE("Keyword node expands enum entries into conditional values") {
     CHECK(node->findSlot(2)->spec.displayName == "B");
 }
 
+TEST_CASE("Keyword node expands more than eight enum entries") {
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    sg::Keyword keyword;
+    keyword.name = "Mode";
+    keyword.refName = "_MODE";
+    keyword.type = sg::KeywordType::Enum;
+    keyword.defaultValue = 1;
+    for (int index = 1; index <= 12; ++index) {
+        keyword.entries.push_back(
+            {index, "M" + std::to_string(index), "MODE_" + std::to_string(index)});
+    }
+    sg::Graph graph = graphWithKeyword(registry, std::move(keyword));
+    for (int index = 1; index <= 12; ++index) {
+        sg::NodeInstance value = registry.instantiate("Float", static_cast<sg::NodeId>(1 + index));
+        value.settings["value"] = sg::Value::makeFloat(0.1f * static_cast<float>(index));
+        REQUIRE(graph.addNode(std::move(value)));
+        REQUIRE(graph.addEdge({static_cast<sg::NodeId>(1 + index), 0, 1,
+                               static_cast<sg::SlotId>(index)}));
+    }
+
+    const sg::detail::EmittedGraph emitted = emitGraph(registry, graph);
+    REQUIRE(emitted.ok);
+    CHECK(emitted.source.find("#elif defined(_MODE_MODE_12)") != std::string::npos);
+    const sg::NodeInstance* node = graph.findNode(1);
+    REQUIRE(node != nullptr);
+    CHECK(node->inputSlots().size() == 12);
+    CHECK(node->findSlot(12) != nullptr);
+    CHECK(node->findSlot(12)->spec.displayName == "M12");
+}
+
 TEST_CASE("Keyword node reports a missing graph keyword") {
     sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
     sg::Graph graph;

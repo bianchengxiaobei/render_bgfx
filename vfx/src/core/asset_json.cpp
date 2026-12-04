@@ -1719,7 +1719,7 @@ private:
             "type", "mesh", "lit", "blend", "texture", "softParticles", "softDistance",
             "castShadows", "generateMotionVector", "sortPriority", "metallic", "roughness",
             "tilingMode", "swapUV", "segments", "texCoord", "uvMode", "uvScale", "uvBias",
-            "flipbookSize", "flipbookBlend", "motionVectorMap", "motionVectorScale", "sort",
+            "flipbookSize", "flipbookBlend", "alphaThreshold", "motionVectorMap", "motionVectorScale", "sort",
             "sortOrder",
         };
         if (!checkKnownFields(value, path, kFields)) {
@@ -1894,6 +1894,31 @@ private:
                 return fail(fieldPath, "property '" + out.motionVectorMap +
                                            "' must be a texture");
             }
+        }
+        const auto alphaThreshold = value.find("alphaThreshold");
+        if (alphaThreshold != value.end()) {
+            const std::string fieldPath = child(path, "alphaThreshold");
+            if (alphaThreshold->is_string()) {
+                out.alphaThresholdProperty = alphaThreshold->get<std::string>();
+                if (out.alphaThresholdProperty.empty()) {
+                    return fail(fieldPath, "must not be empty");
+                }
+                const Property* found = findProperty(properties, out.alphaThresholdProperty);
+                if (found == nullptr) {
+                    return fail(fieldPath,
+                                "unknown property '" + out.alphaThresholdProperty + "'");
+                }
+                if (found->type != PropertyType::Float) {
+                    return fail(fieldPath, "property '" + out.alphaThresholdProperty +
+                                               "' must be a float");
+                }
+            } else if (!readFloat(*alphaThreshold, fieldPath, out.alphaThreshold)) {
+                return false;
+            }
+            if (out.alphaThreshold < 0.0f || out.alphaThreshold > 1.0f) {
+                return fail(fieldPath, "must be in [0, 1]");
+            }
+            out.alphaThresholdSet = true;
         }
         const auto motionVectorScale = value.find("motionVectorScale");
         if (motionVectorScale != value.end()) {
@@ -2777,6 +2802,11 @@ std::uint64_t hashGraph(const Graph& graph) {
                 hashString(hash, output.motionVectorMap);
                 hashFloat(hash, output.motionVectorScale);
                 hashString(hash, output.motionVectorScaleProperty);
+                if (output.alphaThresholdSet) {
+                    hashU64(hash, 5u);
+                    hashFloat(hash, output.alphaThreshold);
+                    hashString(hash, output.alphaThresholdProperty);
+                }
                 if (output.uvScaleExpression.kind != Value::Kind::Invalid) {
                     hashU64(hash, 2u);
                     hashValue(hash, output.uvScaleExpression);

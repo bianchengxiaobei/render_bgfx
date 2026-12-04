@@ -32,7 +32,7 @@ TEST_CASE("bindless material texture blocks match compressed block layout") {
     CHECK(render::bindlessMaterialTextureBlockExtent(gfx::TextureFormat::BC7) == 4);
 
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC1) == 8);
-    CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC5) == 8);
+    CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC5) == 16);
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC6H) == 16);
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC6HU) == 16);
     CHECK(render::bindlessMaterialTextureBlockBytes(gfx::TextureFormat::BC3) == 16);
@@ -148,6 +148,9 @@ TEST_CASE("bindless material texture layer size includes the full mip chain") {
     CHECK(bytes == 340);
 
     REQUIRE(render::bindlessMaterialTextureLayerBytes(128, 128, 1, gfx::TextureFormat::BC7, bytes));
+    CHECK(bytes == 16 * 1024);
+
+    REQUIRE(render::bindlessMaterialTextureLayerBytes(128, 128, 1, gfx::TextureFormat::BC5, bytes));
     CHECK(bytes == 16 * 1024);
 
     REQUIRE(render::bindlessMaterialTextureLayerBytes(128, 128, 8, gfx::TextureFormat::BC7, bytes));

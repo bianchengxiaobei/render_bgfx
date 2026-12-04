@@ -40,6 +40,7 @@ enum SectionId : std::uint32_t {
     kUVTransform = 15,
     kRibbonUV = 16,
     kFlipbookMotion = 17,
+    kAlphaClip = 18,
 };
 
 struct Section {
@@ -711,6 +712,37 @@ std::vector<std::byte> writeAssetBinary(const CompiledAsset& asset,
         flipbookMotionData.insert(flipbookMotionData.end(), flipbookMotionRecords.begin(),
                                   flipbookMotionRecords.end());
     }
+    std::vector<std::byte> alphaClipRecords;
+    std::uint32_t alphaClipCount = 0u;
+    for (const CompiledSystem& system : asset.systems) {
+        for (const OutputProgram& output : system.outputs) {
+            if (!output.alphaThresholdSet) {
+                continue;
+            }
+            std::uint32_t propertyIndex = kInvalidOffset;
+            if (!output.alphaThresholdProperty.empty()) {
+                const auto property = std::find_if(
+                    asset.graph->properties.begin(), asset.graph->properties.end(),
+                    [&](const Property& candidate) {
+                        return candidate.name == output.alphaThresholdProperty;
+                    });
+                if (property != asset.graph->properties.end()) {
+                    propertyIndex = static_cast<std::uint32_t>(
+                        std::distance(asset.graph->properties.begin(), property));
+                }
+            }
+            appendU32(alphaClipRecords, output.program);
+            appendU32(alphaClipRecords, std::bit_cast<std::uint32_t>(output.alphaThreshold));
+            appendU32(alphaClipRecords, propertyIndex);
+            ++alphaClipCount;
+        }
+    }
+    std::vector<std::byte> alphaClipData;
+    if (alphaClipCount > 0u) {
+        appendU32(alphaClipData, alphaClipCount);
+        alphaClipData.insert(alphaClipData.end(), alphaClipRecords.begin(),
+                             alphaClipRecords.end());
+    }
     std::vector<std::byte> eventsData;
     appendU32(eventsData, static_cast<std::uint32_t>(asset.eventLinks.size()));
     appendU32(eventsData, asset.eventBufferSize);
@@ -772,6 +804,9 @@ std::vector<std::byte> writeAssetBinary(const CompiledAsset& asset,
     }
     if (!flipbookMotionData.empty()) {
         sections.push_back(Section{kFlipbookMotion, 4, std::move(flipbookMotionData)});
+    }
+    if (!alphaClipData.empty()) {
+        sections.push_back(Section{kAlphaClip, 4, std::move(alphaClipData)});
     }
 
     std::vector<std::byte> table;

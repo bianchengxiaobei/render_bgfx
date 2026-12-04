@@ -4369,6 +4369,9 @@ CompiledAsset generatePrograms(std::unique_ptr<Graph> graph) {
             output.motionVectorScale = outputDesc.motionVectorScale;
             output.motionVectorScaleProperty = outputDesc.motionVectorScaleProperty;
             output.motionVectorProperty = motionVectorProperty;
+            output.alphaThresholdSet = outputDesc.alphaThresholdSet;
+            output.alphaThreshold = outputDesc.alphaThreshold;
+            output.alphaThresholdProperty = outputDesc.alphaThresholdProperty;
             const AttributeLayoutEntry* texIndex = compiled.layout.find(kTexIndexAttribute);
             output.flipbookTexIndexOffset = texIndex != nullptr ? texIndex->offsetWords : kInvalidIndex;
             output.sortPriority = outputDesc.sortPriority;

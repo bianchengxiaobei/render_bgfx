@@ -2577,6 +2577,37 @@ struct VfxEditorUI::Impl {
                                         output.motionVectorScaleProperty.c_str());
                 }
             }
+            int alphaThresholdIndex = 0;
+            const auto alphaThresholdFound =
+                std::find(floatPropertyNames.begin(), floatPropertyNames.end(),
+                          output.alphaThresholdProperty);
+            if (alphaThresholdFound != floatPropertyNames.end()) {
+                alphaThresholdIndex = static_cast<int>(
+                    std::distance(floatPropertyNames.begin(), alphaThresholdFound));
+            }
+            if (ImGui::Combo("Alpha threshold source", &alphaThresholdIndex,
+                             floatPropertyLabels.data(),
+                             static_cast<int>(floatPropertyLabels.size()))) {
+                if (!document->setOutputAlphaThresholdProperty(
+                        selection.context.system, selection.context.output,
+                        floatPropertyNames[static_cast<std::size_t>(alphaThresholdIndex)])) {
+                    status = "output alpha threshold failed: " + document->lastError();
+                }
+            }
+            if (output.alphaThresholdProperty.empty()) {
+                float alphaThreshold = output.alphaThreshold;
+                if (ImGui::DragFloat("Alpha threshold", &alphaThreshold, 0.01f, 0.0f, 1.0f,
+                                     "%.3f")) {
+                    if (!document->setOutputAlphaThreshold(
+                            selection.context.system, selection.context.output,
+                            alphaThreshold)) {
+                        status = "output alpha threshold failed: " + document->lastError();
+                    }
+                }
+            } else {
+                ImGui::TextDisabled("Alpha threshold property: %s",
+                                    output.alphaThresholdProperty.c_str());
+            }
             bool flipbookBlend = uvMode == 2 && output.flipbookBlend;
             if (uvMode == 2 && ImGui::Checkbox("Flipbook blend", &flipbookBlend)) {
                 if (!document->setOutputFlipbookBlend(selection.context.system, selection.context.output,

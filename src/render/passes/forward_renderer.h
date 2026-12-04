@@ -98,6 +98,19 @@ struct ExternalDynamicMeshPassContext {
 
 using ExternalDynamicMeshPassCallback = std::function<void(const ExternalDynamicMeshPassContext&)>;
 
+struct ExternalTerrainSplatPassContext {
+    gfx::Encoder& encoder;
+    uint16_t viewId = 0;
+    gfx::FrameBufferHandle frameBuffer;
+    gfx::TextureHandle color;
+    gfx::TextureHandle depth;
+    Mat4 viewProjection = Mat4::identity();
+    Vec2 screenSize{};
+};
+
+using ExternalTerrainSplatPassCallback =
+    std::function<void(const ExternalTerrainSplatPassContext&)>;
+
 class ForwardRenderer {
   public:
     struct FrameDiagnostics {
@@ -269,6 +282,7 @@ class ForwardRenderer {
     void setExternalVideoPassCallback(ExternalVideoPassCallback callback);
     void setExternalDebugPassCallback(ExternalDebugPassCallback callback);
     void setExternalDynamicMeshPassCallback(ExternalDynamicMeshPassCallback callback);
+    void setExternalTerrainSplatPassCallback(ExternalTerrainSplatPassCallback callback);
     bool valid() const { return m_valid; }
     void setProbeCaptureEnabled(bool enabled) { m_probeCaptureEnabled = enabled; }
     bool probeCaptureEnabled() const { return m_probeCaptureEnabled; }
@@ -843,6 +857,7 @@ class ForwardRenderer {
     void addExternalDebugPass(RenderGraph& graph, const FramePassResources& resources,
                               RenderGraphTextureHandle presentationColor);
     void addExternalDynamicMeshPass(RenderGraph& graph, const FramePassResources& resources);
+    void addExternalTerrainSplatPass(RenderGraph& graph, const FramePassResources& resources);
     void addPresentationPass(RenderGraph& graph, const FramePassResources& resources,
                              RenderGraphTextureHandle presentationColor, DebugDisplayMode debugMode,
                              RenderGraphTextureHandle bloomColor = {}, RenderGraphTextureHandle taaHistory = {},
@@ -1183,6 +1198,7 @@ class ForwardRenderer {
     ExternalVideoPassCallback m_externalVideoPassCallback;
     ExternalDebugPassCallback m_externalDebugPassCallback;
     ExternalDynamicMeshPassCallback m_externalDynamicMeshPassCallback;
+    ExternalTerrainSplatPassCallback m_externalTerrainSplatPassCallback;
     Vec3 m_cameraPosition{0.0f, 0.0f, 0.0f};
     Vec3 m_cameraForward{0.0f, 0.0f, -1.0f};
     Vec3 m_sceneHalfExtent{0.0f, 0.0f, 0.0f};

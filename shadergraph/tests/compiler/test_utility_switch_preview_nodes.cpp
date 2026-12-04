@@ -64,6 +64,38 @@ TEST_CASE("Switch node exposes Unity Utility/Logic metadata") {
     CHECK(static_cast<bool>(definition->updateSlots));
 }
 
+TEST_CASE("Switch node parses Unity EntryCase JSON") {
+    sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    const std::string json = R"({
+        "schemaVersion": 1,
+        "kind": "graph",
+        "name": "SwitchJson",
+        "target": { "id": "lit", "subTarget": "lit", "settings": {} },
+        "nodes": [
+            {
+                "id": 1,
+                "type": "Switch",
+                "typeVersion": 1,
+                "settings": {
+                    "cases": [
+                        { "name": "Low", "comparison": "less", "threshold": 0.25 },
+                        { "m_Name": "High", "m_Comparison": 5, "m_Threshold": 0.75 }
+                    ]
+                }
+            }
+        ],
+        "edges": []
+    })";
+    const sg::GraphLoadResult loaded = sg::deserialize(json, registry);
+    REQUIRE(loaded.ok);
+    const sg::NodeInstance* node = loaded.graph.findNode(1);
+    REQUIRE(node != nullptr);
+    const sg::Value* cases = node->setting("cases");
+    REQUIRE(cases != nullptr);
+    REQUIRE(cases->asString() != nullptr);
+    CHECK(*cases->asString() == "Low|less|0.25;High|greaterOrEqual|0.75");
+}
+
 TEST_CASE("Switch node emits a comparison function and case slots") {
     sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
     sg::Graph graph = makeGraph();

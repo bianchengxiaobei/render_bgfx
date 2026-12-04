@@ -42,6 +42,7 @@ enum SectionId : std::uint32_t {
     kUVTransform = 15,
     kRibbonUV = 16,
     kFlipbookMotion = 17,
+    kAlphaClip = 18,
 };
 
 struct Section {
@@ -475,7 +476,8 @@ bool parseMesh(const Section& section, Asset& asset, std::string& error) {
 
 bool parsePrograms(const Section& kernels, const Section& bindings, const Section& outputs,
                    const Section* flipbook, const Section* uvTransform, const Section* ribbonUV,
-                   const Section* flipbookMotion, Asset& asset, std::string& error) {
+                   const Section* flipbookMotion, const Section* alphaClip, Asset& asset,
+                   std::string& error) {
     if (!isRangeValid(kernels.data, 0, 4u)) {
         return fail(error, "KERNELS section is truncated");
     }
@@ -772,6 +774,39 @@ bool parsePrograms(const Section& kernels, const Section& bindings, const Sectio
         }
     }
 
+    if (alphaClip != nullptr) {
+        if (!isRangeValid(alphaClip->data, 0, 4u)) {
+            return fail(error, "ALPHACLIP section is truncated");
+        }
+        const std::uint32_t count = readU32(alphaClip->data, 0);
+        if (!isRangeValid(alphaClip->data, 4u, static_cast<std::size_t>(count) * 12u)) {
+            return fail(error, "ALPHACLIP section is truncated");
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::size_t offset = 4u + static_cast<std::size_t>(i) * 12u;
+            const std::uint32_t program = readU32(alphaClip->data, offset);
+            const auto iterator = programMap.find(program);
+            if (iterator == programMap.end() || iterator->second >= asset.programs.size()) {
+                return fail(error, "ALPHACLIP references an unknown program");
+            }
+            AssetProgram& assetProgram = asset.programs[iterator->second];
+            if (!assetProgram.output) {
+                return fail(error, "ALPHACLIP program is not an output");
+            }
+            const float threshold = readF32(alphaClip->data, offset + 4u);
+            const std::uint32_t property = readU32(alphaClip->data, offset + 8u);
+            if (!std::isfinite(threshold) || threshold < 0.0f || threshold > 1.0f) {
+                return fail(error, "ALPHACLIP threshold is invalid");
+            }
+            if (property != kInvalidOffset &&
+                (property >= asset.properties.size() ||
+                 asset.properties[property].type != PropertyType::Float)) {
+                return fail(error, "ALPHACLIP property is invalid");
+            }
+            assetProgram.alphaThreshold = threshold;
+            assetProgram.alphaThresholdProperty = property;
+        }
+    }
     if (flipbookMotion != nullptr) {
         if (!isRangeValid(flipbookMotion->data, 0, 4u)) {
             return fail(error, "FLIPBOOKMOTION section is truncated");
@@ -896,6 +931,7 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
     const Section* uvTransform = nullptr;
     const Section* ribbonUV = nullptr;
     const Section* flipbookMotion = nullptr;
+    const Section* alphaClip = nullptr;
     for (const auto& [id, section] : sections) {
         switch (id) {
         case kStrings:
@@ -946,6 +982,9 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
         case kFlipbookMotion:
             flipbookMotion = &section;
             break;
+        case kAlphaClip:
+            alphaClip = &section;
+            break;
         default:
             break;
         }
@@ -979,7 +1018,7 @@ std::shared_ptr<const Asset> parseAssetBinary(std::span<const std::byte> bytes, 
     if (!parseBuffers(*buffers, *asset, error) ||
         !parseEvents(*events, strings->data, *asset, error) ||
         !parsePrograms(*kernels, *bindings, *outputs, flipbook, uvTransform, ribbonUV,
-                       flipbookMotion, *asset, error)) {
+                       flipbookMotion, alphaClip, *asset, error)) {
         return nullptr;
     }
     return asset;

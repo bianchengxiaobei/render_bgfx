@@ -163,6 +163,67 @@ TEST_CASE("editor commands update layout without creating structural history") {
     CHECK(document->layout().pan.y == doctest::Approx(6.0f));
 }
 
+TEST_CASE("editor refreshes Keyword slots after adding enum entries") {
+    std::string error;
+    auto document = openSource(error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+
+    std::string entries;
+    for (int index = 1; index <= 8; ++index) {
+        if (!entries.empty()) {
+            entries += ",";
+        }
+        entries += R"({"id":)" + std::to_string(index) + R"(,"displayName":"M)" +
+                   std::to_string(index) + R"(","referenceName":"MODE_)" +
+                   std::to_string(index) + R"("})";
+    }
+    sg::editor::CommandResult result = document->applyCommands(command(
+        document->revision(),
+        std::string(R"({"op":"addKeyword","name":"Mode","refName":"_MODE","type":"enum","entries":[)") +
+            entries + "]}"));
+    REQUIRE(result.ok);
+    result = document->applyCommands(command(
+        document->revision(),
+        R"({"op":"addNode","type":"Keyword","id":50,"settings":{"keyword":"_MODE"}})"));
+    REQUIRE(result.ok);
+    const sg::NodeInstance* keyword = document->graph().findNode(50);
+    REQUIRE(keyword != nullptr);
+    CHECK(keyword->inputSlots().size() == 8);
+
+    for (int index = 9; index <= 12; ++index) {
+        const std::string request =
+            std::string(R"({"op":"setKeywordEntry","refName":"_MODE","entryId":)") +
+            std::to_string(index) + R"(,"field":"displayName","value":"M)" +
+            std::to_string(index) + R"("})";
+        result = document->applyCommands(command(document->revision(), request));
+        REQUIRE(result.ok);
+    }
+    keyword = document->graph().findNode(50);
+    REQUIRE(keyword != nullptr);
+    CHECK(keyword->inputSlots().size() == 12);
+    CHECK(keyword->findSlot(12) != nullptr);
+    CHECK(keyword->findSlot(12)->spec.displayName == "M12");
+}
+
+TEST_CASE("editor converts Unity Switch case JSON to the encoded setting") {
+    std::string error;
+    auto document = openSource(error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    const sg::editor::CommandResult result = document->applyCommands(command(
+        document->revision(),
+        R"({"op":"addNode","type":"Switch","id":50,"settings":{"cases":[{"name":"Low","comparison":"less","threshold":0.25},{"name":"High","comparison":5,"threshold":0.75}]}})"));
+    REQUIRE(result.ok);
+    const sg::NodeInstance* node = document->graph().findNode(50);
+    REQUIRE(node != nullptr);
+    const sg::Value* cases = node->setting("cases");
+    REQUIRE(cases != nullptr);
+    REQUIRE(cases->asString() != nullptr);
+    CHECK(*cases->asString() == "Low|less|0.25;High|greaterOrEqual|0.75");
+    CHECK(node->inputSlots().size() == 4);
+    CHECK(node->findSlot(3)->spec.displayName == "A");
+    CHECK(node->findSlot(4)->spec.displayName == "B");
+}
+
 TEST_CASE("editor property, keyword, group, and note commands validate") {
     std::string error;
     auto document = openSource(error);
@@ -387,6 +448,75 @@ TEST_CASE("editor refreshes SubGraph slots after asset changes") {
     std::filesystem::remove_all(project, cleanup);
 }
 
+TEST_CASE("editor refresh removes edges to deleted SubGraph slots") {
+    const sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    const std::filesystem::path root = testRoot();
+    const std::filesystem::path project = root / "subgraph_edge_refresh_project";
+    std::error_code cleanup;
+    std::filesystem::remove_all(project, cleanup);
+    REQUIRE(std::filesystem::create_directories(project / "assets" / "subgraphs"));
+
+    sg::Graph leaf;
+    leaf.kind = sg::GraphKind::SubGraph;
+    leaf.name = "Leaf";
+    sg::Property tint;
+    tint.name = "Tint";
+    tint.refName = "_Tint";
+    tint.type = sg::ValueType::Vector3;
+    tint.defaultValue = sg::Value::makeVector3({1.0f, 1.0f, 1.0f});
+    REQUIRE(leaf.addProperty(tint));
+    leaf.outputs.push_back({"Color", sg::ValueType::Vector4, 0});
+    REQUIRE(sg::saveGraph(project / "assets" / "subgraphs" / "Leaf.ssubgraph.json", leaf));
+
+    sg::Graph main;
+    main.name = "EdgeRefreshSubGraph";
+    main.target.id = "preview";
+    main.target.subTarget = "preview";
+    sg::NodeInstance node = registry.instantiate("Sub-graph", 1);
+    node.setSetting("subgraph", sg::Value::makeString(sg::ValueType::String, "Leaf"));
+    REQUIRE(main.addNode(std::move(node)));
+    const std::filesystem::path graphPath = project / "assets" / "main.sgraph.json";
+    REQUIRE(sg::saveGraph(graphPath, main));
+
+    std::string error;
+    auto document = sg::editor::Document::open(graphPath, registry, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    const sg::SlotInstance* tintSlot = document->graph().findNode(1)->findSlot("Tint");
+    REQUIRE(tintSlot != nullptr);
+    const sg::SlotId tintId = tintSlot->spec.id;
+    const std::string connect =
+        std::string(R"({"op":"addNode","type":"Float","id":2,"settings":{"value":0.5}},{"op":"connect","from":{"node":2,"slot":0},"to":{"node":1,"slot":)") +
+        std::to_string(tintId) + "}}";
+    sg::editor::CommandResult result =
+        document->applyCommands(command(document->revision(), connect));
+    REQUIRE(result.ok);
+    REQUIRE(document->graph().incomingEdge(1, tintId) != nullptr);
+
+    sg::Graph updated;
+    updated.kind = sg::GraphKind::SubGraph;
+    updated.name = "Leaf";
+    sg::Property amount;
+    amount.name = "Amount";
+    amount.refName = "_Amount";
+    amount.type = sg::ValueType::Float;
+    amount.defaultValue = sg::Value::makeFloat(0.25f);
+    REQUIRE(updated.addProperty(amount));
+    updated.outputs.push_back({"Color", sg::ValueType::Vector4, 0});
+    REQUIRE(sg::saveGraph(project / "assets" / "subgraphs" / "Leaf.ssubgraph.json", updated));
+
+    const std::uint64_t revision = document->revision();
+    result = document->applyCommands(command(revision, R"({"op":"refreshSubGraphs"})"));
+    REQUIRE(result.ok);
+    CHECK(document->revision() == revision + 1);
+    const sg::NodeInstance* refreshed = document->graph().findNode(1);
+    REQUIRE(refreshed != nullptr);
+    REQUIRE(refreshed->inputSlots().size() == 1);
+    CHECK(refreshed->inputSlots().front()->spec.name == "Amount");
+    CHECK(document->graph().incomingEdge(1, tintId) == nullptr);
+
+    std::filesystem::remove_all(project, cleanup);
+}
+
 TEST_CASE("editor createSubgraph supports more than four boundary inputs and outputs") {
     const sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
     sg::Graph source;
@@ -471,6 +601,74 @@ TEST_CASE("editor createSubgraph supports more than four boundary inputs and out
 
     std::error_code cleanup;
     std::filesystem::remove(testRoot() / "subgraphs" / "Wide.ssubgraph.json", cleanup);
+}
+
+TEST_CASE("editor createSubgraph copies categories and default precision") {
+    const sg::NodeRegistry registry = sg::makeBuiltinNodeRegistry();
+    const std::filesystem::path root = testRoot();
+    sg::Graph source;
+    source.name = "CategorySource";
+    source.target.id = "preview";
+    source.target.subTarget = "preview";
+    source.defaultGraphPrecision = sg::GraphPrecision::Half;
+    source.defaultPrecision = sg::ConcretePrecision::Half;
+    sg::Category category;
+    category.name = "Surface";
+    category.children = {"Inputs"};
+    source.categories.push_back(category);
+    sg::Category inputsCategory;
+    inputsCategory.name = "Inputs";
+    inputsCategory.children = {"Advanced"};
+    source.categories.push_back(inputsCategory);
+    sg::Category advancedCategory;
+    advancedCategory.name = "Advanced";
+    source.categories.push_back(advancedCategory);
+
+    sg::Property property;
+    property.name = "Tint";
+    property.refName = "_Tint";
+    property.type = sg::ValueType::Float;
+    property.defaultValue = sg::Value::makeFloat(0.5f);
+    property.category = "Surface";
+    REQUIRE(source.addProperty(property));
+    sg::NodeInstance propertyNode = registry.instantiate("Property", 1);
+    propertyNode.setSetting("property", sg::Value::makeString(sg::ValueType::String, "_Tint"));
+    REQUIRE(source.addNode(std::move(propertyNode)));
+    REQUIRE(source.addNode(registry.instantiate("BlockMetallic", 100)));
+    REQUIRE(source.addEdge({1, 0, 100, 0}));
+
+    const std::filesystem::path graphPath = root / "category_source.sgraph.json";
+    REQUIRE(sg::saveGraph(graphPath, source));
+    std::string error;
+    auto document = sg::editor::Document::open(graphPath, registry, error);
+    REQUIRE_MESSAGE(document != nullptr, error);
+    const sg::editor::CommandResult result = document->applyCommands(command(
+        document->revision(),
+        R"({"op":"createSubgraph","name":"CategorySub","selection":[1]})"));
+    REQUIRE(result.ok);
+
+    const std::filesystem::path assetPath = root / "subgraphs" / "CategorySub.ssubgraph.json";
+    const sg::GraphLoadResult loaded = sg::loadGraph(assetPath, registry);
+    REQUIRE(loaded.ok);
+    REQUIRE(loaded.graph.categories.size() == 3);
+    const sg::Category* surfaceCategory = loaded.graph.findCategory("Surface");
+    REQUIRE(surfaceCategory != nullptr);
+    REQUIRE(surfaceCategory->children.size() == 1);
+    CHECK(surfaceCategory->children.front() == "Inputs");
+    const sg::Category* loadedInputsCategory = loaded.graph.findCategory("Inputs");
+    REQUIRE(loadedInputsCategory != nullptr);
+    REQUIRE(loadedInputsCategory->children.size() == 1);
+    CHECK(loadedInputsCategory->children.front() == "Advanced");
+    CHECK(loaded.graph.findCategory("Advanced") != nullptr);
+    CHECK(static_cast<int>(loaded.graph.defaultGraphPrecision) ==
+          static_cast<int>(sg::GraphPrecision::Half));
+    CHECK(static_cast<int>(loaded.graph.defaultPrecision) ==
+          static_cast<int>(sg::ConcretePrecision::Half));
+    REQUIRE(loaded.graph.properties.size() == 1);
+    CHECK(loaded.graph.properties.front().category == "Surface");
+
+    std::error_code cleanup;
+    std::filesystem::remove(assetPath, cleanup);
 }
 
 TEST_CASE("editor createSubgraph copies selected keyword definitions") {

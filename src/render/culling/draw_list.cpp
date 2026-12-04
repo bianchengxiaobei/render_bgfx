@@ -107,12 +107,16 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
         const asset::Mesh& mesh = scene.meshes[object.meshIndex];
         for (uint32_t subMeshIndex = 0; subMeshIndex < mesh.submeshes.size(); ++subMeshIndex) {
             const asset::SubMesh& subMesh = mesh.submeshes[subMeshIndex];
-            if (subMesh.materialIndex >= scene.materials.size()) {
+            const uint32_t materialIndex =
+                subMeshIndex < object.materialIndices.size()
+                    ? object.materialIndices[subMeshIndex]
+                    : subMesh.materialIndex;
+            if (materialIndex >= scene.materials.size()) {
                 ++m_filteredCount;
                 continue;
             }
 
-            const asset::Material& material = scene.materials[subMesh.materialIndex];
+            const asset::Material& material = scene.materials[materialIndex];
             ShaderPassMask passMask = defaultShaderPassMask(material);
             if (object.shadowCastingMode == ShadowCastingMode::Off) {
                 passMask &= ~shaderPassMask(ShaderPass::ShadowCaster);
@@ -141,13 +145,13 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
             }
 
             const RenderQueueType queueType = renderQueueType(renderQueue);
-            const uint64_t stateKey = makeDrawStateKey(subMesh.materialIndex, object.meshIndex, subMeshIndex);
+            const uint64_t stateKey = makeDrawStateKey(materialIndex, object.meshIndex, subMeshIndex);
 
             DrawItem item;
             item.objectIndex = objectIndex;
             item.meshIndex = object.meshIndex;
             item.subMeshIndex = subMeshIndex;
-            item.materialIndex = subMesh.materialIndex;
+            item.materialIndex = materialIndex;
             item.indexOffset = subMesh.indexOffset;
             item.indexCount = subMesh.indexCount;
             item.world = object.world;

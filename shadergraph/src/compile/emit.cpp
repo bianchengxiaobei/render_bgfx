@@ -1639,18 +1639,6 @@ class Emitter {
                    type == ConcreteValueType::Texture2DArray ||
                    type == ConcreteValueType::Texture3D || type == ConcreteValueType::Cubemap;
         };
-        for (const SlotInstance* slot : inputSlots) {
-            if (slot->concreteType == ConcreteValueType::SamplerState) {
-                Diagnostic diagnostic;
-                diagnostic.severity = Severity::Error;
-                diagnostic.code = kErrorInvalidValue;
-                diagnostic.message = "Custom Function does not support SamplerState input slots";
-                diagnostic.node = node.id;
-                diagnostic.slot = slot->spec.id;
-                m_diagnostics.push_back(std::move(diagnostic));
-                return;
-            }
-        }
         for (const SlotInstance* slot : outputSlots) {
             if (isTextureSlot(slot->concreteType) ||
                 slot->concreteType == ConcreteValueType::SamplerState) {
@@ -1738,6 +1726,8 @@ class Emitter {
                     return std::string("sampler3D");
                 case ConcreteValueType::Cubemap:
                     return std::string("samplerCube");
+                case ConcreteValueType::SamplerState:
+                    return std::string("sampler2D");
                 default:
                     return typeName(slot->concreteType, node.concretePrecision);
                 }
@@ -1785,7 +1775,56 @@ class Emitter {
             }
             first = false;
             std::string argument;
-            if (isTextureSlot(slot->concreteType)) {
+            if (slot->concreteType == ConcreteValueType::SamplerState) {
+                const auto samplerForTexture = [&]() -> std::string {
+                    for (const SlotInstance* textureSlot : inputSlots) {
+                        if (!isTextureSlot(textureSlot->concreteType)) {
+                            continue;
+                        }
+                        const Edge* edge =
+                            m_graph.incomingEdge(node.id, textureSlot->spec.id);
+                        const NodeInstance* source =
+                            edge == nullptr ? nullptr : m_graph.findNode(edge->fromNode);
+                        if (source == nullptr) {
+                            continue;
+                        }
+                        std::string propertyRef = settingString(*source, "property");
+                        if (propertyRef.empty()) {
+                            propertyRef = settingString(*source, "texture");
+                        }
+                        if (propertyRef.empty()) {
+                            propertyRef = settingString(*source, "textureRef");
+                        }
+                        if (!propertyRef.empty() && m_properties.find(propertyRef) != nullptr) {
+                            return "s_sg_" + propertyRef;
+                        }
+                    }
+                    return {};
+                };
+                const Edge* edge = m_graph.incomingEdge(node.id, slot->spec.id);
+                const NodeInstance* source =
+                    edge == nullptr ? nullptr : m_graph.findNode(edge->fromNode);
+                if (source != nullptr) {
+                    std::string propertyRef = settingString(*source, "property");
+                    if (!propertyRef.empty() && m_properties.find(propertyRef) != nullptr) {
+                        argument = "s_sg_" + propertyRef;
+                    }
+                }
+                if (argument.empty()) {
+                    argument = samplerForTexture();
+                }
+                if (argument.empty()) {
+                    Diagnostic diagnostic;
+                    diagnostic.severity = Severity::Error;
+                    diagnostic.code = kErrorMissingInput;
+                    diagnostic.message =
+                        "Custom Function SamplerState input must be paired with a texture input or sampler property";
+                    diagnostic.node = node.id;
+                    diagnostic.slot = slot->spec.id;
+                    m_diagnostics.push_back(std::move(diagnostic));
+                    return;
+                }
+            } else if (isTextureSlot(slot->concreteType)) {
                 const Edge* edge = m_graph.incomingEdge(node.id, slot->spec.id);
                 const NodeInstance* source =
                     edge == nullptr ? nullptr : m_graph.findNode(edge->fromNode);

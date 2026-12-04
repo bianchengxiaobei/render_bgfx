@@ -1,6 +1,6 @@
 # V3 VFX 渲染能力清单
 
-> 状态：V3.0–V3.59 已完成（2026-12-02）。V3.0 粒子 motion vectors、V3.1 粒子阴影、V3.2 per-output motion-vector gate、V3.3 effect transform motion history、V3.4 automatic bounds v1、V3.5 automatic bounds padding v1、V3.6 culling flags v1、V3.7 output sort priority v1、V3.8 camera-depth/youngest sort criteria、V3.9 per-output sort direction、V3.10 per-output sort criteria、V3.11 output draw instancing、V3.12 per-output sorted indirection lists、V3.13 tight billboard automatic bounds v1、V3.14 per-output sort state、V3.15 effect simulation instancing v1、V3.16 VFX transparent effect-level ordering v1、V3.17 effect GPU instancing v2（instanced draw v1）、V3.18 effect GPU instancing v3（active instance indirection）、V3.19 effect GPU instancing v4（active-count indirect args）、V3.20 tight billboard automatic bounds v2（camera-aware AABB）、V3.21 cull-aware visible instance bounds、V3.22 fixed-size active instance split、V3.23 fixed-size shadow instance split、V3.24 VFX transparent per-batch insertion、V3.25 Mesh/Ribbon + particle depth-band、V3.26 Mesh/Ribbon shadow/MV、V3.27 Mesh/Ribbon automatic bounds、V3.28 External mesh v1（OBJ）、V3.29 Ribbon history v1（2 段 trail）、V3.30 Ribbon UV modes v1（Stretch/PerSegment/swap）、V3.31 Ribbon segments v2（2–7 段）、V3.32 Ribbon UV custom v1、V3.33 UV scale/bias v1、V3.34 UV flipbook v1、V3.35 texIndex + Flipbook Player v1、V3.36 Flipbook frame blending v1、V3.37 Flipbook range/blend clamp v1、V3.38 Flipbook FrameRate custom range v1、V3.39 Flipbook random rate modes v1、V3.40 Flipbook curve FrameRate modes v1、V3.41 Flipbook random seed input、V3.42 Flipbook Cycles custom curve remap v1、V3.43 Flipbook Inspector fields v1、V3.44 Flipbook Inspector field visibility/value coercion、V3.45 Flipbook mode validation/blend-aware clamp 与 V3.46 Flipbook shadow/MV UV、V3.47 Flipbook GPU 像素验证与 V3.48 Flipbook customCurve Unity RemapCurve、V3.49 逐粒子 UV 表达式、V3.50 Inspector curve preview/output flipbook blend 开关与 V3.51 Output Inspector UV mode/scale/bias/flipbook size 编辑与 V3.52 Curve pre/post wrap 元数据与 V3.53 Inspector wrap 编辑、V3.54 shadow/MV scaleAndBias UV、V3.55 shadow/MV ribbon custom texCoord、V3.56 Inspector ribbon UV 编辑、V3.57 输出 UV property 绑定、V3.58 flipbook motion blend v1 与 V3.59 motion blend Inspector 编辑均已落地。
+> 状态：V3.0–V3.61 已完成（2026-12-02）。V3.0 粒子 motion vectors、V3.1 粒子阴影、V3.2 per-output motion-vector gate、V3.3 effect transform motion history、V3.4 automatic bounds v1、V3.5 automatic bounds padding v1、V3.6 culling flags v1、V3.7 output sort priority v1、V3.8 camera-depth/youngest sort criteria、V3.9 per-output sort direction、V3.10 per-output sort criteria、V3.11 output draw instancing、V3.12 per-output sorted indirection lists、V3.13 tight billboard automatic bounds v1、V3.14 per-output sort state、V3.15 effect simulation instancing v1、V3.16 VFX transparent effect-level ordering v1、V3.17 effect GPU instancing v2（instanced draw v1）、V3.18 effect GPU instancing v3（active instance indirection）、V3.19 effect GPU instancing v4（active-count indirect args）、V3.20 tight billboard automatic bounds v2（camera-aware AABB）、V3.21 cull-aware visible instance bounds、V3.22 fixed-size active instance split、V3.23 fixed-size shadow instance split、V3.24 VFX transparent per-batch insertion、V3.25 Mesh/Ribbon + particle depth-band、V3.26 Mesh/Ribbon shadow/MV、V3.27 Mesh/Ribbon automatic bounds、V3.28 External mesh v1（OBJ）、V3.29 Ribbon history v1（2 段 trail）、V3.30 Ribbon UV modes v1（Stretch/PerSegment/swap）、V3.31 Ribbon segments v2（2–7 段）、V3.32 Ribbon UV custom v1、V3.33 UV scale/bias v1、V3.34 UV flipbook v1、V3.35 texIndex + Flipbook Player v1、V3.36 Flipbook frame blending v1、V3.37 Flipbook range/blend clamp v1、V3.38 Flipbook FrameRate custom range v1、V3.39 Flipbook random rate modes v1、V3.40 Flipbook curve FrameRate modes v1、V3.41 Flipbook random seed input、V3.42 Flipbook Cycles custom curve remap v1、V3.43 Flipbook Inspector fields v1、V3.44 Flipbook Inspector field visibility/value coercion、V3.45 Flipbook mode validation/blend-aware clamp 与 V3.46 Flipbook shadow/MV UV、V3.47 Flipbook GPU 像素验证与 V3.48 Flipbook customCurve Unity RemapCurve、V3.49 逐粒子 UV 表达式、V3.50 Inspector curve preview/output flipbook blend 开关与 V3.51 Output Inspector UV mode/scale/bias/flipbook size 编辑与 V3.52 Curve pre/post wrap 元数据与 V3.53 Inspector wrap 编辑、V3.54 shadow/MV scaleAndBias UV、V3.55 shadow/MV ribbon custom texCoord、V3.56 Inspector ribbon UV 编辑、V3.57 输出 UV property 绑定、V3.58 flipbook motion blend v1 与 V3.59 motion blend Inspector 编辑、V3.60 motion blend shadow/MV alpha clip、V3.61 output alpha threshold 均已落地。
 > 原则：先读 Unity VFX Graph/HDRP 源码，再实现；与 Unity 的偏差写进本清单和 `source-alignment.md`。
 
 ---
@@ -1917,10 +1917,67 @@
 - scale 表达式仍不能通过 Inspector 编辑；property 清理时写回当前常量。
 - shadow/MV 仍不采样 motion map，仅 color output 使用。
 
-## 61. 后续候选
+## 61. V3.60 Motion blend shadow/MV alpha clip
+
+### 目标
+
+- 让 `flipbookMotionBlend` 的 alpha clip 与 color output 使用同一套 motion-map 双帧 UV，避免 shadow/MV silhouette 与可见颜色错位。
+- 参考 Unity `VFXCommonOutput.hlsl:3-17` 的 `GetFlipbookMotionVectors` 和 `VFXCommon.hlsl:742-751` 的 `SampleTexture`：motion map 的 RG 解码为 `[-1,1]`，按 frame blend 分别偏移 previous/next UV。
+
+### 实现
+
+- `vfx_shadow.vs.sc`/`vfx_motion_vectors.vs.sc` 增加 `v_uv2`、`v_frameBlend` varying；motion blend 模式同时输出当前/下一帧 atlas UV，其他模式令 `v_uv2 = v_uv`。
+- `vfx_shadow.fs.sc`/`vfx_motion_vectors.fs.sc` 增加 stage 1 `s_vfxMotionMap`、`u_vfxMotionVectorParams`、`u_vfxFlipbookParams`；`u_vfxFlipbookParams.w == 3` 时对双帧 alpha 做 motion-map 偏移并 mix，再执行 alpha clip。
+- runtime 在 shadow/MV draw 中绑定 stage 1 motion texture（未配置时 white），上传 motion scale，并把 motion blend 的 `u_vfxFlipbookParams.w` 从 1 改为 3。
+- 不修改 compiler/binary/asset；不重烘焙 `.vfxb`。仅重建 `vfx_shadow`/`vfx_motion_vectors` 的 DXBC/SPIR-V 共 8 个 variants。
+
+### 验证
+
+- `vfx_shadow`/`vfx_motion_vectors` 各 4 variants，DXBC+SPIR-V **8/8 compiled，0 failed**。
+- `hbg_vfx_runtime_tests` **36/36（1,074）**：motion blend shadow 的 `u_vfxFlipbookParams.w=3`、motion scale=0.25、stage 1 texture = stage 0 texture fallback。
+- `hbg_vfx_tests` **107/107（38,627）**、compiler **39/39（936/812）**、资产 **51**、CTest **174/VFX 118** 未变。
+- 未跑 full smoke。
+
+### Known limits
+
+- 仅 alpha clip 使用 motion map；shadow 几何和 MV 位置仍由粒子历史决定。
+- 非 motion blend 的 flipbook shadow/MV alpha 仍只采样当前帧，不做双帧 mix。
+- 固定 shadow/MV shader 仍不支持逐粒子 UV 表达式。
+
+## 62. V3.61 Output alpha threshold
+
+### 目标
+
+- 对齐 Unity `VFXAbstractParticleOutput.exposeAlphaThreshold`：透明 VFX output 的 shadow/MV alpha clip 阈值由 output 控制，而不是固定 `0.001`。
+- 保持旧资产行为：未写 `alphaThreshold` 时仍使用 `0.001`，旧 `.vfxb` 字节不变。
+
+### 实现
+
+- `OutputDesc` 增加 `alphaThreshold`（0..1，默认 0.001）、`alphaThresholdSet`、`alphaThresholdProperty`；JSON 接受数值或 float property 名。
+- 新增 optional `ALPHACLIP` binary section（id 18，12B/record `{program,threshold,property}`）；仅显式设置 threshold 的 output 写入。
+- runtime `AssetProgram` 读取 threshold/property；shadow/MV 的 `u_vfxShadowParams.x`/`u_vfxMotionParams.x` 使用解析后的阈值，property 每帧从属性值读取。
+- Editor 增加 `setOutputAlphaThreshold`/`setOutputAlphaThresholdProperty` 与 Output Inspector source/constant 控件。
+- `flipbook_motion_visual` fixture 增加 `alphaThreshold:0.5` 并只重烘焙该 `.vfxb`；资产数仍 51。
+- 未改 compiler shader、binary version 或 asset count；重新编译 `vfxbake`/tests。
+
+### 验证
+
+- `hbg_vfx_tests` **107/107（38,637）**：editor 阈值 set/clear、类型校验、save/reload；asset/editor 其他测试保持通过。
+- compiler **39/39（939 带 shaderc；直接 815）**：motion blend output 的 `alphaThresholdSet`/`0.5` 元数据。
+- runtime **36/36（1,079）**：motion blend shadow 的 `u_vfxShadowParams.x=0.5`，并保留 `u_vfxMotionVectorParams.x=0.25`。
+- 独立 UI 单文件编译通过；`flipbook_visual.vfxb` 旧资产重烘焙 byte-identical（SHA-256 匹配）。
+- 未跑 full smoke；未重烘焙其他资产。
+
+### Known limits
+
+- 仅 shadow/MV alpha clip 使用 threshold；color transparent output 仍不做 alpha clip。
+- threshold property 字段类型只支持 float；不支持逐粒子表达式。
+- 清除 property 时写回当前 parse 的常量（默认 0.001），不保留绑定前的旧常量。
+
+## 63. 后续候选
 
 - effect GPU instancing 后续：instance split、property/texture split、prefix-sum variable-size batch、独立 active→batch indirection 与 GPU cull compaction；V3.22 已补 color/MV fixed-size batch split，V3.23 已补 shadow total batch split。
 - VFX 透明输出与场景 transparent DrawList 的进一步合并：V3.16 已完成 effect-level key，V3.24 已完成 active batch key，V3.25 已完成 depth-band 粒子近似；逐表面像素交错、pre-refraction/backface 合并仍待实现。
 - 带 UNITY axis/angle/pivot 的 tight OBB bounds；V3.20 覆盖 camera-aware billboard AABB，V3.27 覆盖内置 mesh/ribbon AABB，但仍不是完整 OBB。
 - 外部 mesh v2：多 primitive/submesh、材质槽、tangent/第二套 UV、skinning/morph target；V3.28 已支持单 OBJ/single primitive。多段 ribbon / 完整 strip MV：V3.29/V3.31 已支持 2–7 段 frame-history trail，V3.30 已支持 Stretch/PerSegment/swap UV；任意段数、真实 strip topology 与完整 strip MV 仍待实现；V3.32 已支持 output 级 Custom texCoord。
-- UV/flipbook 后续：V3.32 已支持 output 级 Custom `texCoord`，V3.33 已支持 `uvScale`/`uvBias`，V3.34 已支持 atlas flipbook，V3.35 已支持 `texIndex` 与 Cycles/FrameRate player v1，V3.36 已支持 `texIndexBlend`/双采样帧混合，V3.37 已支持 Cycles row-column/start-end range 与 blend clamp，V3.38 已支持 FrameRate custom range，V3.39 已支持 Cycles/FrameRate random 速率，V3.40 已支持 OverLifetime/BySpeed/Custom curve 帧率，V3.41 已支持 random seed 输入，V3.42 已支持 Cycles custom curve remap，V3.43 已补 Inspector mode/curve 选择器，V3.44 已补字段可见性与模式值转换，V3.45 已补 mode 校验与 blend-aware clamp，V3.46 已让 shadow/MV alpha clip 消费 flipbook UV，V3.47 已补 flipbook GPU 像素验证，V3.48 已对齐 Cycles customCurve 的 Unity `RemapCurve` 累加语义，V3.49 已支持逐粒子 UV 表达式，V3.50 已补 Inspector curve preview/output flipbook blend 开关，V3.51 已补 Output Inspector UV mode/scale/bias/flipbook size 编辑，V3.52/V3.53 已补 curve pre/post wrap 元数据与 Inspector 编辑，V3.54 已让 shadow/MV 消费 scaleAndBias UV，V3.55 已让 shadow/MV 消费 ribbon custom texCoord，V3.56 已补 Inspector ribbon UV 编辑，V3.57 已补输出 UV property 绑定，V3.58 已补 flipbook motion blend v1，V3.59 已补 motion blend Inspector 编辑；完整 ShaderGraph slot 节点、shadow/MV 逐粒子 UV 表达式与真正 per-output clamp 仍待实现。
+- UV/flipbook 后续：V3.32 已支持 output 级 Custom `texCoord`，V3.33 已支持 `uvScale`/`uvBias`，V3.34 已支持 atlas flipbook，V3.35 已支持 `texIndex` 与 Cycles/FrameRate player v1，V3.36 已支持 `texIndexBlend`/双采样帧混合，V3.37 已支持 Cycles row-column/start-end range 与 blend clamp，V3.38 已支持 FrameRate custom range，V3.39 已支持 Cycles/FrameRate random 速率，V3.40 已支持 OverLifetime/BySpeed/Custom curve 帧率，V3.41 已支持 random seed 输入，V3.42 已支持 Cycles custom curve remap，V3.43 已补 Inspector mode/curve 选择器，V3.44 已补字段可见性与模式值转换，V3.45 已补 mode 校验与 blend-aware clamp，V3.46 已让 shadow/MV alpha clip 消费 flipbook UV，V3.47 已补 flipbook GPU 像素验证，V3.48 已对齐 Cycles customCurve 的 Unity `RemapCurve` 累加语义，V3.49 已支持逐粒子 UV 表达式，V3.50 已补 Inspector curve preview/output flipbook blend 开关，V3.51 已补 Output Inspector UV mode/scale/bias/flipbook size 编辑，V3.52/V3.53 已补 curve pre/post wrap 元数据与 Inspector 编辑，V3.54 已让 shadow/MV 消费 scaleAndBias UV，V3.55 已让 shadow/MV 消费 ribbon custom texCoord，V3.56 已补 Inspector ribbon UV 编辑，V3.57 已补输出 UV property 绑定，V3.58 已补 flipbook motion blend v1，V3.59 已补 motion blend Inspector 编辑，V3.60 已补 motion blend shadow/MV alpha clip，V3.61 已补 output alpha threshold；完整 ShaderGraph slot 节点、shadow/MV 逐粒子 UV 表达式与真正 per-output clamp 仍待实现。

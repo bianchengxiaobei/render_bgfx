@@ -1767,6 +1767,9 @@ TEST_CASE("vfx compiler emits multi-segment ribbon history") {
     CHECK(motionOutput.flipbookShadow);
     CHECK(motionOutput.motionVectorScale == doctest::Approx(1.0f));
     CHECK(motionOutput.motionVectorScaleProperty == "MotionScale");
+    CHECK(motionOutput.alphaThresholdSet);
+    CHECK(motionOutput.alphaThreshold == doctest::Approx(0.5f));
+    CHECK(motionOutput.alphaThresholdProperty.empty());
     CHECK(motionOutput.fragment.source.find("SAMPLER2D(s_vfxMotionMap, 1);") !=
           std::string::npos);
     CHECK(motionOutput.fragment.source.find("uniform vec4 u_vfxMotionVectorParams;") !=

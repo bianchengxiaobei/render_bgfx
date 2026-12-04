@@ -158,6 +158,9 @@ class Document {
     bool setOutputFlipbookSizeProperty(std::uint32_t system, std::uint32_t output,
                                        std::string_view property);
     bool setOutputFlipbookBlend(std::uint32_t system, std::uint32_t output, bool enabled);
+    bool setOutputAlphaThreshold(std::uint32_t system, std::uint32_t output, float threshold);
+    bool setOutputAlphaThresholdProperty(std::uint32_t system, std::uint32_t output,
+                                         std::string_view property);
     bool setOutputMotionVectorMap(std::uint32_t system, std::uint32_t output,
                                   std::string_view property);
     bool setOutputMotionVectorScale(std::uint32_t system, std::uint32_t output, float scale);

@@ -2207,6 +2207,67 @@ bool Document::setOutputFlipbookBlend(std::uint32_t system, std::uint32_t output
         outputKey("output.flipbookBlend", system, output));
 }
 
+bool Document::setOutputAlphaThreshold(std::uint32_t system, std::uint32_t output,
+                                       float threshold) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    if (!std::isfinite(threshold) || threshold < 0.0f || threshold > 1.0f) {
+        m_impl->setEditError(outputKey("output.alphaThreshold", system, output),
+                             "must be in [0, 1]");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            (*outputValue)["alphaThreshold"] = threshold;
+            return true;
+        },
+        outputKey("output.alphaThreshold", system, output));
+}
+
+bool Document::setOutputAlphaThresholdProperty(std::uint32_t system, std::uint32_t output,
+                                               std::string_view property) {
+    if (system >= m_impl->graph->systems.size() ||
+        output >= m_impl->graph->systems[system].outputs.size()) {
+        m_impl->setEditError("systems", "output index is out of range");
+        return false;
+    }
+    const OutputDesc& current = m_impl->graph->systems[system].outputs[output];
+    const Property* description = property.empty()
+                                      ? nullptr
+                                      : findGraphProperty(*m_impl->graph, property);
+    if (!property.empty() &&
+        (description == nullptr || description->type != PropertyType::Float)) {
+        m_impl->setEditError(outputKey("output.alphaThreshold", system, output),
+                             "property must be a float");
+        return false;
+    }
+    return m_impl->mutate(
+        [&](Json& root) {
+            Json* systemValue = findSystem(root, system);
+            Json* outputValue = systemValue != nullptr ? findOutput(*systemValue, output) : nullptr;
+            if (outputValue == nullptr) {
+                m_impl->setEditError("systems", "output index is out of range");
+                return false;
+            }
+            if (property.empty()) {
+                (*outputValue)["alphaThreshold"] = current.alphaThreshold;
+            } else {
+                (*outputValue)["alphaThreshold"] = std::string(property);
+            }
+            return true;
+        },
+        outputKey("output.alphaThreshold", system, output));
+}
+
 bool Document::setOutputMotionVectorMap(std::uint32_t system, std::uint32_t output,
                                         std::string_view property) {
     if (system >= m_impl->graph->systems.size() ||

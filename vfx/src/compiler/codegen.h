@@ -103,6 +103,9 @@ struct OutputProgram {
     std::string uvScaleProperty;
     std::string uvBiasProperty;
     bool flipbookBlend = false;
+    bool alphaThresholdSet = false;
+    float alphaThreshold = 0.001f;
+    std::string alphaThresholdProperty;
     bool flipbookShadow = false;
     std::uint32_t flipbookTexIndexOffset = kInvalidIndex;
     Vec2 flipbookSize{1.0f, 1.0f};

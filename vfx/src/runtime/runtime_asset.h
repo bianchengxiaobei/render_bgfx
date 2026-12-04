@@ -126,6 +126,8 @@ struct AssetProgram {
     std::uint32_t flipbookTexIndexOffset = kInvalidIndex;
     Vec2 flipbookSize{1.0f, 1.0f};
     std::uint32_t flipbookSizeProperty = kInvalidIndex;
+    float alphaThreshold = 0.001f;
+    std::uint32_t alphaThresholdProperty = kInvalidIndex;
     float motionVectorScale = 1.0f;
     std::uint32_t motionVectorScaleProperty = kInvalidIndex;
     BlendMode blend = BlendMode::Alpha;

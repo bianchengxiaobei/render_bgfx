@@ -1840,7 +1840,7 @@ void registerBuiltinNodes(NodeRegistry& registry) {
         slots.push_back(output(0, "Out", ValueType::DynamicVector));
         slots.push_back(dynamic(1, "On", ValueType::DynamicVector, f(0.0f)));
         slots.push_back(dynamic(2, "Off", ValueType::DynamicVector, f(0.0f)));
-        for (SlotId id = 3; id <= 8; ++id) {
+        for (SlotId id = 3; id <= 16; ++id) {
             SlotSpec slot = dynamic(id, "Entry " + std::to_string(id),
                                     ValueType::DynamicVector, f(0.0f));
             slot.hidden = true;

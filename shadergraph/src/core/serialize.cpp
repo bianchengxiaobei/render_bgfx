@@ -1,5 +1,6 @@
 #include "sg/serialize.h"
 
+#include "nodes/switch_cases.h"
 #include "sg/validate.h"
 
 #include "migrate.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -263,6 +265,9 @@ Json encodeGraph(const Graph& graph, const SerializeOptions& options) {
     }
     if (graph.kind == GraphKind::Graph || !graph.target.id.empty()) {
         root["target"] = encodeTarget(graph.target, graph.defaultGraphPrecision, graph.defaultPrecision);
+    } else {
+        root["defaultGraphPrecision"] = toString(graph.defaultGraphPrecision);
+        root["defaultPrecision"] = toString(graph.defaultPrecision);
     }
 
     root["properties"] = Json::array();
@@ -858,6 +863,84 @@ bool parseNodeSlots(const Json& json, NodeInstance& node, const NodeDef& definit
     return true;
 }
 
+std::string switchCaseComparisonText(const Json& value) {
+    if (value.is_string()) {
+        return normalizeSwitchComparison(value.get<std::string>());
+    }
+    if (value.is_number_integer() || value.is_number_unsigned()) {
+        switch (value.get<int>()) {
+        case 1:
+            return "notEqual";
+        case 2:
+            return "less";
+        case 3:
+            return "lessOrEqual";
+        case 4:
+            return "greater";
+        case 5:
+            return "greaterOrEqual";
+        default:
+            return "equal";
+        }
+    }
+    if (value.is_object() && value.contains("m_Value")) {
+        return switchCaseComparisonText(value["m_Value"]);
+    }
+    return "equal";
+}
+
+bool encodeSwitchCasesJson(const Json& value, std::string& encoded, std::string& error) {
+    const Json* cases = &value;
+    if (value.is_object() && value.contains("m_Cases")) {
+        cases = &value["m_Cases"];
+    }
+    if (!cases->is_array()) {
+        error = "Switch cases must be an array";
+        return false;
+    }
+    std::ostringstream output;
+    bool first = true;
+    for (const Json& item : *cases) {
+        if (!item.is_object()) {
+            error = "Switch case must be an object";
+            return false;
+        }
+        std::string name;
+        for (const char* key : {"name", "displayName", "m_Name"}) {
+            if (item.contains(key) && item[key].is_string()) {
+                name = item[key].get<std::string>();
+                break;
+            }
+        }
+        std::string comparison = "equal";
+        for (const char* key : {"comparison", "m_Comparison"}) {
+            if (item.contains(key)) {
+                comparison = switchCaseComparisonText(item[key]);
+                break;
+            }
+        }
+        double threshold = 0.0;
+        for (const char* key : {"threshold", "m_Threshold"}) {
+            if (!item.contains(key)) {
+                continue;
+            }
+            if (item[key].is_number()) {
+                threshold = item[key].get<double>();
+            } else if (item[key].is_string()) {
+                threshold = std::strtod(item[key].get_ref<const std::string&>().c_str(), nullptr);
+            }
+            break;
+        }
+        if (!first) {
+            output << ';';
+        }
+        first = false;
+        output << name << '|' << comparison << '|' << threshold;
+    }
+    encoded = output.str();
+    return true;
+}
+
 bool parseNode(const Json& json, const NodeRegistry& registry, NodeInstance& node,
                std::vector<Diagnostic>& diagnostics, std::string& error) {
     if (!json.is_object()) {
@@ -906,6 +989,16 @@ bool parseNode(const Json& json, const NodeRegistry& registry, NodeInstance& nod
                     error = "unknown node precision";
                     return false;
                 }
+                continue;
+            }
+            if (key == "cases" && (value.is_array() || value.is_object())) {
+                std::string encoded;
+                std::string switchError;
+                if (!encodeSwitchCasesJson(value, encoded, switchError)) {
+                    error = "invalid node setting " + key + ": " + switchError;
+                    return false;
+                }
+                node.settings[key] = Value::makeString(ValueType::String, std::move(encoded));
                 continue;
             }
             std::string valueError;
@@ -1112,8 +1205,9 @@ GraphLoadResult deserialize(std::string_view text, const NodeRegistry& registry,
     }
 
     const std::set<std::string> knownFields = {
-        "schemaVersion", "kind", "name", "generatorVersion", "target", "properties", "keywords",
-        "dropdowns", "categories", "nodes", "edges", "groups", "notes", "outputs", "customFunctions",
+        "schemaVersion", "kind", "name", "generatorVersion", "target", "defaultGraphPrecision",
+        "defaultPrecision", "properties", "keywords", "dropdowns", "categories", "nodes", "edges",
+        "groups", "notes", "outputs", "customFunctions",
     };
     bool fatal = false;
     appendUnknownFieldDiagnostics(root, knownFields, options, result.diagnostics, fatal, result.error);
@@ -1143,6 +1237,30 @@ GraphLoadResult deserialize(std::string_view text, const NodeRegistry& registry,
     } else if (graph.kind == GraphKind::Graph) {
         result.error = "graph target is required";
         return result;
+    }
+    if (graph.kind == GraphKind::SubGraph && root.contains("defaultGraphPrecision")) {
+        std::string precision;
+        if (!readString(root, "defaultGraphPrecision", precision, false, result.error)) {
+            return result;
+        }
+        const auto parsed = graphPrecisionFromString(precision);
+        if (!parsed) {
+            result.error = "invalid defaultGraphPrecision: " + precision;
+            return result;
+        }
+        graph.defaultGraphPrecision = *parsed;
+    }
+    if (graph.kind == GraphKind::SubGraph && root.contains("defaultPrecision")) {
+        std::string precision;
+        if (!readString(root, "defaultPrecision", precision, false, result.error)) {
+            return result;
+        }
+        const auto parsed = concretePrecisionFromString(precision);
+        if (!parsed) {
+            result.error = "invalid defaultPrecision: " + precision;
+            return result;
+        }
+        graph.defaultPrecision = *parsed;
     }
 
     if (root.contains("properties")) {

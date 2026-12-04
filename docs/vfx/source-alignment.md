@@ -903,3 +903,23 @@
 | Mode transition | Unity invalidates mode-specific fields. | Switching UV mode must not leave stale motion fields. | `setOutputUVMode` erases `motionVectorMap`/`motionVectorScale`. |
 | Verification | Unity output inspector. | Prove edits and round-trip. | hbg_vfx_tests 107/107 (38,627); standalone UI compile; compiler/runtime/assets unchanged; CTest 174/VFX 118. |
 | Limits | Unity supports expression slots and texture import. | Keep v1 property/constant binding. | No scale expression editing, no direct file path/streaming, shadow/MV still ignore motion map. |
+## 80. V3.60 Motion blend shadow/MV alpha clip
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Flipbook motion UVs | `VFXCommonOutput.hlsl:3-17` computes previous/next motion-map offsets; `VFXCommon.hlsl:742-751` adds them before the two-frame lerp. | Alpha sampling should use the same warped UVs as color. | Shadow/MV VS writes `v_uv`, `v_uv2`, `v_frameBlend`; motion blend computes both atlas tiles and blend. |
+| Alpha clip | Unity samples the main texture through `VFXUVData` before alpha/depth tests. | Shadow and MV alpha discard must match color sampling. | Shadow/MV FS binds stage 1 motion map, decodes RG to `[-1,1]`, offsets each frame, mixes alpha, then discards. |
+| Per-output data | Motion scale can be a constant or float property. | Runtime must upload per-output scale. | Runtime resolves `motionVectorScale`/property and uploads `u_vfxMotionVectorParams` for shadow/MV draws. |
+| Fallback | Unity uses the configured motion map. | Unconfigured map must not break alpha clip. | Runtime binds stage 1 to the configured motion texture or white fallback. |
+| Verification | Unity shadow/MV passes. | Prove 8 shader variants and runtime uniform/texture bindings. | 8/8 variants compiled; runtime 36/36 (1,074); hbg 107/107 (38,627); compiler 39/39 (936/812); 51 assets; CTest 174/VFX 118. |
+| Limits | Unity supports texture arrays and per-particle UV expressions. | Keep 2D atlas v1. | No array layout, no shadow/MV per-particle UV expression, non-motion alpha still samples current frame only. |
+## 81. V3.61 Output alpha threshold
+
+| Topic | Unity/HDRP reference | Behavior | hdrp-bgfx landing |
+|---|---|---|---|
+| Alpha threshold slot | `VFXAbstractParticleOutput.exposeAlphaThreshold` exposes `alphaThreshold` for transparent outputs that cast shadows or write motion vectors. | Shadow/MV clip should use the output value, not a hardcoded constant. | JSON `alphaThreshold` (number/float property), optional `ALPHACLIP` id 18, and runtime shadow/MV uniforms. |
+| Defaults | Unity defaults alpha threshold to 0.5. | Adding a threshold must not change old assets. | Absent field keeps legacy 0.001; only explicit threshold writes `ALPHACLIP`; old `.vfxb` unchanged. |
+| Authoring | Unity output inspector exposes the slot. | Constant and float-property source should be editable. | `Document::setOutputAlphaThreshold/Property`; Output Inspector source combo and DragFloat. |
+| Binary | Unity bakes output slots into render state. | Avoid OUTPUTS record/version churn. | Optional section: `u32 count` + 12B `{program,threshold,property}`. |
+| Verification | Unity shadow/MV alpha tests. | Prove metadata, runtime threshold and old-byte stability. | hbg 107/107 (38,637); compiler 39/39 (939/815); runtime 36/36 (1,079); UI compile; old `flipbook_visual.vfxb` SHA-256 match; 51 assets. |
+| Limits | Unity supports per-particle alpha threshold paths. | Keep output constant/property v1. | No expression; color output does not alpha clip; clearing property falls back to default constant. |

@@ -208,6 +208,9 @@ struct OutputDesc {
     Value flipbookSizeExpression;
     Value ribbonTexCoordExpression;
     bool flipbookBlend = false;
+    float alphaThreshold = 0.001f;
+    bool alphaThresholdSet = false;
+    std::string alphaThresholdProperty;
     std::string motionVectorMap;
     float motionVectorScale = 1.0f;
     std::string motionVectorScaleProperty;

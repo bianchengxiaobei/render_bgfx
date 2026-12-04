@@ -27,8 +27,8 @@
 | **M15** | A05 核心 | 3D VBuffer/froxel：voxelization、volumetric lighting、filtering/temporal、atmospheric sampling、debug/验收 | Phase 0、M4/M6/M7/M10/M11 | L | `done`（M15.0–M15.6 done；M15.5 双后端矩阵/A05 核心回填；M15.2 点/聚光 CPU 与 1080p 性能通过；M15.3 depth/normal history reject 与收敛验收通过；M15.4 VBuffer sampling + far fallback + transparent v1 通过；M15.6 density hook 默认 no-op；逐层透明留 M16） |
 | **M16** | A05 剩余 | 体积云、PBR atmosphere、局部 VFX fog volume、cloud density hook 完整化 | M15 VBuffer | L | `done`（M16.0–M16.5 done：PBR sky v1、clouds v1、VFX fog v1、area light volumetrics v1；off/双后端/1080p 显存性能验收完成，A05 关闭） |
 | **M17** | A08 | per-camera FrameSettings、FrameSettingsHistory、Debug 四列（A10 已在 Phase 0 收口） | M13 Volume、M15/M16（建议） | M | `done`（M17.0–M17.3 done：config/sidecar 相机 override + mask、default→camera→sanitize 聚合、切换/覆盖变化 reset TAA/exposure/SSAO/SSR/SSGI/fog history、Debug 四列；单相机旧行为 0 diff；A08 关闭） |
-| **M18** | A06 | 资产管线 v2 收尾（GPU morph/bounds、HDR/BC6H、真实场景矩阵） | M15/M17 基线稳定 | M | `in-progress`（M18.0 UASTC HDR/BC6H、M18.1 GPU morph-only、M18.2 GPU bounds/readback done；morph+skin、资产矩阵仍 open；外部/并行） |
-| **M19** | A07 + B07 | GPU-driven 剩余覆盖 + debug/tooling（probe debug 已完成，其余项） | M17/M18 | M–L | `in-progress`（外部/并行） |
+| **M18** | A06 | 资产管线 v2 收尾（GPU morph/bounds、HDR/BC6H、真实场景矩阵） | M15/M17 基线稳定 | M | `done`（M18.0–M18.7 done；A06 closed；Sponza/商业资产 frozen） |
+| **M19** | A07 + B07 | GPU-driven 剩余覆盖 + debug/tooling（probe debug 已完成，其余项） | M17/M18 | M–L | `done`（A07/B07 可交付项关闭；透明/refraction/bindless 覆盖/D3D11 count/GPU readback 冻结；Water GBuffer/WaterLine 转 B09；motion arrows done） |
 
 ---
 
@@ -94,9 +94,9 @@ M19  A07 GPU-driven closeout + B07 debug/tooling
 
 ### M19（A07 + B07）
 
-- GPU-driven 剩余可做项关闭：透明 refraction/depth copy 覆盖、lightmap/advanced/bindless、D3D11 indirect count 等；meshlet/mesh shader/VRS/D3D12 明确冻结。
-- B07：probe debug 已由 M14.5 完成；补 GPU cluster 可视化、shadow overlay、motion arrows、pyramid mip 选择、color picker、RenderDoc（工具可用时）。
-- A07/B07 台账回填；性能/显存记录。
+- A07 可交付项关闭；透明 refraction/depth-copy 与 GPU-driven/bindless 组合、lightmap/advanced/double-sided/dynamic bindless、D3D11 indirect count、GPU readback 冻结；Water GBuffer/WaterLine 转 B09；meshlet/mesh shader/VRS/D3D12 继续冻结。
+- B07：probe/GPU cluster/shadow/debug 视图已有；motion arrows 已落地；shadow overlay、pyramid mip 选择、color picker、RenderDoc 冻结/延后。
+- A07/B07 台账回填；冻结项保留正确 fallback。
 
 ---
 
@@ -119,18 +119,23 @@ M19  A07 GPU-driven closeout + B07 debug/tooling
 ### M18 A06
 
 - **M18.0 done**：KTX2 UASTC HDR 4×4 → BC6HU、BC6H/BC6HU gfx 格式与 bindless 16 B block、BC6H 线性采样；见 `docs/m18-checklist.md`。
-- **M18.1 done**：morph-only GPU compute（dense delta、previous weights、exact CPU bounds、ForwardRenderer/DebugUI/render-test 诊断）；morph+skin 仍 CPU。
+- **M18.1 done**：morph-only GPU compute（dense delta、previous weights、exact CPU bounds、ForwardRenderer/DebugUI/render-test 诊断）。
 - **M18.2 done**：每 mesh 64-thread bounds reduce + ordered-key readback + history fallback；D3D11/Vulkan morph/skin 双后端验收 0 diff。
-- **剩余候选（开工前按 A06 关闭条件逐项确认）**：GPU morph+skin 组合；BC5 normal 语义验证；真实 Khronos/商业资产矩阵；Draco/BasisU 可选构建开关；压缩纹理/动画/skin/morph 双后端回归。
+- **M18.3 done**：morph+skin 共用一次 GPU skinning compute（自动绑定 morph slot）、组合 exact bounds fallback；D3D11/Vulkan 开关 shadows 均 0 diff。
+- **M18.4 done**：真实 BC5 KTX2 normal map 双后端验证；修复 bindless BC5 block **8→16 B**（两个 BC4 block）；常量图 0 diff，源图 52.57 dB/max9。
+- **M18.5 done**：12 个可用 Khronos 资产 D3D11/Vulkan forward 矩阵全部 exit 0；9 个 0 diff，其余 max1；AnimatedMorphCube 12 帧 CPU/GPU 0 diff。
+- **M18.6 done**：OFF 配置下 `hbg_asset`/`hbg_tests`/`hbg` 完整构建通过；focused loader/texture/bounds tests 全过；Box、optional Draco、BasisU→PNG fallback 在 D3D11/Vulkan 1 帧均通过且 0 diff；required Draco 按预期失败。
+- **M18.7 done**：OFF 12 个 Khronos 资产 128×128/2 帧 D3D11/Vulkan 全部通过且逐资产 0 diff；Sponza/商业资产 frozen；A06 **closed**。
 - **不做**：Unity 编辑器/烘焙/AssetBundle/ShaderGraph 资产 authoring（C 类冻结）。
-- **验收**：逐项关闭或冻结记录；A06 关闭。
+- **验收**：A06 closed（Sponza frozen）。
 
 ### M19 A07 + B07
 
-- **A07 候选收尾**：透明 refraction prepass/depth copy 与 GPU-driven/bindless 组合；lightmap/advanced/mask/double-sided/dynamic mesh 的 bindless 覆盖；D3D11 indirect count/multi-draw；两阶段 prepass/GPU readback；透明排序与 per-pixel refraction 组合。
-- **A07 冻结**：meshlet/mesh shader/VRS/D3D12/descriptor indexing（C05）保持冻结，不作为 TODO。
-- **B07**：GPU cluster 可视化、shadow overlay、motion arrows、pyramid mip 选择、color picker、RenderDoc（工具可用时）；probe debug 已完成（M14.5）。
-- **验收**：每项 off 0 diff/双后端/性能；A07/B07 台账回填。
+- **A07 已收尾**：Box 128×128/2 帧 `--gpu-driven` D3D11/Vulkan 冒烟 active/hi_z/forward/prepass/bindless=true，baseline 0 diff；D3D11 `indirect_count_cap=false`、Vulkan true。
+- **A07 冻结**：透明 refraction/depth-copy 与 GPU-driven/bindless 组合、lightmap/advanced/double-sided/dynamic bindless、D3D11 indirect count/multi-draw、两阶段 prepass GPU readback、透明排序与 per-pixel refraction 组合；meshlet/mesh shader/VRS/D3D12/descriptor indexing（C05）继续冻结。
+- **Water 转 B09**：Water GBuffer/WaterLine/完整 rough refraction 不在 A07 继续扩张。
+- **B07 已收尾**：probe debug、GPU cluster、shadow atlas/cascade/filter、depth pyramid 已有；motion arrows 已落地并双后端验证；shadow overlay/pyramid mip 选择/color picker/RenderDoc 冻结或延后。
+- **验收**：A07/B07 台账回填；冻结项保留正确 fallback。
 
 ## 5. 任务规模与风险
 
@@ -164,8 +169,8 @@ M19  A07 GPU-driven closeout + B07 debug/tooling
 | A08 FrameSettings per-camera / History | Volume 栈由 M13 关闭；per-camera FrameSettings/History/Debug 四列由 **M17 done** 关闭 | **M17** |
 | A10 构建/CI/回归基线 | shader build v1/增量缓存；全量 O3/fixtures 未收口 | **Phase 0 / M15.0a** |
 | A06 资产管线 v2 | 大部分已落；剩余收尾 | **M18** |
-| A07 GPU-driven | v1/v2 大量已落；剩余覆盖/冻结项 | **M19** |
-| B07 Debug/tooling | ReflectionProbe debug 已由 M14.5 完成；其余项开放 | **M19**（增量） |
+| A07 GPU-driven | v1/v2 大量已落；A07 可交付项关闭，剩余覆盖冻结/Water 转 B09 | **M19 done** |
+| B07 Debug/tooling | probe/GPU cluster/shadow/depth 已落；motion arrows done，其余工具项冻结/延后 | **M19 done** |
 
 > 台账目标列需要同步更新：A05 M13→M15、A08 M13→M17、A10 M12.0→M15.0a、A06 M12.4→M18（收尾）、A07 M12.5→M19（收尾）、B07 目标 M19（probe debug 已完成）。
 

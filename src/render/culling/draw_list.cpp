@@ -107,10 +107,9 @@ void DrawList::build(const RenderScene& scene, const ViewState& viewState, const
         const asset::Mesh& mesh = scene.meshes[object.meshIndex];
         for (uint32_t subMeshIndex = 0; subMeshIndex < mesh.submeshes.size(); ++subMeshIndex) {
             const asset::SubMesh& subMesh = mesh.submeshes[subMeshIndex];
-            const uint32_t materialIndex =
-                subMeshIndex < object.materialIndices.size()
-                    ? object.materialIndices[subMeshIndex]
-                    : subMesh.materialIndex;
+            const uint32_t materialIndex = subMeshIndex < object.materialIndices.size()
+                                               ? object.materialIndices[subMeshIndex]
+                                               : subMesh.materialIndex;
             if (materialIndex >= scene.materials.size()) {
                 ++m_filteredCount;
                 continue;

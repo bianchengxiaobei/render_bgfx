@@ -339,6 +339,12 @@ void RenderGraph::setBackbuffer(uint32_t passIndex) {
     pass.allowCulling = false;
 }
 
+void RenderGraph::setViewIdBase(const bgfx::ViewId viewBase, const bgfx::ViewId backbufferView) {
+    m_viewIdBase = viewBase;
+    m_backbufferView = backbufferView;
+    m_compiled = false;
+}
+
 void RenderGraph::setAllowCulling(uint32_t passIndex, bool enabled) {
     if (passIndex < m_passes.size()) {
         m_passes[passIndex].allowCulling = enabled;
@@ -504,7 +510,7 @@ void RenderGraph::cullPasses() {
 
 void RenderGraph::assignViewIds() {
     m_passViewIds.assign(m_passes.size(), 0);
-    uint32_t nextView = kRenderGraphViewBase;
+    uint32_t nextView = m_viewIdBase;
     bool backbufferSeen = false;
     bool backbufferAssigned = false;
     for (Pass& pass : m_passes) {
@@ -516,7 +522,7 @@ void RenderGraph::assignViewIds() {
                 recordError("more than one pass writes the backbuffer");
                 return;
             }
-            pass.viewId = kRenderGraphBackbufferView;
+            pass.viewId = m_backbufferView;
             m_passViewIds[pass.index] = pass.viewId;
             backbufferSeen = true;
             backbufferAssigned = true;

@@ -94,6 +94,7 @@ BACKENDS = {
 INCLUDE_DIRS = ("shaders", "shaders/include", "{bgfxSrc}/src")
 VARIANT_WHITELIST_PASSES = {
     "forward": 16,
+    "forwardVirtualTexture": 16,
     "forwardAdvanced": 4,
     "bindlessForward": 4,
     "bakedGI": 16,
@@ -1059,6 +1060,38 @@ def main() -> int:
                            args.force, newest_input, d3d_skip_optimization=(backend == "dxbc"))
             forward_buffer_fragments.append(buffer_fragment.relative_to(root / "shaders").as_posix())
 
+        forward_vt_fragments = []
+        forward_vt_buffer_fragments = []
+        for mask in range(1 << len(VARIANT_BITS)):
+            if not variant_allowed("forwardVirtualTexture", mask):
+                forward_vt_fragments.append("")
+                forward_vt_buffer_fragments.append("")
+                continue
+            fragment = backend_root / f"forward_vt.fs.{mask}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward.fs.sc",
+                           fragment, "fragment", backend,
+                           variant_defines(mask) + ["HBG_VIRTUAL_TEXTURE=1",
+                                                    "HBG_SHADOW_POINT_SAMPLER=1",
+                                                    "HBG_CONTACT_SHADOW_TEXTURE=1"],
+                           args.force, newest_input, d3d_skip_optimization=(backend == "dxbc"))
+            forward_vt_fragments.append(fragment.relative_to(root / "shaders").as_posix())
+            buffer_fragment = backend_root / f"forward_vt_buffer.fs.{mask}.bin"
+            compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/forward.fs.sc",
+                           buffer_fragment, "fragment", backend,
+                           variant_defines(mask) + ["HBG_VIRTUAL_TEXTURE=1",
+                                                    "HBG_SHADOW_POINT_SAMPLER=1",
+                                                    "HBG_CONTACT_SHADOW_TEXTURE=1",
+                                                    "HBG_LIGHT_LIST_BUFFER=1"],
+                           args.force, newest_input, d3d_skip_optimization=(backend == "dxbc"))
+            forward_vt_buffer_fragments.append(buffer_fragment.relative_to(root / "shaders").as_posix())
+
+        vt_feedback_vertex = backend_root / "vt_feedback.vs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/vt_feedback.vs.sc",
+                       vt_feedback_vertex, "vertex", backend, [], args.force, newest_input)
+        vt_feedback_fragment = backend_root / "vt_feedback.fs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/vt_feedback.fs.sc",
+                       vt_feedback_fragment, "fragment", backend, [], args.force, newest_input)
+
         forward_advanced_fragments = []
         forward_advanced_buffer_fragments = []
         advanced_defines = [
@@ -1521,7 +1554,12 @@ def main() -> int:
                        tonemap_fragment, "fragment", backend, [], args.force, newest_input)
 
         final_fragments = []
-        for name, defines in (("final.fs.bin", []), ("final.fs.fxaa.bin", ["HBG_FXAA=1"])):
+        for name, defines in (
+            ("final.fs.bin", []),
+            ("final.fs.fxaa.bin", ["HBG_FXAA=1"]),
+            ("final.fs.hdr10.bin", ["HBG_HDR10=1"]),
+            ("final.fs.fxaa_hdr10.bin", ["HBG_FXAA=1", "HBG_HDR10=1"]),
+        ):
             fragment = backend_root / name
             compile_shader(shaderc, root, bgfx_src, root / "shaders/post/final.fs.sc",
                            fragment, "fragment", backend, defines, args.force, newest_input)
@@ -1667,6 +1705,9 @@ def main() -> int:
                        gpu_driven_transparent_sort_compute, "compute", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/skinning.cs.sc",
                        skinning_compute, "compute", backend, [], args.force, newest_input)
+        deform_bounds_compute = backend_root / "deform_bounds.cs.bin"
+        compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/deform_bounds.cs.sc",
+                       deform_bounds_compute, "compute", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/shadow_moments.cs.sc",
                        shadow_moments_compute, "compute", backend, [], args.force, newest_input)
         compile_shader(shaderc, root, bgfx_src, root / "shaders/passes/shadow_sat_horizontal.cs.sc",
@@ -1822,6 +1863,15 @@ def main() -> int:
                 "fragments": forward_advanced_fragments,
                 "bufferFragments": forward_advanced_buffer_fragments,
             },
+            "forwardVirtualTexture": {
+                "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
+                "fragments": forward_vt_fragments,
+                "bufferFragments": forward_vt_buffer_fragments,
+            },
+            "virtualTextureFeedback": {
+                "vertex": vt_feedback_vertex.relative_to(root / "shaders").as_posix(),
+                "fragment": vt_feedback_fragment.relative_to(root / "shaders").as_posix(),
+            },
             "bakedGI": {
                 "vertex": forward_vertex.relative_to(root / "shaders").as_posix(),
                 "fragments": baked_gi_fragments,
@@ -1969,6 +2019,9 @@ def main() -> int:
             },
             "skinning": {
                 "compute": skinning_compute.relative_to(root / "shaders").as_posix(),
+            },
+            "deformBounds": {
+                "compute": deform_bounds_compute.relative_to(root / "shaders").as_posix(),
             },
             "shadowMoments": {
                 "compute": shadow_moments_compute.relative_to(root / "shaders").as_posix(),

@@ -36,6 +36,12 @@ struct PostProcessInputs {
     bool forceBloom = false;
     bool forceDof = false;
     bool dofCocOnly = false;
+    // HDR10 output forces the tonemap/Uber path and binds the SDR UI/video
+    // overlay before PQ encoding. The overlay is a premultiplied RGBA8 image.
+    bool hdrOutput = false;
+    float paperWhiteNits = 203.0f;
+    float maxLuminanceNits = 1000.0f;
+    gfx::TextureHandle hdrOverlay{};
 };
 
 struct PostProcessOutput {
@@ -88,7 +94,9 @@ class PostProcessChain {
 
     PostProcessOutput record(RenderGraph& graph, const PostProcessInputs& inputs);
     bool addFinalPass(RenderGraph& graph, RenderGraphTextureHandle ldrColor, RenderGraphBufferHandle fullscreen,
-                      uint16_t targetWidth, uint16_t targetHeight);
+                      uint16_t targetWidth, uint16_t targetHeight, gfx::TextureHandle target = {},
+                      uint16_t viewportX = 0, uint16_t viewportY = 0, uint16_t viewportWidth = 0,
+                      uint16_t viewportHeight = 0, bool clear = true);
     void endFrame();
 
     const PostProcessSettings& settings() const { return m_settings; }
@@ -161,6 +169,8 @@ class PostProcessChain {
     void releaseTaaHistory();
     bool ensureBloomFallback();
     void releaseBloomFallback();
+    bool ensureHdrFallback();
+    void releaseHdrFallback();
     bool ensureColorGradingLut();
     void releaseColorGradingLut();
     void updateExposureUniforms(const PostProcessInputs& inputs);
@@ -188,6 +198,8 @@ class PostProcessChain {
     gfx::TextureHandle m_taaVelocityHistoryTextures[2]{};
     gfx::TextureHandle m_colorGradingLut;
     gfx::TextureHandle m_bloomFallback;
+    gfx::TextureHandle m_hdrFallback;
+    gfx::TextureHandle m_hdrOverlay;
     gfx::UniformHandle m_ldrSampler;
     gfx::UniformHandle m_exposureSampler;
     gfx::UniformHandle m_histogramSampler;
@@ -197,6 +209,8 @@ class PostProcessChain {
     gfx::UniformHandle m_previousExposureSampler;
     gfx::UniformHandle m_colorGradingLutSampler;
     gfx::UniformHandle m_bloomSampler;
+    gfx::UniformHandle m_hdrOverlaySampler;
+    gfx::UniformHandle m_hdrParams;
     gfx::UniformHandle m_taaHistorySampler;
     gfx::UniformHandle m_taaVelocitySampler;
     gfx::UniformHandle m_taaMotionSampler;
@@ -248,6 +262,10 @@ class PostProcessChain {
     bool m_taaUpscaleAfterPostFallbackLogged = false;
     bool m_dofLogged = false;
     bool m_motionBlurLogged = false;
+    bool m_hdrActive = false;
+    float m_hdrPaperWhiteNits = 203.0f;
+    float m_hdrMaxLuminanceNits = 1000.0f;
+    Vec4 m_hdrParamsValue{203.0f, 1000.0f, 0.0f, 0.0f};
     bool m_advancedUnavailableLogged = false;
     bool m_exposureFallbackLogged = false;
 };

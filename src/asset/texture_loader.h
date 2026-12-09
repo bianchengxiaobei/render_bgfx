@@ -22,8 +22,11 @@ struct ImageAsset {
     bool is3D = false;
     gfx::TextureFormat format = gfx::TextureFormat::RGBA8;
     std::vector<uint8_t> pixels;
+    // RenderTargetService images reference a GPU texture owned elsewhere. The
+    // material system samples it directly and never destroys it.
+    gfx::TextureHandle externalTexture;
 
-    bool valid() const { return width > 0 && height > 0 && !pixels.empty(); }
+    bool valid() const { return externalTexture.valid() || (width > 0 && height > 0 && !pixels.empty()); }
     bool isFloat() const { return format == gfx::TextureFormat::RGBA16F || format == gfx::TextureFormat::RGBA32F; }
     bool isCompressed() const {
         return format == gfx::TextureFormat::BC1 || format == gfx::TextureFormat::BC3 ||

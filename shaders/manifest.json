@@ -112,6 +112,49 @@
           "build/dxbc/forward_advanced_ds_buffer.fs.bin"
         ]
       },
+      "forwardVirtualTexture": {
+        "vertex": "build/dxbc/forward.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_vt.fs.0.bin",
+          "build/dxbc/forward_vt.fs.1.bin",
+          "build/dxbc/forward_vt.fs.2.bin",
+          "build/dxbc/forward_vt.fs.3.bin",
+          "build/dxbc/forward_vt.fs.4.bin",
+          "build/dxbc/forward_vt.fs.5.bin",
+          "build/dxbc/forward_vt.fs.6.bin",
+          "build/dxbc/forward_vt.fs.7.bin",
+          "build/dxbc/forward_vt.fs.8.bin",
+          "build/dxbc/forward_vt.fs.9.bin",
+          "build/dxbc/forward_vt.fs.10.bin",
+          "build/dxbc/forward_vt.fs.11.bin",
+          "build/dxbc/forward_vt.fs.12.bin",
+          "build/dxbc/forward_vt.fs.13.bin",
+          "build/dxbc/forward_vt.fs.14.bin",
+          "build/dxbc/forward_vt.fs.15.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_vt_buffer.fs.0.bin",
+          "build/dxbc/forward_vt_buffer.fs.1.bin",
+          "build/dxbc/forward_vt_buffer.fs.2.bin",
+          "build/dxbc/forward_vt_buffer.fs.3.bin",
+          "build/dxbc/forward_vt_buffer.fs.4.bin",
+          "build/dxbc/forward_vt_buffer.fs.5.bin",
+          "build/dxbc/forward_vt_buffer.fs.6.bin",
+          "build/dxbc/forward_vt_buffer.fs.7.bin",
+          "build/dxbc/forward_vt_buffer.fs.8.bin",
+          "build/dxbc/forward_vt_buffer.fs.9.bin",
+          "build/dxbc/forward_vt_buffer.fs.10.bin",
+          "build/dxbc/forward_vt_buffer.fs.11.bin",
+          "build/dxbc/forward_vt_buffer.fs.12.bin",
+          "build/dxbc/forward_vt_buffer.fs.13.bin",
+          "build/dxbc/forward_vt_buffer.fs.14.bin",
+          "build/dxbc/forward_vt_buffer.fs.15.bin"
+        ]
+      },
+      "virtualTextureFeedback": {
+        "vertex": "build/dxbc/vt_feedback.vs.bin",
+        "fragment": "build/dxbc/vt_feedback.fs.bin"
+      },
       "bakedGI": {
         "vertex": "build/dxbc/forward.vs.bin",
         "fragments": [
@@ -149,7 +192,9 @@
         "vertex": "build/dxbc/tonemap.vs.bin",
         "fragments": [
           "build/dxbc/final.fs.bin",
-          "build/dxbc/final.fs.fxaa.bin"
+          "build/dxbc/final.fs.fxaa.bin",
+          "build/dxbc/final.fs.hdr10.bin",
+          "build/dxbc/final.fs.fxaa_hdr10.bin"
         ]
       },
       "vfxSpike": {
@@ -1103,6 +1148,49 @@
           "build/spirv/forward_advanced_ds_buffer.fs.bin"
         ]
       },
+      "forwardVirtualTexture": {
+        "vertex": "build/spirv/forward.vs.bin",
+        "fragments": [
+          "build/spirv/forward_vt.fs.0.bin",
+          "build/spirv/forward_vt.fs.1.bin",
+          "build/spirv/forward_vt.fs.2.bin",
+          "build/spirv/forward_vt.fs.3.bin",
+          "build/spirv/forward_vt.fs.4.bin",
+          "build/spirv/forward_vt.fs.5.bin",
+          "build/spirv/forward_vt.fs.6.bin",
+          "build/spirv/forward_vt.fs.7.bin",
+          "build/spirv/forward_vt.fs.8.bin",
+          "build/spirv/forward_vt.fs.9.bin",
+          "build/spirv/forward_vt.fs.10.bin",
+          "build/spirv/forward_vt.fs.11.bin",
+          "build/spirv/forward_vt.fs.12.bin",
+          "build/spirv/forward_vt.fs.13.bin",
+          "build/spirv/forward_vt.fs.14.bin",
+          "build/spirv/forward_vt.fs.15.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_vt_buffer.fs.0.bin",
+          "build/spirv/forward_vt_buffer.fs.1.bin",
+          "build/spirv/forward_vt_buffer.fs.2.bin",
+          "build/spirv/forward_vt_buffer.fs.3.bin",
+          "build/spirv/forward_vt_buffer.fs.4.bin",
+          "build/spirv/forward_vt_buffer.fs.5.bin",
+          "build/spirv/forward_vt_buffer.fs.6.bin",
+          "build/spirv/forward_vt_buffer.fs.7.bin",
+          "build/spirv/forward_vt_buffer.fs.8.bin",
+          "build/spirv/forward_vt_buffer.fs.9.bin",
+          "build/spirv/forward_vt_buffer.fs.10.bin",
+          "build/spirv/forward_vt_buffer.fs.11.bin",
+          "build/spirv/forward_vt_buffer.fs.12.bin",
+          "build/spirv/forward_vt_buffer.fs.13.bin",
+          "build/spirv/forward_vt_buffer.fs.14.bin",
+          "build/spirv/forward_vt_buffer.fs.15.bin"
+        ]
+      },
+      "virtualTextureFeedback": {
+        "vertex": "build/spirv/vt_feedback.vs.bin",
+        "fragment": "build/spirv/vt_feedback.fs.bin"
+      },
       "bakedGI": {
         "vertex": "build/spirv/forward.vs.bin",
         "fragments": [
@@ -1140,7 +1228,9 @@
         "vertex": "build/spirv/tonemap.vs.bin",
         "fragments": [
           "build/spirv/final.fs.bin",
-          "build/spirv/final.fs.fxaa.bin"
+          "build/spirv/final.fs.fxaa.bin",
+          "build/spirv/final.fs.hdr10.bin",
+          "build/spirv/final.fs.fxaa_hdr10.bin"
         ]
       },
       "vfxSpike": {

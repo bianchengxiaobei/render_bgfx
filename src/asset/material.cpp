@@ -72,6 +72,7 @@ MaterialKey makeMaterialKey(const Material& material) {
     key.distortionBlurRemapMax = material.distortionBlurRemapMax;
     key.distortionImage = material.distortionTexture.imageIndex;
     key.distortionUv = material.distortionTexture.uvSet;
+    key.virtualTexture = material.virtualTexture;
     key.baseColorImage = material.baseColorTexture.imageIndex;
     key.baseColorUv = material.baseColorTexture.uvSet;
     key.metallicRoughnessImage = material.metallicRoughnessTexture.imageIndex;
@@ -131,6 +132,7 @@ std::size_t MaterialKeyHash::operator()(const MaterialKey& key) const {
     hashCombine(seed, key.distortionBlurRemapMax);
     hashCombine(seed, key.distortionImage);
     hashCombine(seed, key.distortionUv);
+    hashCombine(seed, key.virtualTexture);
     hashCombine(seed, key.baseColorImage);
     hashCombine(seed, key.baseColorUv);
     hashCombine(seed, key.metallicRoughnessImage);

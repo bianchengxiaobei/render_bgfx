@@ -3,6 +3,7 @@
 #include "app/asset_test.h"
 #include "app/gfx_test.h"
 #include "app/render_test.h"
+#include "app/vt_test.h"
 #include "app/sg_spike.h"
 #include "render/vfx/vfx_reference.h"
 #include "render/vfx/vfx_spike.h"
@@ -161,6 +162,24 @@ int Application::run(const AppOptions& options) {
     if (options.gfxTest) {
         const bool ok = runGfxTest(m_device.resources(), static_cast<uint16_t>(m_window.width()),
                                    static_cast<uint16_t>(m_window.height()));
+        shutdown();
+        return ok ? 0 : 1;
+    }
+
+    if (options.virtualTextureTest) {
+        const bool ok = runVirtualTextureTest(
+            m_device.resources(), static_cast<uint16_t>(m_window.width()),
+            static_cast<uint16_t>(m_window.height()), static_cast<uint32_t>(std::max(options.frames, 1)),
+            options.screenshotPath);
+        shutdown();
+        return ok ? 0 : 1;
+    }
+
+    if (options.virtualTextureResidentTest) {
+        const bool ok = runVirtualTextureResidentTest(
+            m_device.resources(), static_cast<uint16_t>(m_window.width()),
+            static_cast<uint16_t>(m_window.height()),
+            static_cast<uint32_t>(std::max(options.frames, 1)), options.screenshotPath);
         shutdown();
         return ok ? 0 : 1;
     }
@@ -564,12 +583,13 @@ bool Application::loadSettings(const AppOptions& options) {
     applyShadowOverrides(options.shadowOverrides, m_shadowSettings);
     render::sanitizeShadowSettings(m_shadowSettings);
     HBG_LOGI("shadow settings: distance={:.1f} cascades={} dir_filter={} punct_filter={} dir_res={} point_res={} "
-             "spot_res={} atlas={} max_requests={} normal_bias={:.2f} slope_bias={:.2f} near_plane={:.2f} "
+             "spot_res={} atlas={} atlas_format={} max_requests={} normal_bias={:.2f} slope_bias={:.2f} near_plane={:.2f} "
              "softness={:.2f} blocker={} filter={} min_filter={:.3f} cascade_fade={:.2f} micro={} micro_opacity={:.2f}",
              m_shadowSettings.maxDistance, m_shadowSettings.cascadeCount,
              render::shadowFilterName(m_shadowSettings.directionalFilter),
              render::shadowFilterName(m_shadowSettings.punctualFilter), m_shadowSettings.directionalResolution,
              m_shadowSettings.pointResolution, m_shadowSettings.spotResolution, m_shadowSettings.atlasSize,
+             render::shadowAtlasFormatName(m_shadowSettings.atlasFormat),
              m_shadowSettings.maxRequests, m_shadowSettings.normalBias, m_shadowSettings.slopeBias,
              m_shadowSettings.shadowNearPlane,              m_shadowSettings.softness, m_shadowSettings.blockerSamples,
              m_shadowSettings.filterSamples, m_shadowSettings.minFilterSize, m_shadowSettings.cascadeFade,

@@ -8,6 +8,8 @@ namespace hbg::shader {
 enum class PassId : uint8_t {
     Forward,
     ForwardAdvanced,
+    ForwardVirtualTexture,
+    VirtualTextureFeedback,
     ForwardInstanced,
     BindlessForwardInstanced,
     BakedGI,

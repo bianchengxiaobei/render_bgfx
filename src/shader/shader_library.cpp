@@ -146,6 +146,8 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
 
     const auto forward = backend->find("forward");
     const auto forwardAdvanced = backend->find("forwardAdvanced");
+    const auto forwardVirtualTexture = backend->find("forwardVirtualTexture");
+    const auto virtualTextureFeedback = backend->find("virtualTextureFeedback");
     const auto forwardInstanced = backend->find("forwardInstanced");
     const auto bindlessForward = backend->find("bindlessForward");
     const auto bakedGI = backend->find("bakedGI");
@@ -326,6 +328,10 @@ bool ShaderLibrary::loadManifest(const std::filesystem::path& manifestPath) {
 
     m_files.forward = readFiles(*forward, true);
     m_files.forwardAdvanced = readFiles(*forwardAdvanced, true);
+    m_files.forwardVirtualTexture =
+        forwardVirtualTexture != backend->end() ? readFiles(*forwardVirtualTexture, true) : PassFiles{};
+    m_files.virtualTextureFeedback =
+        virtualTextureFeedback != backend->end() ? readFiles(*virtualTextureFeedback, false) : PassFiles{};
     m_files.forwardInstanced = readFiles(*forwardInstanced, true);
     if (bindlessForward != backend->end()) {
         m_files.bindlessForward = readFiles(*bindlessForward, true);
@@ -715,6 +721,14 @@ gfx::ProgramHandle ShaderLibrary::program(PassId pass, uint64_t materialKey, uin
         files = &m_files.forwardAdvanced;
         variant = ((materialKey & MaterialVariantDoubleSided) != 0 ? 1u : 0u) |
                   ((materialKey & (MaterialVariantNormalMap | MaterialVariantMaskMap)) != 0 ? 2u : 0u);
+        break;
+    case PassId::ForwardVirtualTexture:
+        files = &m_files.forwardVirtualTexture;
+        variant = static_cast<uint32_t>(materialKey) & kMaterialVariantMask;
+        break;
+    case PassId::VirtualTextureFeedback:
+        files = &m_files.virtualTextureFeedback;
+        variant = 0;
         break;
     case PassId::ForwardInstanced:
         files = &m_files.forwardInstanced;

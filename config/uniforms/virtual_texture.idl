@@ -1,0 +1,6 @@
+block VirtualTexture {
+    vec4 params; # virtual width, virtual height, page table width, page table height
+    vec4 layer;  # table mips, layer count, lod bias, page size
+    vec4 flags;  # color layer, normal layer, apron, texture index + 1
+    vec4 cache;  # physical width, physical height, slot count, fallback slot
+}

@@ -89,6 +89,18 @@ bool readFilter(const Json& object, const char* key, ShadowFilter& value, std::s
     return true;
 }
 
+bool readAtlasFormat(const Json& object, ShadowAtlasFormat& value, std::string& error) {
+    const auto it = object.find("atlasFormat");
+    if (it == object.end()) {
+        return true;
+    }
+    if (!it->is_string() || !parseShadowAtlasFormat(it->get<std::string>(), value)) {
+        error = "atlasFormat must be Auto, D24S8, D32F or D16";
+        return false;
+    }
+    return true;
+}
+
 bool readMicroShadows(const Json& object, bool& enabled, float& opacity, std::string& error) {
     const auto it = object.find("microShadows");
     if (it == object.end()) {
@@ -261,6 +273,76 @@ uint32_t shadowFilterTapMode(ShadowFilter filter) {
     return 1;
 }
 
+const char* shadowAtlasFormatName(ShadowAtlasFormat format) {
+    switch (format) {
+    case ShadowAtlasFormat::Auto:
+        return "Auto";
+    case ShadowAtlasFormat::D24S8:
+        return "D24S8";
+    case ShadowAtlasFormat::D32F:
+        return "D32F";
+    case ShadowAtlasFormat::D16:
+        return "D16";
+    }
+    return "Auto";
+}
+
+bool parseShadowAtlasFormat(std::string_view text, ShadowAtlasFormat& format) {
+    const std::string key = normalize(text);
+    if (key == "auto") {
+        format = ShadowAtlasFormat::Auto;
+        return true;
+    }
+    if (key == "d24s8") {
+        format = ShadowAtlasFormat::D24S8;
+        return true;
+    }
+    if (key == "d32f") {
+        format = ShadowAtlasFormat::D32F;
+        return true;
+    }
+    if (key == "d16") {
+        format = ShadowAtlasFormat::D16;
+        return true;
+    }
+    return false;
+}
+
+bool selectShadowAtlasFormat(ShadowAtlasFormat requested, const ShadowAtlasFormatSupport& support,
+                             ShadowAtlasFormat& selected) {
+    const auto supported = [&support](ShadowAtlasFormat format) {
+        switch (format) {
+        case ShadowAtlasFormat::D24S8:
+            return support.d24s8;
+        case ShadowAtlasFormat::D32F:
+            return support.d32f;
+        case ShadowAtlasFormat::D16:
+            return support.d16;
+        case ShadowAtlasFormat::Auto:
+            return false;
+        }
+        return false;
+    };
+
+    if (requested != ShadowAtlasFormat::Auto && supported(requested)) {
+        selected = requested;
+        return true;
+    }
+
+    constexpr std::array<ShadowAtlasFormat, 3> kPolicy = {
+        ShadowAtlasFormat::D24S8,
+        ShadowAtlasFormat::D32F,
+        ShadowAtlasFormat::D16,
+    };
+    for (ShadowAtlasFormat format : kPolicy) {
+        if (supported(format)) {
+            selected = format;
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* shadowUpdateModeName(ShadowUpdateMode mode) {
     switch (mode) {
     case ShadowUpdateMode::EveryFrame:
@@ -375,6 +457,16 @@ void sanitizeShadowSettings(ShadowSettings& settings) {
         settings.areaAtlasSize != 4096) {
         settings.areaAtlasSize = kDefaultAreaShadowAtlasSize;
     }
+    switch (settings.atlasFormat) {
+    case ShadowAtlasFormat::Auto:
+    case ShadowAtlasFormat::D24S8:
+    case ShadowAtlasFormat::D32F:
+    case ShadowAtlasFormat::D16:
+        break;
+    default:
+        settings.atlasFormat = ShadowAtlasFormat::Auto;
+        break;
+    }
     settings.maxRequests = std::clamp(settings.maxRequests, 1u, kMaxShadowRequests);
     settings.normalBias = std::clamp(finiteOr(settings.normalBias, 0.2f), 0.0f, 2.0f);
     settings.slopeBias = std::clamp(finiteOr(settings.slopeBias, 0.5f), 0.0f, 10.0f);
@@ -446,6 +538,7 @@ bool parseShadowSettings(std::string_view json, ShadowSettings& settings, std::s
         !readUint(root, "areaResolution", settings.areaResolution, error) ||
         !readUint(root, "atlasSize", settings.atlasSize, error) ||
         !readUint(root, "areaAtlasSize", settings.areaAtlasSize, error) ||
+        !readAtlasFormat(root, settings.atlasFormat, error) ||
         !readUint(root, "maxRequests", settings.maxRequests, error) ||
         !readFloat(root, "normalBias", settings.normalBias, error) ||
         !readFloat(root, "slopeBias", settings.slopeBias, error) ||
@@ -498,6 +591,7 @@ std::string shadowSettingsToJson(const ShadowSettings& settings) {
     root["areaResolution"] = settings.areaResolution;
     root["atlasSize"] = settings.atlasSize;
     root["areaAtlasSize"] = settings.areaAtlasSize;
+    root["atlasFormat"] = shadowAtlasFormatName(settings.atlasFormat);
     root["maxRequests"] = settings.maxRequests;
     root["normalBias"] = settings.normalBias;
     root["slopeBias"] = settings.slopeBias;

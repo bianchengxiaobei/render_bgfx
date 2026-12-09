@@ -1623,12 +1623,15 @@ gfx::TextureHandle MaterialSystem::textureForImage(gfx::ResourceManager& resourc
     }
 
     const uint64_t key = textureKey(ref.imageIndex, srgb, normalMap, ref.sampler);
+    const asset::ImageAsset& image = scene.images[static_cast<std::size_t>(ref.imageIndex)];
+    if (image.externalTexture.valid()) {
+        return image.externalTexture;
+    }
     const auto cached = m_textureCache.find(key);
     if (cached != m_textureCache.end()) {
         return cached->second;
     }
 
-    const asset::ImageAsset& image = scene.images[static_cast<std::size_t>(ref.imageIndex)];
     const gfx::TextureHandle texture =
         asset::TextureLoader::createTexture(resources, image, srgb, ref.sampler, image.name);
     if (!texture.valid()) {

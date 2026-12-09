@@ -194,6 +194,7 @@ add_library(hbg_app STATIC
     src/app/sg_http_spike.cpp
     src/app/sg_jpeg.cpp
     src/app/sg_spike.cpp
+    src/app/vt_test.cpp
     shadergraph/spike/sgb.cpp
 src/render/atmosphere/fog_voxelization.cpp
     src/render/atmosphere/pbr_atmosphere.cpp
@@ -215,6 +216,7 @@ src/render/atmosphere/fog_voxelization.cpp
     src/render/material/material_texture_array.cpp
     src/render/material/render_queue.cpp
     src/render/material/shader_pass.cpp
+    src/render/material/virtual_texture_cache.cpp
     src/render/passes/forward_renderer.cpp
     src/render/passes/prepass_utils.cpp
     src/render/scene/planar_light_mesh.cpp
@@ -255,7 +257,7 @@ src/render/atmosphere/fog_voxelization.cpp
 )
 target_link_libraries(hbg_app
     PUBLIC hbg_asset hbg_shader hbg_imgui
-    PRIVATE glfw bimg_decode ${HBG_NLOHMANN_JSON_TARGET}
+    PRIVATE glfw bimg_decode bimg_encode ${HBG_NLOHMANN_JSON_TARGET}
 )
 if(WIN32)
     target_link_libraries(hbg_app PRIVATE ws2_32)

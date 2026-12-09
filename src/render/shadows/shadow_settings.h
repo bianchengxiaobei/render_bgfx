@@ -38,6 +38,19 @@ enum class ShadowFilter : uint8_t {
     Ims,
 };
 
+enum class ShadowAtlasFormat : uint8_t {
+    Auto,
+    D24S8,
+    D32F,
+    D16,
+};
+
+struct ShadowAtlasFormatSupport {
+    bool d24s8 = false;
+    bool d32f = false;
+    bool d16 = false;
+};
+
 struct ShadowSettings {
     float maxDistance = 200.0f;
     uint32_t cascadeCount = kMaxDirectionalCascades;
@@ -54,6 +67,7 @@ struct ShadowSettings {
     uint32_t areaResolution = kDefaultAreaShadowResolution;
     uint32_t atlasSize = kDefaultShadowAtlasSize;
     uint32_t areaAtlasSize = kDefaultAreaShadowAtlasSize;
+    ShadowAtlasFormat atlasFormat = ShadowAtlasFormat::Auto;
     uint32_t maxRequests = kDefaultShadowRequests;
     float normalBias = 0.2f;
     float slopeBias = 0.5f;
@@ -81,6 +95,13 @@ struct ShadowSettings {
 const char* shadowFilterName(ShadowFilter filter);
 bool parseShadowFilter(std::string_view text, ShadowFilter& filter);
 uint32_t shadowFilterTapMode(ShadowFilter filter);
+const char* shadowAtlasFormatName(ShadowAtlasFormat format);
+bool parseShadowAtlasFormat(std::string_view text, ShadowAtlasFormat& format);
+// Selects a framebuffer-capable atlas format. A supported explicit override wins;
+// otherwise the policy order D24S8 -> D32F -> D16 is applied. Returns false when
+// none of the formats are available.
+bool selectShadowAtlasFormat(ShadowAtlasFormat requested, const ShadowAtlasFormatSupport& support,
+                             ShadowAtlasFormat& selected);
 const char* shadowUpdateModeName(ShadowUpdateMode mode);
 bool parseShadowUpdateMode(std::string_view text, ShadowUpdateMode& mode);
 void sanitizeLightShadowSettings(LightShadowSettings& settings);

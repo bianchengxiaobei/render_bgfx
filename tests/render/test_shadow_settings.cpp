@@ -23,6 +23,7 @@ TEST_CASE("shadow settings defaults and filter mapping") {
     CHECK(settings.areaResolution == kDefaultAreaShadowResolution);
     CHECK(settings.atlasSize == kDefaultShadowAtlasSize);
     CHECK(settings.areaAtlasSize == kDefaultAreaShadowAtlasSize);
+    CHECK(settings.atlasFormat == ShadowAtlasFormat::Auto);
     CHECK(settings.maxRequests == kDefaultShadowRequests);
     CHECK(kMaxShadowRequests == 128);
     CHECK(kDefaultShadowRequests == 64);
@@ -83,6 +84,7 @@ TEST_CASE("shadow settings parse JSON and sanitize cascade splits") {
         "areaResolution": 1024,
         "atlasSize": 4096,
         "areaAtlasSize": 2048,
+        "atlasFormat": "d32f",
         "maxRequests": 48,
         "normalBias": 0.4,
         "slopeBias": 1.5,
@@ -118,6 +120,7 @@ TEST_CASE("shadow settings parse JSON and sanitize cascade splits") {
     CHECK(settings.areaResolution == 1024);
     CHECK(settings.atlasSize == 4096);
     CHECK(settings.areaAtlasSize == 2048);
+    CHECK(settings.atlasFormat == ShadowAtlasFormat::D32F);
     CHECK(settings.maxRequests == 48);
     CHECK(settings.slopeBias == doctest::Approx(1.5f));
     CHECK(settings.shadowNearPlane == doctest::Approx(0.25f));
@@ -152,6 +155,7 @@ TEST_CASE("shadow settings reject malformed values and sanitize ranges") {
     CHECK(settings.cascadeSplits[0] == doctest::Approx(0.10f));
     CHECK_FALSE(parseShadowSettings(R"({"cascadeSplits": []})", settings, error));
     CHECK_FALSE(parseShadowSettings(R"({"directionalFilter": "bogus"})", settings, error));
+    CHECK_FALSE(parseShadowSettings(R"({"atlasFormat": "bogus"})", settings, error));
     CHECK(parseShadowSettings(R"({"cascadeSplits": [0.4, 0.2]})", settings, error));
     CHECK(settings.cascadeSplits[0] == doctest::Approx(0.10f));
 
@@ -213,6 +217,7 @@ TEST_CASE("shadow settings round trip through JSON") {
     source.areaResolution = 1024;
     source.atlasSize = 1024;
     source.areaAtlasSize = 2048;
+    source.atlasFormat = ShadowAtlasFormat::D32F;
     source.maxRequests = 12;
     source.cascadeFade = 0.25f;
     source.slopeBias = 1.25f;
@@ -248,6 +253,7 @@ TEST_CASE("shadow settings round trip through JSON") {
     CHECK(parsed.areaResolution == source.areaResolution);
     CHECK(parsed.atlasSize == source.atlasSize);
     CHECK(parsed.areaAtlasSize == source.areaAtlasSize);
+    CHECK(parsed.atlasFormat == source.atlasFormat);
     CHECK(parsed.maxRequests == source.maxRequests);
     CHECK(parsed.slopeBias == doctest::Approx(source.slopeBias));
     CHECK(parsed.shadowNearPlane == doctest::Approx(source.shadowNearPlane));
@@ -267,4 +273,52 @@ TEST_CASE("shadow settings round trip through JSON") {
     CHECK_FALSE(parsed.cachedDirectionalMixedShadows);
     CHECK(parsed.cachedPunctualShadows);
     CHECK(parsed.cachedAreaShadows);
+}
+
+TEST_CASE("shadow atlas format selector honors override and capability fallback") {
+    ShadowAtlasFormatSupport support;
+    ShadowAtlasFormat selected = ShadowAtlasFormat::Auto;
+
+    CHECK_FALSE(selectShadowAtlasFormat(ShadowAtlasFormat::Auto, support, selected));
+    CHECK_FALSE(selectShadowAtlasFormat(ShadowAtlasFormat::D24S8, support, selected));
+    CHECK_FALSE(selectShadowAtlasFormat(ShadowAtlasFormat::D32F, support, selected));
+    CHECK_FALSE(selectShadowAtlasFormat(ShadowAtlasFormat::D16, support, selected));
+
+    support.d24s8 = true;
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::Auto, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D24S8);
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::D32F, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D24S8);
+
+    support.d24s8 = false;
+    support.d32f = true;
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::Auto, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D32F);
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::D24S8, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D32F);
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::D32F, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D32F);
+
+    support.d32f = false;
+    support.d16 = true;
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::Auto, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D16);
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::D24S8, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D16);
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::D32F, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D16);
+    REQUIRE(selectShadowAtlasFormat(ShadowAtlasFormat::D16, support, selected));
+    CHECK(selected == ShadowAtlasFormat::D16);
+
+    ShadowAtlasFormat parsedFormat = ShadowAtlasFormat::Auto;
+    CHECK(parseShadowAtlasFormat("auto", parsedFormat));
+    CHECK(parsedFormat == ShadowAtlasFormat::Auto);
+    CHECK(parseShadowAtlasFormat("D32F", parsedFormat));
+    CHECK(parsedFormat == ShadowAtlasFormat::D32F);
+    CHECK_FALSE(parseShadowAtlasFormat("none", parsedFormat));
+
+    ShadowSettings settings;
+    std::string error;
+    REQUIRE(parseShadowSettings(R"({"atlasFormat": "d16"})", settings, error));
+    CHECK(settings.atlasFormat == ShadowAtlasFormat::D16);
 }

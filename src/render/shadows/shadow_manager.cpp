@@ -24,6 +24,34 @@ constexpr float kMinAreaShadowCone = 10.0f;
 constexpr float kPointShadowGuardAngle = 0.10471975512f;
 constexpr float kMaxAreaShadowCone = 179.0f;
 
+ShadowAtlasFormatSupport queryShadowAtlasFormatSupport() {
+    ShadowAtlasFormatSupport support;
+    const bgfx::Caps* caps = bgfx::getCaps();
+    if (caps == nullptr) {
+        return support;
+    }
+    constexpr uint32_t kRequiredCaps =
+        BGFX_CAPS_FORMAT_TEXTURE_2D | BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER;
+    support.d24s8 = (caps->formats[bgfx::TextureFormat::D24S8] & kRequiredCaps) == kRequiredCaps;
+    support.d32f = (caps->formats[bgfx::TextureFormat::D32F] & kRequiredCaps) == kRequiredCaps;
+    support.d16 = (caps->formats[bgfx::TextureFormat::D16] & kRequiredCaps) == kRequiredCaps;
+    return support;
+}
+
+gfx::TextureFormat shadowAtlasTextureFormat(ShadowAtlasFormat format) {
+    switch (format) {
+    case ShadowAtlasFormat::D24S8:
+        return gfx::TextureFormat::D24S8;
+    case ShadowAtlasFormat::D32F:
+        return gfx::TextureFormat::D32F;
+    case ShadowAtlasFormat::D16:
+        return gfx::TextureFormat::D16;
+    case ShadowAtlasFormat::Auto:
+        break;
+    }
+    return gfx::TextureFormat::D24S8;
+}
+
 float computePunctualShadowFade(float distanceToCamera, float fadeDistance) {
     if (fadeDistance <= 0.0f) {
         return 0.0f;
@@ -328,10 +356,31 @@ bool ShadowManager::createTextures() {
     m_punctualAtlasSize = static_cast<uint16_t>(m_settings.atlasSize);
     m_areaAtlasSize = static_cast<uint16_t>(m_settings.areaAtlasSize);
 
+    ShadowAtlasFormat selectedFormat = ShadowAtlasFormat::Auto;
+    if (!selectShadowAtlasFormat(m_settings.atlasFormat, queryShadowAtlasFormatSupport(),
+                                 selectedFormat)) {
+        HBG_LOGW("shadow manager: requested atlas format {} is unavailable and D24S8/D32F/D16 "
+                 "are not framebuffer-capable; shadows disabled",
+                 shadowAtlasFormatName(m_settings.atlasFormat));
+        m_atlasFormat = ShadowAtlasFormat::Auto;
+        return false;
+    }
+    m_atlasFormat = selectedFormat;
+    if (m_settings.atlasFormat == ShadowAtlasFormat::Auto &&
+        selectedFormat != ShadowAtlasFormat::D24S8) {
+        HBG_LOGW("shadow atlas: D24S8 is not framebuffer-capable on this device; using {}",
+                 shadowAtlasFormatName(selectedFormat));
+    } else if (m_settings.atlasFormat != ShadowAtlasFormat::Auto &&
+               m_settings.atlasFormat != selectedFormat) {
+        HBG_LOGW("shadow atlas: requested format {} is unavailable; using {}",
+                 shadowAtlasFormatName(m_settings.atlasFormat),
+                 shadowAtlasFormatName(selectedFormat));
+    }
+
     gfx::TextureDesc directionalDesc;
     directionalDesc.width = m_directionalAtlasSize;
     directionalDesc.height = m_directionalAtlasSize;
-    directionalDesc.format = gfx::TextureFormat::D24S8;
+    directionalDesc.format = shadowAtlasTextureFormat(m_atlasFormat);
     directionalDesc.depthStencil = true;
     directionalDesc.flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT | BGFX_SAMPLER_COMPARE_LEQUAL;
     directionalDesc.name = "shadow.directionalAtlas";
@@ -506,8 +555,8 @@ bool ShadowManager::createTextures() {
         }
     }
 
-    HBG_LOGI("shadow area atlas: {}x{} D24S8 (~{:.1f} MB), cached={} (~{:.1f} MB), resolution={}, filter={}",
-             m_areaAtlasSize, m_areaAtlasSize,
+    HBG_LOGI("shadow area atlas: {}x{} {} (~{:.1f} MB), cached={} (~{:.1f} MB), resolution={}, filter={}",
+             m_areaAtlasSize, m_areaAtlasSize, shadowAtlasFormatName(m_atlasFormat),
              static_cast<double>(m_areaAtlasSize) * m_areaAtlasSize * 4.0 / (1024.0 * 1024.0),
              m_settings.cachedAreaShadows ? "true" : "false",
              m_settings.cachedAreaShadows
@@ -544,6 +593,7 @@ bool ShadowManager::createTextures() {
 }
 
 void ShadowManager::destroyTextures() {
+    m_atlasFormat = ShadowAtlasFormat::Auto;
     if (m_resources == nullptr) {
         return;
     }

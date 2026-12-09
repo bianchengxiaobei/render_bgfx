@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 
+#include <limits>
 #include <utility>
 
 namespace hbg::gfx {
@@ -63,6 +64,20 @@ bool isDepthFormat(TextureFormat format) {
     case TextureFormat::D16:
     case TextureFormat::D24S8:
     case TextureFormat::D32F:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool isCompressedFormat(TextureFormat format) {
+    switch (format) {
+    case TextureFormat::BC1:
+    case TextureFormat::BC3:
+    case TextureFormat::BC5:
+    case TextureFormat::BC6H:
+    case TextureFormat::BC6HU:
+    case TextureFormat::BC7:
         return true;
     default:
         return false;
@@ -228,7 +243,8 @@ bool Texture::create(const TextureDesc& desc) {
 
 bool Texture::update(const void* data, uint32_t size, uint16_t width, uint16_t height, uint16_t pitch, uint16_t layer,
                      uint8_t mip, uint16_t x, uint16_t y) {
-    if (!valid() || data == nullptr || width == 0 || height == 0 || pitch == 0) {
+    const bool compressed = isCompressedFormat(m_desc.format);
+    if (!valid() || data == nullptr || width == 0 || height == 0 || (pitch == 0 && !compressed)) {
         HBG_LOGE("Texture::update requires a valid texture and non-zero data");
         return false;
     }
@@ -240,13 +256,22 @@ bool Texture::update(const void* data, uint32_t size, uint16_t width, uint16_t h
         HBG_LOGE("Texture::update region is outside texture '{}'", m_desc.name);
         return false;
     }
-    if (static_cast<uint64_t>(pitch) * height > size) {
+    if (compressed) {
+        const uint64_t blockBytes =
+            (m_desc.format == TextureFormat::BC1 || m_desc.format == TextureFormat::BC3) ? 8u : 16u;
+        const uint64_t blocks = static_cast<uint64_t>((width + 3u) / 4u) * ((height + 3u) / 4u);
+        if (blocks * blockBytes > size) {
+            HBG_LOGE("Texture::update data is too small for a compressed {}x{} region", width, height);
+            return false;
+        }
+    } else if (static_cast<uint64_t>(pitch) * height > size) {
         HBG_LOGE("Texture::update data is too small for {}x{} (pitch={})", width, height, pitch);
         return false;
     }
 
     const bgfx::Memory* memory = bgfx::copy(data, size);
-    bgfx::updateTexture2D(m_native, layer, mip, x, y, width, height, memory, pitch);
+    bgfx::updateTexture2D(m_native, layer, mip, x, y, width, height, memory,
+                          compressed ? std::numeric_limits<uint16_t>::max() : pitch);
     return true;
 }
 

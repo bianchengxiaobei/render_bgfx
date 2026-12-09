@@ -15,6 +15,7 @@
 #include "render/scene/render_object.h"
 #include "render/scene/scene_sky.h"
 #include "render/scene/sprite.h"
+#include "render/scene/virtual_texture.h"
 #include "render/water/water_settings.h"
 #include "render/volume/volume.h"
 
@@ -112,6 +113,7 @@ struct RenderScene {
     std::vector<std::uint64_t> materialIds;
     std::vector<asset::ImageAsset> images;
     std::vector<std::uint64_t> imageIds;
+    std::vector<VirtualTexture> virtualTextures;
     std::vector<std::uint64_t> imageRevisions;
     std::vector<RenderObject> objects;
     std::vector<Sprite> sprites;

@@ -43,6 +43,16 @@ ShaderPassMask defaultShaderPassMask(const asset::Material& material) {
         mask |= shaderPassMask(ShaderPass::ShadowCaster);
     }
 
+    if (material.virtualTexture >= 0) {
+        // v1 samples VT only in the forward lighting path. Deferred renders
+        // these materials through the forward-only queue after lighting.
+        mask |= shaderPassMask(ShaderPass::ForwardOnly);
+        if (!transparent) {
+            mask |= shaderPassMask(ShaderPass::DepthForwardOnly);
+        }
+        return mask;
+    }
+
     if (material.type == asset::MaterialType::Unlit) {
         const bool distortion = transparent && !material.hasGraphShader() && material.distortionEnabled &&
                                 material.distortionTexture.valid();

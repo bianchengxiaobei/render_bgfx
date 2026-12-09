@@ -790,4 +790,38 @@ class PrepassUniformBinder {
     UniformBlock m_block;
 };
 
+struct VirtualTextureUniforms {
+    Vec4 params;
+    Vec4 layer;
+    Vec4 flags;
+    Vec4 cache;
+};
+
+class VirtualTextureUniformBinder {
+  public:
+    static constexpr std::string_view kPrefix = "u_virtualtexture_";
+
+    inline static const std::array<UniformDesc, 4> kDescriptors = {
+        UniformDesc{"u_virtualtexture_params", UniformType::Vec4, 1},
+        UniformDesc{"u_virtualtexture_layer", UniformType::Vec4, 1},
+        UniformDesc{"u_virtualtexture_flags", UniformType::Vec4, 1},
+        UniformDesc{"u_virtualtexture_cache", UniformType::Vec4, 1},
+    };
+
+    bool init(ResourceManager& resources) { return m_block.init(resources, kDescriptors, kPrefix); }
+    void shutdown(ResourceManager& resources) { m_block.shutdown(resources); }
+    bool valid() const { return m_block.valid(); }
+    void validateShader(bgfx::ShaderHandle shader) const { m_block.validateShader(shader); }
+
+    void upload(const VirtualTextureUniforms& uniforms) const {
+        m_block.set(0, uniforms.params);
+        m_block.set(1, uniforms.layer);
+        m_block.set(2, uniforms.flags);
+        m_block.set(3, uniforms.cache);
+    }
+
+  private:
+    UniformBlock m_block;
+};
+
 } // namespace hbg::gfx::generated

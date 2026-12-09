@@ -78,6 +78,8 @@ bool PostProcessChain::init(gfx::ResourceManager& resources, shader::ShaderLibra
     m_previousExposureSampler = resources.createUniform({"s_previousExposure", gfx::UniformType::Sampler, 1});
     m_colorGradingLutSampler = resources.createUniform({"s_colorGradingLut", gfx::UniformType::Sampler, 1});
     m_bloomSampler = resources.createUniform({"s_bloom", gfx::UniformType::Sampler, 1});
+    m_hdrOverlaySampler = resources.createUniform({"s_hdrOverlay", gfx::UniformType::Sampler, 1});
+    m_hdrParams = resources.createUniform({"u_hdrParams", gfx::UniformType::Vec4, 1});
     m_taaHistorySampler = resources.createUniform({"s_taaHistory", gfx::UniformType::Sampler, 1});
     m_taaVelocitySampler = resources.createUniform({"s_taaVelocityHistory", gfx::UniformType::Sampler, 1});
     m_taaMotionSampler = resources.createUniform({"s_taaMotionVectors", gfx::UniformType::Sampler, 1});
@@ -93,8 +95,9 @@ bool PostProcessChain::init(gfx::ResourceManager& resources, shader::ShaderLibra
         !m_taaHistorySampler.valid() || !m_taaVelocitySampler.valid() || !m_taaMotionSampler.valid() ||
         !m_taaDepthSampler.valid() ||
         !m_dofCocSampler.valid() || !m_dofDepthSampler.valid() || !m_dofGatherSampler.valid() ||
-        !m_motionBlurSampler.valid() || !m_motionBlurDepthSampler.valid() || !ensureExposureTextures() ||
-        !ensureHistogramTexture() || !ensureBloomFallback()) {
+        !m_motionBlurSampler.valid() || !m_motionBlurDepthSampler.valid() || !m_hdrOverlaySampler.valid() ||
+        !m_hdrParams.valid() || !ensureExposureTextures() || !ensureHistogramTexture() ||
+        !ensureBloomFallback() || !ensureHdrFallback()) {
         HBG_LOGE("post-process: failed to create chain resources");
         shutdown(resources);
         return false;
@@ -112,6 +115,7 @@ void PostProcessChain::shutdown(gfx::ResourceManager& resources) {
     releaseHistogramTexture();
     releaseColorGradingLut();
     releaseBloomFallback();
+    releaseHdrFallback();
     releaseTaaHistory();
     if (m_ldrSampler.valid()) {
         resources.destroyUniform(m_ldrSampler);
@@ -148,6 +152,14 @@ void PostProcessChain::shutdown(gfx::ResourceManager& resources) {
     if (m_bloomSampler.valid()) {
         resources.destroyUniform(m_bloomSampler);
         m_bloomSampler = {};
+    }
+    if (m_hdrOverlaySampler.valid()) {
+        resources.destroyUniform(m_hdrOverlaySampler);
+        m_hdrOverlaySampler = {};
+    }
+    if (m_hdrParams.valid()) {
+        resources.destroyUniform(m_hdrParams);
+        m_hdrParams = {};
     }
     if (m_taaHistorySampler.valid()) {
         resources.destroyUniform(m_taaHistorySampler);
@@ -378,6 +390,13 @@ PostProcessOutput PostProcessChain::record(RenderGraph& graph, const PostProcess
     m_dofTaps = 0;
     m_motionBlurSamples = 0;
     m_fxaaActive = false;
+    m_hdrActive = inputs.hdrOutput;
+    m_hdrPaperWhiteNits = inputs.paperWhiteNits > 0.0f ? inputs.paperWhiteNits : 203.0f;
+    m_hdrMaxLuminanceNits = inputs.maxLuminanceNits >= m_hdrPaperWhiteNits
+                                ? inputs.maxLuminanceNits
+                                : m_hdrPaperWhiteNits;
+    m_hdrOverlay = inputs.hdrOverlay;
+    m_hdrParamsValue = Vec4(m_hdrPaperWhiteNits, m_hdrMaxLuminanceNits, 0.0f, 0.0f);
     updateScreenUniforms(inputs);
     m_effectsActive = m_frame.isEnabled(FrameSettingsField::Postprocess) && m_settings.hasAdvancedEffects();
     const bool postProcessEnabled = m_frame.isEnabled(FrameSettingsField::Postprocess);
@@ -537,8 +556,10 @@ PostProcessOutput PostProcessChain::record(RenderGraph& graph, const PostProcess
         m_bloomActive = m_bloomOutput.valid();
     }
 
-    const bool uberRequested = m_effectsActive && m_settings.needsUber() && exposureSatisfied &&
-                               inputs.fullscreen.valid() && postProcessEnabled && !inputs.forceBloom;
+    const bool uberRequested = (m_effectsActive || inputs.hdrOutput) &&
+                               (m_settings.needsUber() || inputs.hdrOutput) && exposureSatisfied &&
+                               inputs.fullscreen.valid() && (postProcessEnabled || inputs.hdrOutput) &&
+                               !inputs.forceBloom;
     if (uberRequested || inputs.forceColorGradingLut) {
         updateExposureUniforms(inputs);
         updateUberUniforms();
@@ -1552,32 +1573,64 @@ void PostProcessChain::updateUberUniforms() {
 
 bool PostProcessChain::addFinalPass(RenderGraph& graph, RenderGraphTextureHandle ldrColor,
                                     RenderGraphBufferHandle fullscreen, uint16_t targetWidth,
-                                    uint16_t targetHeight) {
+                                    uint16_t targetHeight, gfx::TextureHandle target,
+                                    uint16_t viewportX, uint16_t viewportY,
+                                    uint16_t viewportWidth, uint16_t viewportHeight, bool clear) {
     if (!m_initialized || m_shaderLibrary == nullptr || !ldrColor.valid() || !fullscreen.valid() ||
         !m_ldrSampler.valid()) {
         return false;
     }
+    const uint32_t variant = (m_fxaaActive ? 1u : 0u) | (m_hdrActive ? 2u : 0u);
     const gfx::ProgramHandle program =
-        m_shaderLibrary->program(shader::ProgramKey{shader::PassId::Final, m_fxaaActive ? 1u : 0u, 0});
+        m_shaderLibrary->program(shader::ProgramKey{shader::PassId::Final, variant, 0});
     if (!program.valid()) {
         HBG_LOGW("post-process: final pass program unavailable");
         return false;
     }
+    if (m_hdrActive && !m_hdrFallback.valid()) {
+        HBG_LOGW("post-process: HDR final pass requires an overlay fallback texture");
+        return false;
+    }
 
+    RenderGraphTextureHandle overlayHandle;
+    if (m_hdrActive) {
+        overlayHandle = graph.importTexture(
+            m_hdrOverlay.valid() ? m_hdrOverlay : m_hdrFallback, "HDR Overlay");
+    }
+
+    RenderGraphTextureHandle targetHandle;
+    if (target.valid()) {
+        targetHandle = graph.importTexture(target, "PostProcess Target");
+    }
     RenderGraphBuilder pass = graph.addRasterPass("PostProcess Final");
     pass.readTexture(ldrColor);
     pass.readBuffer(fullscreen);
-    pass.writeBackbuffer();
+    if (overlayHandle.valid()) {
+        pass.readTexture(overlayHandle);
+    }
+    if (targetHandle.valid()) {
+        pass.setColorAttachment(targetHandle);
+    } else {
+        pass.writeBackbuffer();
+    }
     pass.allowCulling(false);
-    pass.setRenderFunc([this, program, ldrColor, fullscreen, targetWidth, targetHeight](RenderGraphContext& context) {
+    pass.setRenderFunc([this, program, ldrColor, fullscreen, overlayHandle, targetWidth, targetHeight,
+                        viewportX, viewportY, viewportWidth, viewportHeight, clear](RenderGraphContext& context) {
         gfx::Encoder& encoder = context.encoder();
-        encoder.setViewRect(context.viewId(), 0, 0, targetWidth, targetHeight);
-        encoder.setViewFrameBuffer(context.viewId(), {});
-        encoder.setViewClear(context.viewId(), BGFX_CLEAR_COLOR, 0x000000ff, 1.0f, 0);
+        const uint16_t width = viewportWidth != 0 ? viewportWidth : targetWidth;
+        const uint16_t height = viewportHeight != 0 ? viewportHeight : targetHeight;
+        encoder.setViewRect(context.viewId(), viewportX, viewportY, width, height);
+        encoder.setViewFrameBuffer(context.viewId(), context.frameBuffer());
+        encoder.setViewClear(context.viewId(), clear ? BGFX_CLEAR_COLOR : BGFX_CLEAR_NONE,
+                             0x000000ff, 1.0f, 0);
         encoder.touch(context.viewId());
         encoder.setState(gfx::state::kFullscreen);
         m_uniformBinder.upload(m_uniforms);
         encoder.setTexture(0, m_ldrSampler, context.texture(ldrColor));
+        if (overlayHandle.valid()) {
+            encoder.setUniform(m_hdrParams, &m_hdrParamsValue);
+            encoder.setTexture(1, m_hdrOverlaySampler, context.texture(overlayHandle));
+        }
         encoder.setVertexBuffer(0, context.buffer(fullscreen));
         encoder.submit(context.viewId(), program);
     });
@@ -1677,6 +1730,38 @@ void PostProcessChain::releaseBloomFallback() {
         m_resources->destroyTexture(m_bloomFallback);
     }
     m_bloomFallback = {};
+}
+
+bool PostProcessChain::ensureHdrFallback() {
+    if (m_resources == nullptr) {
+        return false;
+    }
+    if (m_hdrFallback.valid()) {
+        return true;
+    }
+    const std::uint8_t zero[4] = {0, 0, 0, 0};
+    gfx::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = gfx::TextureFormat::RGBA8;
+    desc.flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
+    desc.data = zero;
+    desc.dataSize = sizeof(zero);
+    desc.name = "postprocess.hdrOverlayFallback";
+    m_hdrFallback = m_resources->createTexture(desc);
+    if (!m_hdrFallback.valid()) {
+        HBG_LOGE("post-process: failed to create the HDR overlay fallback texture");
+        return false;
+    }
+    return true;
+}
+
+void PostProcessChain::releaseHdrFallback() {
+    if (m_resources != nullptr && m_hdrFallback.valid()) {
+        m_resources->destroyTexture(m_hdrFallback);
+    }
+    m_hdrFallback = {};
+    m_hdrOverlay = {};
 }
 
 void PostProcessChain::releaseExposureTextures() {

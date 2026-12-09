@@ -127,6 +127,49 @@
           "build/dxbc/forward_advanced_ds_buffer.fs.bin"
         ]
       },
+      "forwardVirtualTexture": {
+        "vertex": "build/dxbc/forward.vs.bin",
+        "fragments": [
+          "build/dxbc/forward_vt.fs.0.bin",
+          "build/dxbc/forward_vt.fs.1.bin",
+          "build/dxbc/forward_vt.fs.2.bin",
+          "build/dxbc/forward_vt.fs.3.bin",
+          "build/dxbc/forward_vt.fs.4.bin",
+          "build/dxbc/forward_vt.fs.5.bin",
+          "build/dxbc/forward_vt.fs.6.bin",
+          "build/dxbc/forward_vt.fs.7.bin",
+          "build/dxbc/forward_vt.fs.8.bin",
+          "build/dxbc/forward_vt.fs.9.bin",
+          "build/dxbc/forward_vt.fs.10.bin",
+          "build/dxbc/forward_vt.fs.11.bin",
+          "build/dxbc/forward_vt.fs.12.bin",
+          "build/dxbc/forward_vt.fs.13.bin",
+          "build/dxbc/forward_vt.fs.14.bin",
+          "build/dxbc/forward_vt.fs.15.bin"
+        ],
+        "bufferFragments": [
+          "build/dxbc/forward_vt_buffer.fs.0.bin",
+          "build/dxbc/forward_vt_buffer.fs.1.bin",
+          "build/dxbc/forward_vt_buffer.fs.2.bin",
+          "build/dxbc/forward_vt_buffer.fs.3.bin",
+          "build/dxbc/forward_vt_buffer.fs.4.bin",
+          "build/dxbc/forward_vt_buffer.fs.5.bin",
+          "build/dxbc/forward_vt_buffer.fs.6.bin",
+          "build/dxbc/forward_vt_buffer.fs.7.bin",
+          "build/dxbc/forward_vt_buffer.fs.8.bin",
+          "build/dxbc/forward_vt_buffer.fs.9.bin",
+          "build/dxbc/forward_vt_buffer.fs.10.bin",
+          "build/dxbc/forward_vt_buffer.fs.11.bin",
+          "build/dxbc/forward_vt_buffer.fs.12.bin",
+          "build/dxbc/forward_vt_buffer.fs.13.bin",
+          "build/dxbc/forward_vt_buffer.fs.14.bin",
+          "build/dxbc/forward_vt_buffer.fs.15.bin"
+        ]
+      },
+      "virtualTextureFeedback": {
+        "vertex": "build/dxbc/vt_feedback.vs.bin",
+        "fragment": "build/dxbc/vt_feedback.fs.bin"
+      },
       "bakedGI": {
         "vertex": "build/dxbc/forward.vs.bin",
         "fragments": [
@@ -164,7 +207,9 @@
         "vertex": "build/dxbc/tonemap.vs.bin",
         "fragments": [
           "build/dxbc/final.fs.bin",
-          "build/dxbc/final.fs.fxaa.bin"
+          "build/dxbc/final.fs.fxaa.bin",
+          "build/dxbc/final.fs.hdr10.bin",
+          "build/dxbc/final.fs.fxaa_hdr10.bin"
         ]
       },
       "vfxSpike": {
@@ -1118,6 +1163,49 @@
           "build/spirv/forward_advanced_ds_buffer.fs.bin"
         ]
       },
+      "forwardVirtualTexture": {
+        "vertex": "build/spirv/forward.vs.bin",
+        "fragments": [
+          "build/spirv/forward_vt.fs.0.bin",
+          "build/spirv/forward_vt.fs.1.bin",
+          "build/spirv/forward_vt.fs.2.bin",
+          "build/spirv/forward_vt.fs.3.bin",
+          "build/spirv/forward_vt.fs.4.bin",
+          "build/spirv/forward_vt.fs.5.bin",
+          "build/spirv/forward_vt.fs.6.bin",
+          "build/spirv/forward_vt.fs.7.bin",
+          "build/spirv/forward_vt.fs.8.bin",
+          "build/spirv/forward_vt.fs.9.bin",
+          "build/spirv/forward_vt.fs.10.bin",
+          "build/spirv/forward_vt.fs.11.bin",
+          "build/spirv/forward_vt.fs.12.bin",
+          "build/spirv/forward_vt.fs.13.bin",
+          "build/spirv/forward_vt.fs.14.bin",
+          "build/spirv/forward_vt.fs.15.bin"
+        ],
+        "bufferFragments": [
+          "build/spirv/forward_vt_buffer.fs.0.bin",
+          "build/spirv/forward_vt_buffer.fs.1.bin",
+          "build/spirv/forward_vt_buffer.fs.2.bin",
+          "build/spirv/forward_vt_buffer.fs.3.bin",
+          "build/spirv/forward_vt_buffer.fs.4.bin",
+          "build/spirv/forward_vt_buffer.fs.5.bin",
+          "build/spirv/forward_vt_buffer.fs.6.bin",
+          "build/spirv/forward_vt_buffer.fs.7.bin",
+          "build/spirv/forward_vt_buffer.fs.8.bin",
+          "build/spirv/forward_vt_buffer.fs.9.bin",
+          "build/spirv/forward_vt_buffer.fs.10.bin",
+          "build/spirv/forward_vt_buffer.fs.11.bin",
+          "build/spirv/forward_vt_buffer.fs.12.bin",
+          "build/spirv/forward_vt_buffer.fs.13.bin",
+          "build/spirv/forward_vt_buffer.fs.14.bin",
+          "build/spirv/forward_vt_buffer.fs.15.bin"
+        ]
+      },
+      "virtualTextureFeedback": {
+        "vertex": "build/spirv/vt_feedback.vs.bin",
+        "fragment": "build/spirv/vt_feedback.fs.bin"
+      },
       "bakedGI": {
         "vertex": "build/spirv/forward.vs.bin",
         "fragments": [
@@ -1155,7 +1243,9 @@
         "vertex": "build/spirv/tonemap.vs.bin",
         "fragments": [
           "build/spirv/final.fs.bin",
-          "build/spirv/final.fs.fxaa.bin"
+          "build/spirv/final.fs.fxaa.bin",
+          "build/spirv/final.fs.hdr10.bin",
+          "build/spirv/final.fs.fxaa_hdr10.bin"
         ]
       },
       "vfxSpike": {
@@ -2643,6 +2733,554 @@
       "varyingDef": null,
       "d3dSkipOptimization": true,
       "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.0.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.0.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.1.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.1.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.2.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.2.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.3.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.3.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.4.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.4.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.5.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.5.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.6.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.6.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.7.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.7.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.8.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.8.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.9.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.9.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.10.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.10.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.11.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.11.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.12.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.12.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.13.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.13.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.14.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.14.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt.fs.15.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/dxbc/forward_vt_buffer.fs.15.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": true,
+      "optimization": 0
+    },
+    {
+      "source": "shaders/passes/vt_feedback.vs.sc",
+      "output": "build/dxbc/vt_feedback.vs.bin",
+      "stage": "vertex",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/vt_feedback.fs.sc",
+      "output": "build/dxbc/vt_feedback.fs.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
     },
     {
       "source": "shaders/passes/forward_advanced.fs.sc",
@@ -7691,6 +8329,31 @@
       "optimization": 3
     },
     {
+      "source": "shaders/post/final.fs.sc",
+      "output": "build/dxbc/final.fs.hdr10.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HBG_HDR10=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/post/final.fs.sc",
+      "output": "build/dxbc/final.fs.fxaa_hdr10.bin",
+      "stage": "fragment",
+      "backend": "dxbc",
+      "defines": [
+        "HBG_FXAA=1",
+        "HBG_HDR10=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
       "source": "shaders/post/uber_post.fs.sc",
       "output": "build/dxbc/uber_post.fs.bin",
       "stage": "fragment",
@@ -9275,6 +9938,554 @@
         "HBG_CONTACT_SHADOW_TEXTURE=1",
         "HBG_LIGHT_LIST_BUFFER=1"
       ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.0.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.0.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.1.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.1.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.2.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.2.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.3.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.3.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.4.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.4.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.5.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.5.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.6.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.6.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.7.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.7.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.8.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.8.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.9.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.9.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.10.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.10.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.11.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.11.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.12.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.12.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.13.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.13.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.14.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.14.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt.fs.15.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/forward.fs.sc",
+      "output": "build/spirv/forward_vt_buffer.fs.15.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HAS_NORMAL_MAP=1",
+        "HAS_MASK_MAP=1",
+        "ALPHA_CLIP=1",
+        "DOUBLE_SIDED=1",
+        "HBG_VIRTUAL_TEXTURE=1",
+        "HBG_SHADOW_POINT_SAMPLER=1",
+        "HBG_CONTACT_SHADOW_TEXTURE=1",
+        "HBG_LIGHT_LIST_BUFFER=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/vt_feedback.vs.sc",
+      "output": "build/spirv/vt_feedback.vs.bin",
+      "stage": "vertex",
+      "backend": "spirv",
+      "defines": [],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/passes/vt_feedback.fs.sc",
+      "output": "build/spirv/vt_feedback.fs.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [],
       "varyingDef": null,
       "d3dSkipOptimization": false,
       "optimization": 3
@@ -14320,6 +15531,31 @@
       "backend": "spirv",
       "defines": [
         "HBG_FXAA=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/post/final.fs.sc",
+      "output": "build/spirv/final.fs.hdr10.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HBG_HDR10=1"
+      ],
+      "varyingDef": null,
+      "d3dSkipOptimization": false,
+      "optimization": 3
+    },
+    {
+      "source": "shaders/post/final.fs.sc",
+      "output": "build/spirv/final.fs.fxaa_hdr10.bin",
+      "stage": "fragment",
+      "backend": "spirv",
+      "defines": [
+        "HBG_FXAA=1",
+        "HBG_HDR10=1"
       ],
       "varyingDef": null,
       "d3dSkipOptimization": false,

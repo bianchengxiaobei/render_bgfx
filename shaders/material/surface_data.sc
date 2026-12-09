@@ -5,12 +5,23 @@
 #include "common/packing.sc"
 #include "common/brdf.sc"
 #include "material/surface_data_types.sc"
+#ifdef HBG_VIRTUAL_TEXTURE
+#include "material/virtual_texture.sc"
+#endif
 
+#ifdef HBG_VIRTUAL_TEXTURE
+SAMPLER2DARRAY(s_baseColorMap, 0);
+SAMPLER2D(s_metallicRoughnessMap, 1);
+SAMPLER2DARRAY(s_normalMap, 2);
+SAMPLER2D(s_occlusionMap, 3);
+SAMPLER2DARRAY(s_vtPageTable, 4);
+#else
 SAMPLER2D(s_baseColorMap, 0);
 SAMPLER2D(s_metallicRoughnessMap, 1);
 SAMPLER2D(s_normalMap, 2);
 SAMPLER2D(s_occlusionMap, 3);
 SAMPLER2D(s_emissiveMap, 4);
+#endif
 
 SurfaceData hbgMakeSurfaceData(vec3 worldPos, vec3 geometricNormalWS, vec3 tangentWS, vec3 bitangentWS,
                                vec2 uv, float viewSign)
@@ -18,7 +29,13 @@ SurfaceData hbgMakeSurfaceData(vec3 worldPos, vec3 geometricNormalWS, vec3 tange
     SurfaceData surfaceData;
     surfaceData.lightLayerMask = 65535.0;
 
+#ifdef HBG_VIRTUAL_TEXTURE
+    float vtColorValid;
+    vec4 baseColor = hbgVtSample(s_vtPageTable, s_baseColorMap, uv, u_virtualtexture_flags.x,
+                                vtColorValid) * u_material_baseColorFactor;
+#else
     vec4 baseColor = texture2D(s_baseColorMap, uv) * u_material_baseColorFactor;
+#endif
     surfaceData.baseColor = baseColor.rgb;
     surfaceData.alpha = baseColor.a;
 
@@ -44,8 +61,19 @@ SurfaceData hbgMakeSurfaceData(vec3 worldPos, vec3 geometricNormalWS, vec3 tange
 
     vec3 normalWS = geometricNormalWS;
 #ifdef HAS_NORMAL_MAP
+#ifdef HBG_VIRTUAL_TEXTURE
+    vec2 normalXY = vec2(0.5, 0.5);
+    if (u_virtualtexture_layer.y > 1.5)
+    {
+        float vtNormalValid;
+        normalXY = hbgVtSample(s_vtPageTable, s_normalMap, uv, u_virtualtexture_flags.y,
+                               vtNormalValid).xy;
+    }
+    vec3 normalTS = hbgUnpackNormal(normalXY, u_material_metallicRoughness.z);
+#else
     vec3 normalTS = hbgUnpackNormal(texture2D(s_normalMap, uv).xy,
                                     u_material_metallicRoughness.z);
+#endif
     vec3 tangent = tangentWS;
     vec3 bitangent = bitangentWS;
     if (dot(tangent, tangent) < 1.0e-8 || dot(bitangent, bitangent) < 1.0e-8)
@@ -80,8 +108,12 @@ SurfaceData hbgMakeSurfaceData(vec3 worldPos, vec3 geometricNormalWS, vec3 tange
     surfaceData.normalWS = normalWS;
     surfaceData.geometricNormalWS = normalize(geometricNormalWS);
 
+#ifdef HBG_VIRTUAL_TEXTURE
+    surfaceData.emissive = vec3(0.0, 0.0, 0.0);
+#else
     vec3 emissive = texture2D(s_emissiveMap, uv).rgb * u_material_emissiveFactor.rgb;
     surfaceData.emissive = max(emissive, vec3(0.0, 0.0, 0.0));
+#endif
     surfaceData.contactShadowMask = 0.0;
     surfaceData.contactShadowFade = 0.0;
 #ifdef HBG_ADVANCED_MATERIAL

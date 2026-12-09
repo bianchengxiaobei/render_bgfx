@@ -37,6 +37,7 @@ enum class TextureFormat : uint8_t {
 
 bgfx::TextureFormat::Enum toBgfx(TextureFormat format);
 bool isDepthFormat(TextureFormat format);
+bool isCompressedFormat(TextureFormat format);
 const char* textureFormatName(TextureFormat format);
 
 struct TextureTag {};

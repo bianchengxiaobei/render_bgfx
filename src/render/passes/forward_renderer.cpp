@@ -24,6 +24,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 #ifndef HBG_SHADER_ROOT
@@ -668,7 +669,8 @@ Camera fallbackCamera(const RenderScene& scene, float aspect) {
 } // namespace
 
 bool ForwardRenderer::shadowsActive() const {
-    return m_shadowsEnabled && m_frameSettings.isEnabled(FrameSettingsField::ShadowMaps);
+    return m_shadowsEnabled && m_frameSettings.isEnabled(FrameSettingsField::ShadowMaps) &&
+           m_shadowManager.atlasReady();
 }
 
 bool ForwardRenderer::contactShadowsActive() const {
@@ -1309,6 +1311,38 @@ void ForwardRenderer::setRenderScale(float scale) {
     releaseVolumetricFogHistory();
 }
 
+void ForwardRenderer::resetHistory() {
+    m_viewState.resetHistory();
+    m_postProcessChain.resetHistory();
+    m_preserveHistoryOnScaleChange = false;
+    releaseSsaoHistory();
+    releaseSsrHistory();
+    releaseSsgiHistory();
+    releaseVolumetricFogHistory();
+}
+
+void ForwardRenderer::setHdrOutput(bool enabled, float paperWhiteNits, float maxLuminanceNits,
+                                   gfx::TextureHandle overlay) {
+    const bool sanitizedEnabled = enabled;
+    const float sanitizedPaperWhite =
+        std::isfinite(paperWhiteNits) && paperWhiteNits > 0.0f ? paperWhiteNits : 203.0f;
+    const float sanitizedMax =
+        std::isfinite(maxLuminanceNits) && maxLuminanceNits >= sanitizedPaperWhite
+            ? maxLuminanceNits
+            : std::max(sanitizedPaperWhite, 1000.0f);
+    if (m_hdrOutputEnabled == sanitizedEnabled && m_hdrPaperWhiteNits == sanitizedPaperWhite &&
+        m_hdrMaxLuminanceNits == sanitizedMax && m_hdrOverlay == overlay) {
+        return;
+    }
+    if (m_hdrOutputEnabled != sanitizedEnabled) {
+        m_postProcessChain.resetHistory();
+    }
+    m_hdrOutputEnabled = sanitizedEnabled;
+    m_hdrPaperWhiteNits = sanitizedPaperWhite;
+    m_hdrMaxLuminanceNits = sanitizedMax;
+    m_hdrOverlay = overlay;
+}
+
 bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, uint16_t width, uint16_t height) {
     m_resources = &resources;
     m_width = width;
@@ -1327,6 +1361,7 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, 
     }
     m_materialSamplers = m_materialSystem.samplers();
     m_lightmapSampler = resources.createUniform({"s_lightmapSH", gfx::UniformType::Sampler, 1});
+    m_vtPageTableSampler = resources.createUniform({"s_vtPageTable", gfx::UniformType::Sampler, 1});
 
     std::string lightmapError;
     if (!m_lightmapSet.load(resources, scene, &lightmapError)) {
@@ -1348,14 +1383,15 @@ bool ForwardRenderer::init(gfx::ResourceManager& resources, RenderScene& scene, 
         !m_ssaoBinder.init(resources) || !m_ssrBinder.init(resources) || !m_ssgiBinder.init(resources) ||
         !m_decalBinder.init(resources) || !m_materialBinder.init(resources) || !m_objectBinder.init(resources) ||
         !m_prepassBinder.init(resources) || !m_environmentBinder.init(resources) || !m_probeBinder.init(resources) ||
-        !m_debugBinder.init(resources) || !m_fogBinder.init(resources) || !m_contactBinder.init(resources)) {
+        !m_debugBinder.init(resources) || !m_fogBinder.init(resources) || !m_contactBinder.init(resources) ||
+        !m_virtualTextureBinder.init(resources)) {
         HBG_LOGE("forward renderer: uniform block initialization failed");
         return false;
     }
     sanitizeShadowSettings(m_shadowSettings);
     if (!m_shadowManager.init(resources, m_shadowSettings)) {
-        HBG_LOGE("forward renderer: shadow manager initialization failed");
-        return false;
+        HBG_LOGW("forward renderer: shadow atlas initialization failed; shadows disabled");
+        m_shadowsEnabled = false;
     }
 
     gfx::TextureDesc lightDataDesc;
@@ -1754,6 +1790,16 @@ void ForwardRenderer::resize(uint16_t width, uint16_t height) {
     m_width = width;
     m_height = height;
     m_postProcessChain.resize(width, height);
+}
+
+void ForwardRenderer::setViewIdBase(const bgfx::ViewId viewBase,
+                                    const bgfx::ViewId backbufferView) {
+    if (m_viewIdBase == viewBase && m_backbufferViewId == backbufferView) {
+        return;
+    }
+    m_viewIdBase = viewBase;
+    m_backbufferViewId = backbufferView;
+    m_viewIdBaseApplied = false;
 }
 
 void ForwardRenderer::updateCameraFrameSettings(const Camera& camera) {
@@ -9755,6 +9801,7 @@ void ForwardRenderer::recordForwardFrame(RenderGraph& graph, FramePassResources&
                    resources.clusterLightList, resources.lightFptlBuffer, resources.lightClusterBuffer,
                    resources.directionalShadow, resources.punctualShadow, resources.areaShadow, resources.shadowContext,
                    resources.contactShadow, scene, false);
+    addStandardVirtualTextureFeedbackPass(graph, scene);
     addPlanarLightPasses(graph, resources, scene);
     addSpritePass(graph, resources, scene);
     addPlanarVolumePasses(graph, resources, scene);
@@ -9834,6 +9881,7 @@ void ForwardRenderer::recordDeferredFrame(RenderGraph& graph, FramePassResources
                    resources.clusterLightList, resources.lightFptlBuffer, resources.lightClusterBuffer,
                    resources.directionalShadow, resources.punctualShadow, resources.areaShadow, resources.shadowContext,
                    resources.contactShadow, scene, false, true);
+    addStandardVirtualTextureFeedbackPass(graph, scene);
     addPlanarLightPasses(graph, resources, scene);
     addSpritePass(graph, resources, scene);
     addPlanarVolumePasses(graph, resources, scene);
@@ -10211,6 +10259,264 @@ void ForwardRenderer::pollVirtualTextureFeedbackReadback() {
         HBG_LOGI("virtual texture feedback: {} page requests from {}x{} readback", requests, m_vtFeedbackWidth,
                  m_vtFeedbackHeight);
         m_vtFeedbackLogged = true;
+    }
+}
+
+bool ForwardRenderer::ensureStandardVirtualTextureFeedback(uint16_t renderWidth, uint16_t renderHeight) {
+    if (m_resources == nullptr || renderWidth == 0 || renderHeight == 0 ||
+        m_virtualTextureCache.stats().textures == 0) {
+        releaseStandardVirtualTextureFeedback();
+        return false;
+    }
+    const uint16_t width = static_cast<uint16_t>(std::max(1u, renderWidth / 4u));
+    const uint16_t height = static_cast<uint16_t>(std::max(1u, renderHeight / 4u));
+    if (m_stdVtFeedbackWidth == width && m_stdVtFeedbackHeight == height &&
+        m_stdVtFeedbackFrameBuffer.valid() && m_stdVtFeedbackReadback.valid()) {
+        return true;
+    }
+    if (m_stdVtFeedbackReadbackPending) {
+        return false;
+    }
+    releaseStandardVirtualTextureFeedback();
+
+    gfx::TextureDesc colorDesc;
+    colorDesc.width = width;
+    colorDesc.height = height;
+    colorDesc.format = gfx::TextureFormat::RGBA8;
+    colorDesc.renderTarget = true;
+    colorDesc.flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
+    colorDesc.name = "virtualTexture.standardFeedback";
+    m_stdVtFeedbackColor = m_resources->createTexture(colorDesc);
+    gfx::TextureDesc depthDesc;
+    depthDesc.width = width;
+    depthDesc.height = height;
+    depthDesc.format = gfx::TextureFormat::D32F;
+    depthDesc.depthStencil = true;
+    depthDesc.flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
+    depthDesc.name = "virtualTexture.standardFeedbackDepth";
+    m_stdVtFeedbackDepth = m_resources->createTexture(depthDesc);
+    if (!m_stdVtFeedbackColor.valid() || !m_stdVtFeedbackDepth.valid()) {
+        releaseStandardVirtualTextureFeedback();
+        HBG_LOGW("standard virtual texture feedback: failed to create the {}x{} target", width, height);
+        return false;
+    }
+    gfx::FrameBufferKey key;
+    key.attachments = {m_stdVtFeedbackColor, m_stdVtFeedbackDepth};
+    m_stdVtFeedbackFrameBuffer =
+        m_resources->createFrameBuffer(key, "virtualTexture.standardFeedbackFramebuffer");
+    if (!m_stdVtFeedbackFrameBuffer.valid()) {
+        releaseStandardVirtualTextureFeedback();
+        HBG_LOGW("standard virtual texture feedback: failed to create the framebuffer");
+        return false;
+    }
+
+    gfx::TextureDesc readbackDesc;
+    readbackDesc.width = width;
+    readbackDesc.height = height;
+    readbackDesc.format = gfx::TextureFormat::RGBA8;
+    readbackDesc.flags =
+        BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK | BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
+    readbackDesc.name = "virtualTexture.standardFeedbackReadback";
+    m_stdVtFeedbackReadback = m_resources->createTexture(readbackDesc);
+    if (!m_stdVtFeedbackReadback.valid()) {
+        releaseStandardVirtualTextureFeedback();
+        HBG_LOGW("standard virtual texture feedback: failed to create the readback target");
+        return false;
+    }
+    m_stdVtFeedbackReadbackData.assign(static_cast<std::size_t>(width) * height * 4u, 0u);
+    m_stdVtFeedbackWidth = width;
+    m_stdVtFeedbackHeight = height;
+    m_stdVtFeedbackLogged = false;
+    HBG_LOGI("standard virtual texture: feedback target {}x{}", width, height);
+    return true;
+}
+
+void ForwardRenderer::releaseStandardVirtualTextureFeedback() {
+    if (m_stdVtFeedbackReadbackPending) {
+        static std::vector<uint8_t>* abandonedFeedbackReadback = nullptr;
+        if (abandonedFeedbackReadback == nullptr) {
+            abandonedFeedbackReadback = new std::vector<uint8_t>();
+        }
+        *abandonedFeedbackReadback = std::move(m_stdVtFeedbackReadbackData);
+        m_stdVtFeedbackColor = {};
+        m_stdVtFeedbackReadback = {};
+        m_stdVtFeedbackWidth = 0;
+        m_stdVtFeedbackHeight = 0;
+        m_stdVtFeedbackReadbackPending = false;
+        return;
+    }
+    if (m_resources != nullptr) {
+        if (m_stdVtFeedbackColor.valid()) {
+            m_resources->destroyTexture(m_stdVtFeedbackColor);
+        }
+        if (m_stdVtFeedbackReadback.valid()) {
+            m_resources->destroyTexture(m_stdVtFeedbackReadback);
+        }
+    }
+    m_stdVtFeedbackColor = {};
+    m_stdVtFeedbackReadback = {};
+    m_stdVtFeedbackReadbackData.clear();
+    m_stdVtFeedbackWidth = 0;
+    m_stdVtFeedbackHeight = 0;
+    m_stdVtFeedbackReadbackPending = false;
+}
+
+void ForwardRenderer::renderStandardVirtualTextureFeedback(gfx::Encoder& encoder, bgfx::ViewId view,
+                                                           gfx::FrameBufferHandle frameBuffer,
+                                                           const RenderScene& scene) {
+    const gfx::ProgramHandle program =
+        m_shaderLibrary.program(shader::ProgramKey{shader::PassId::VirtualTextureFeedback, 0, 0});
+    if (!program.valid()) {
+        return;
+    }
+    const uint16_t renderWidth = m_viewState.renderWidth();
+    const float lodBias = -std::log2(static_cast<float>(renderWidth) /
+                                     static_cast<float>(m_stdVtFeedbackWidth));
+    encoder.setViewRect(view, 0, 0, m_stdVtFeedbackWidth, m_stdVtFeedbackHeight);
+    encoder.setViewFrameBuffer(view, frameBuffer);
+    encoder.setViewTransform(view, m_viewState.constants().view.data(), m_viewState.constants().proj.data());
+    encoder.setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000, 1.0f, 0);
+    encoder.setViewMode(view, bgfx::ViewMode::Sequential);
+
+    const std::vector<GpuMesh>& meshes = m_materialSystem.meshes();
+    const std::vector<GpuMaterial>& materials = m_materialSystem.materials();
+    for (const DrawItem& item : m_opaqueDrawList.items()) {
+        if (item.meshIndex >= meshes.size() || item.materialIndex >= materials.size() ||
+            item.materialIndex >= scene.materials.size() || item.indexCount == 0) {
+            continue;
+        }
+        const asset::Material& material = scene.materials[item.materialIndex];
+        if (material.virtualTexture < 0) {
+            continue;
+        }
+        const GpuMesh& mesh = meshes[item.meshIndex];
+        if (!mesh.vertexBuffer.valid() || !mesh.indexBuffer.valid()) {
+            continue;
+        }
+        const VirtualTextureCache::GpuTexture* texture =
+            m_virtualTextureCache.get(material.virtualTexture);
+        if (texture == nullptr || !texture->valid()) {
+            continue;
+        }
+        gfx::generated::VirtualTextureUniforms uniforms;
+        uniforms.params = Vec4(static_cast<float>(texture->width), static_cast<float>(texture->height),
+                               static_cast<float>(texture->tableWidth),
+                               static_cast<float>(texture->tableHeight));
+        uniforms.layer = Vec4(static_cast<float>(texture->tableMips), 0.0f, lodBias,
+                              static_cast<float>(texture->pageSize));
+        uniforms.flags = Vec4(0.0f, 0.0f, static_cast<float>(texture->apron),
+                              static_cast<float>(material.virtualTexture + 1));
+        uniforms.cache = Vec4(static_cast<float>(texture->physicalWidth),
+                              static_cast<float>(texture->physicalHeight),
+                              static_cast<float>(texture->physicalSlots), 0.0f);
+        m_virtualTextureBinder.upload(uniforms);
+        encoder.setState(forwardState(material, false, false));
+        encoder.setTransform(item.world.data());
+        encoder.setVertexBuffer(0, mesh.vertexBuffer);
+        encoder.setIndexBuffer(mesh.indexBuffer, item.indexOffset, item.indexCount);
+        encoder.submit(view, program);
+    }
+}
+
+void ForwardRenderer::addStandardVirtualTextureFeedbackPass(RenderGraph& graph, const RenderScene& scene) {
+    if (!ensureStandardVirtualTextureFeedback(m_viewState.renderWidth(), m_viewState.renderHeight())) {
+        return;
+    }
+    RenderGraphTextureHandle color =
+        graph.importTexture(m_stdVtFeedbackColor, "VT Standard Feedback");
+    if (!color.valid()) {
+        return;
+    }
+    RenderGraphBuilder pass = graph.addRasterPass("VT Standard Feedback");
+    pass.setColorAttachment(color);
+    pass.setViewSize(m_stdVtFeedbackWidth, m_stdVtFeedbackHeight);
+    pass.allowCulling(false);
+    pass.setRenderFunc([this, &scene](RenderGraphContext& context) {
+        renderStandardVirtualTextureFeedback(context.encoder(), context.viewId(), context.frameBuffer(), scene);
+    });
+}
+
+void ForwardRenderer::submitStandardVirtualTextureFeedbackReadback() {
+    if (m_resources == nullptr || !m_stdVtFeedbackColor.valid() || !m_stdVtFeedbackReadback.valid() ||
+        m_stdVtFeedbackReadbackPending || m_stdVtFeedbackWidth == 0 || m_stdVtFeedbackHeight == 0) {
+        return;
+    }
+    if (m_frameIndex < m_stdVtFeedbackLastSubmitFrame + 1u) {
+        return;
+    }
+    if (m_frameIndex == 0) {
+        return;
+    }
+    bgfx::TextureRegion destination;
+    destination.init(m_resources->native(m_stdVtFeedbackReadback), 0, 0, m_stdVtFeedbackWidth,
+                     m_stdVtFeedbackHeight);
+    bgfx::TextureRegion source;
+    source.init(m_resources->native(m_stdVtFeedbackColor), 0, 0, m_stdVtFeedbackWidth,
+                m_stdVtFeedbackHeight);
+    bgfx::setViewRect(kVtFeedbackBlitView, 0, 0, m_stdVtFeedbackWidth, m_stdVtFeedbackHeight);
+    bgfx::blit(kVtFeedbackBlitView, destination, source);
+    bgfx::touch(kVtFeedbackBlitView);
+
+    std::fill(m_stdVtFeedbackReadbackData.begin(), m_stdVtFeedbackReadbackData.end(),
+              static_cast<uint8_t>(0xcdu));
+    const uint32_t expectedFrame =
+        bgfx::read({.handle = m_resources->native(m_stdVtFeedbackReadback),
+                    .width = m_stdVtFeedbackWidth,
+                    .height = m_stdVtFeedbackHeight},
+                   m_stdVtFeedbackReadbackData.data());
+    if (expectedFrame == 0) {
+        HBG_LOGW("standard virtual texture feedback: readback request failed");
+        return;
+    }
+    m_stdVtFeedbackSubmitFrame = m_frameIndex;
+    m_stdVtFeedbackLastSubmitFrame = m_frameIndex;
+    m_stdVtFeedbackReadbackPending = true;
+}
+
+void ForwardRenderer::pollStandardVirtualTextureFeedbackReadback() {
+    if (!m_stdVtFeedbackReadbackPending || m_stdVtFeedbackReadbackData.empty()) {
+        return;
+    }
+    if (m_frameIndex < m_stdVtFeedbackSubmitFrame + kVtFeedbackReadbackDelay) {
+        return;
+    }
+    if (std::all_of(m_stdVtFeedbackReadbackData.begin(), m_stdVtFeedbackReadbackData.end(),
+                    [](uint8_t value) { return value == 0xcdu; })) {
+        if (m_frameIndex > m_stdVtFeedbackSubmitFrame + 30u) {
+            HBG_LOGW("standard virtual texture feedback: readback did not complete");
+            m_stdVtFeedbackReadbackPending = false;
+        }
+        return;
+    }
+    m_vtFeedbackPages.clear();
+    std::unordered_set<std::uint64_t> seen;
+    for (std::size_t offset = 0; offset + 3 < m_stdVtFeedbackReadbackData.size(); offset += 4) {
+        const std::uint32_t x = m_stdVtFeedbackReadbackData[offset + 0];
+        const std::uint32_t y = m_stdVtFeedbackReadbackData[offset + 1];
+        const std::uint32_t mip = m_stdVtFeedbackReadbackData[offset + 2];
+        const std::uint32_t textureIndex = m_stdVtFeedbackReadbackData[offset + 3];
+        if (textureIndex == 0) {
+            continue;
+        }
+        const std::uint64_t key = (static_cast<std::uint64_t>(textureIndex - 1u) << 40u) |
+                                  (static_cast<std::uint64_t>(mip) << 32u) |
+                                  (static_cast<std::uint64_t>(y) << 16u) | x;
+        if (!seen.insert(key).second) {
+            continue;
+        }
+        VirtualTextureFeedbackPage page;
+        page.textureIndex = textureIndex - 1u;
+        page.mip = mip;
+        page.x = x;
+        page.y = y;
+        m_vtFeedbackPages.push_back(page);
+    }
+    m_stdVtFeedbackReadbackPending = false;
+    if (!m_stdVtFeedbackLogged || !m_vtFeedbackPages.empty()) {
+        HBG_LOGI("standard virtual texture feedback: {} page requests from {}x{} readback",
+                 static_cast<uint32_t>(m_vtFeedbackPages.size()), m_stdVtFeedbackWidth,
+                 m_stdVtFeedbackHeight);
+        m_stdVtFeedbackLogged = true;
     }
 }
 
@@ -11648,12 +11954,20 @@ void ForwardRenderer::addPresentationPass(RenderGraph& graph, const FramePassRes
         pass.readTexture(presentationColor);
     }
     pass.readBuffer(resources.fullscreen);
-    pass.writeBackbuffer();
+    RenderGraphTextureHandle target;
+    if (m_backbufferTarget.valid()) {
+        target = graph.importTexture(m_backbufferTarget, "Presentation Target");
+        pass.setColorAttachment(target);
+    } else {
+        pass.writeBackbuffer();
+    }
+    pass.allowCulling(false);
     pass.setRenderFunc([this, resources, normalSource, presentationColor, colorGradingLut, exposureValue,
                         exposureHistogram, bloomColor, taaHistory, dofCoc, ssaoSource, ssrSource, ssgiSource,
                         debugMode](RenderGraphContext& context) {
         renderPresentation(
-            context.encoder(), context.viewId(), context.texture(presentationColor), context.texture(resources.depth),
+            context.encoder(), context.viewId(), context.frameBuffer(),
+            context.texture(presentationColor), context.texture(resources.depth),
             context.texture(resources.lightData), context.texture(resources.lightList), context.texture(normalSource),
             context.texture(resources.motionVector), context.texture(resources.depthPyramid),
             context.texture(resources.directionalShadow), context.texture(resources.punctualShadow),
@@ -13269,6 +13583,33 @@ bool ForwardRenderer::drawGpuDrivenTransparentItem(gfx::Encoder& encoder, bgfx::
     return true;
 }
 
+void ForwardRenderer::bindStandardVirtualTexture(gfx::Encoder& encoder, int textureIndex) {
+    const VirtualTextureCache::GpuTexture* texture = m_virtualTextureCache.get(textureIndex);
+    if (texture == nullptr || !texture->valid()) {
+        return;
+    }
+    gfx::generated::VirtualTextureUniforms uniforms;
+    uniforms.params = Vec4(static_cast<float>(texture->width), static_cast<float>(texture->height),
+                           static_cast<float>(texture->tableWidth), static_cast<float>(texture->tableHeight));
+    uniforms.layer = Vec4(static_cast<float>(texture->tableMips),
+                          static_cast<float>(texture->physical.size()), 0.0f,
+                          static_cast<float>(texture->pageSize));
+    uniforms.flags = Vec4(0.0f, texture->physical.size() > 1 ? 1.0f : 0.0f,
+                          static_cast<float>(texture->apron),
+                          static_cast<float>(textureIndex + 1));
+    uniforms.cache = Vec4(static_cast<float>(texture->physicalWidth),
+                          static_cast<float>(texture->physicalHeight),
+                          static_cast<float>(texture->physicalSlots), 0.0f);
+    m_virtualTextureBinder.upload(uniforms);
+    encoder.setTexture(0, m_materialSamplers.baseColorMap, texture->physical[0],
+                       BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
+    encoder.setTexture(2, m_materialSamplers.normalMap,
+                       texture->physical.size() > 1 ? texture->physical[1] : texture->physical[0],
+                       BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
+    encoder.setTexture(4, m_vtPageTableSampler, texture->pageTable,
+                       BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT);
+}
+
 void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                                         const RenderScene& scene, bool transparent, bool forwardOnly,
                                         gfx::TextureHandle contactShadow, gfx::TextureHandle sceneDepth,
@@ -13361,9 +13702,13 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
             return;
         }
 
+        const bool virtualTexture = material.virtualTexture >= 0;
         const gfx::ProgramHandle program =
-            lightListProgram(m_advancedMaterialActive ? shader::PassId::ForwardAdvanced : shader::PassId::Forward,
-                             gpuMaterial.variantKey);
+            virtualTexture ? lightListProgram(shader::PassId::ForwardVirtualTexture,
+                                              gpuMaterial.variantKey)
+                           : lightListProgram(m_advancedMaterialActive ? shader::PassId::ForwardAdvanced
+                                                                       : shader::PassId::Forward,
+                                             gpuMaterial.variantKey);
         if (!program.valid()) {
             return;
         }
@@ -13396,11 +13741,17 @@ void ForwardRenderer::renderForwardPass(gfx::Encoder& encoder, bgfx::ViewId view
             encoder.setTexture(11, m_contactShadowSampler, refractionSource, BGFX_SAMPLER_UVW_CLAMP);
         }
         m_materialBinder.upload(gpuMaterial.uniforms);
-        encoder.setTexture(0, m_materialSamplers.baseColorMap, gpuMaterial.baseColorTexture);
-        encoder.setTexture(1, m_materialSamplers.metallicRoughnessMap, gpuMaterial.metallicRoughnessTexture);
-        encoder.setTexture(2, m_materialSamplers.normalMap, gpuMaterial.normalTexture);
-        encoder.setTexture(3, m_materialSamplers.occlusionMap, gpuMaterial.occlusionTexture);
-        encoder.setTexture(4, m_materialSamplers.emissiveMap, gpuMaterial.emissiveTexture);
+        if (virtualTexture) {
+            bindStandardVirtualTexture(encoder, material.virtualTexture);
+            encoder.setTexture(1, m_materialSamplers.metallicRoughnessMap, gpuMaterial.metallicRoughnessTexture);
+            encoder.setTexture(3, m_materialSamplers.occlusionMap, gpuMaterial.occlusionTexture);
+        } else {
+            encoder.setTexture(0, m_materialSamplers.baseColorMap, gpuMaterial.baseColorTexture);
+            encoder.setTexture(1, m_materialSamplers.metallicRoughnessMap, gpuMaterial.metallicRoughnessTexture);
+            encoder.setTexture(2, m_materialSamplers.normalMap, gpuMaterial.normalTexture);
+            encoder.setTexture(3, m_materialSamplers.occlusionMap, gpuMaterial.occlusionTexture);
+            encoder.setTexture(4, m_materialSamplers.emissiveMap, gpuMaterial.emissiveTexture);
+        }
         const gfx::TextureHandle areaDepth = m_shadowManager.areaRequestCount() > 0
                                                  ? m_shadowManager.activeAreaSamplingTexture()
                                                  : m_shadowManager.activePunctualTexture();
@@ -13802,7 +14153,8 @@ void ForwardRenderer::renderDebugGBufferPass(gfx::Encoder& encoder, bgfx::ViewId
 }
 
 void ForwardRenderer::renderPresentation(
-    gfx::Encoder& encoder, bgfx::ViewId view, gfx::TextureHandle color, gfx::TextureHandle depth,
+    gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
+    gfx::TextureHandle color, gfx::TextureHandle depth,
     gfx::TextureHandle lightData, gfx::TextureHandle lightList, gfx::TextureHandle normal,
     gfx::TextureHandle motionVector, gfx::TextureHandle depthPyramid, gfx::TextureHandle directionalShadow,
     gfx::TextureHandle punctualShadow, gfx::BufferHandle shadowContext, gfx::TextureHandle contactShadow,
@@ -14039,9 +14391,17 @@ void ForwardRenderer::renderPresentation(
         return;
     }
 
-    encoder.setViewRect(view, 0, 0, m_width, m_height);
-    encoder.setViewFrameBuffer(view, {});
-    encoder.setViewClear(view, BGFX_CLEAR_COLOR, 0x000000ff, 1.0f, 0);
+    const bool viewportConfigured = m_backbufferViewportWidth != 0;
+    const uint16_t presentationX = viewportConfigured ? m_backbufferViewportX : 0;
+    const uint16_t presentationY = viewportConfigured ? m_backbufferViewportY : 0;
+    const uint16_t presentationWidth = viewportConfigured ? m_backbufferViewportWidth : m_width;
+    const uint16_t presentationHeight = viewportConfigured ? m_backbufferViewportHeight : m_height;
+    encoder.setViewRect(view, presentationX, presentationY, presentationWidth, presentationHeight);
+    encoder.setViewFrameBuffer(view, frameBuffer);
+    encoder.setViewClear(view,
+                         viewportConfigured && !m_backbufferViewportClear ? BGFX_CLEAR_NONE
+                                                                         : BGFX_CLEAR_COLOR,
+                         0x000000ff, 1.0f, 0);
     encoder.touch(view);
     encoder.setState(gfx::state::kFullscreen);
     m_globalBinder.upload(m_globalUniforms);
@@ -14556,6 +14916,7 @@ void ForwardRenderer::renderFrame(RenderScene& scene, uint16_t width, uint16_t h
     pollClusterStatsReadback();
     pollFogVBufferReadback();
     pollVirtualTextureFeedbackReadback();
+    pollStandardVirtualTextureFeedbackReadback();
 
     syncTaaJitter();
     m_shadowDrawnItems = 0;
@@ -14591,7 +14952,14 @@ void ForwardRenderer::renderFrame(RenderScene& scene, uint16_t width, uint16_t h
         }
         m_graphMaterialSystem.poll(*m_resources, scene);
     }
-    m_materialSystem.updateDeformedMeshes(scene);
+        m_materialSystem.updateDeformedMeshes(scene);
+    if (m_resources != nullptr) {
+        std::string vtError;
+        if (!m_virtualTextureCache.sync(*m_resources, scene, &vtError) && !m_virtualTextureErrorLogged) {
+            HBG_LOGW("standard virtual texture cache sync failed: {}", vtError);
+            m_virtualTextureErrorLogged = true;
+        }
+    }
     if (gpuSkinningUsable) {
         m_gpuSkinningMeshes = static_cast<uint32_t>(m_materialSystem.gpuSkinMeshes().size());
         m_gpuSkinningActive = m_gpuSkinningMeshes != 0;
@@ -14708,6 +15076,10 @@ void ForwardRenderer::renderFrame(RenderScene& scene, uint16_t width, uint16_t h
                  renderHeight, m_gbufferTextures.size(), m_litVariantsActive ? "true" : "false");
     }
 
+    if (!m_viewIdBaseApplied) {
+        m_renderGraph.setViewIdBase(m_viewIdBase, m_backbufferViewId);
+        m_viewIdBaseApplied = true;
+    }
     m_renderGraph.beginFrame(renderWidth, renderHeight, m_frameIndex);
 
     gfx::TextureDesc colorDesc;
@@ -15674,6 +16046,10 @@ fogRequested && (debugMode == DebugDisplayMode::None || isVolumetricFogDebug(deb
         postProcessInputs.forceBloom = debugMode == DebugDisplayMode::Bloom;
         postProcessInputs.forceDof = debugMode == DebugDisplayMode::Dof;
         postProcessInputs.dofCocOnly = debugMode == DebugDisplayMode::Dof;
+        postProcessInputs.hdrOutput = m_hdrOutputEnabled;
+        postProcessInputs.paperWhiteNits = m_hdrPaperWhiteNits;
+        postProcessInputs.maxLuminanceNits = m_hdrMaxLuminanceNits;
+        postProcessInputs.hdrOverlay = m_hdrOverlay;
         postProcessOutput = m_postProcessChain.record(m_renderGraph, postProcessInputs);
         presentationColor = postProcessOutput.color;
         postProcessRecorded = true;
@@ -15704,8 +16080,15 @@ fogRequested && (debugMode == DebugDisplayMode::None || isVolumetricFogDebug(deb
     }
 
     addExternalDebugPass(m_renderGraph, resources, presentationColor);
-    if (debugMode == DebugDisplayMode::None && (postProcessOutput.usedUber || postProcessOutput.requiresFinalCopy)) {
-        if (!m_postProcessChain.addFinalPass(m_renderGraph, presentationColor, resources.fullscreen, width, height)) {
+    if (debugMode == DebugDisplayMode::None && (postProcessOutput.usedUber || postProcessOutput.requiresFinalCopy || m_hdrOutputEnabled)) {
+        const bool viewportConfigured = m_backbufferViewportWidth != 0;
+        const uint16_t viewportX = viewportConfigured ? m_backbufferViewportX : 0;
+        const uint16_t viewportY = viewportConfigured ? m_backbufferViewportY : 0;
+        const uint16_t viewportWidth = viewportConfigured ? m_backbufferViewportWidth : 0;
+        const uint16_t viewportHeight = viewportConfigured ? m_backbufferViewportHeight : 0;
+        if (!m_postProcessChain.addFinalPass(m_renderGraph, presentationColor, resources.fullscreen, width, height,
+                                             m_backbufferTarget, viewportX, viewportY, viewportWidth,
+                                             viewportHeight, m_backbufferViewportClear)) {
             HBG_LOGE("forward renderer: failed to add the Uber final pass");
         }
     } else {
@@ -15814,6 +16197,7 @@ fogRequested && (debugMode == DebugDisplayMode::None || isVolumetricFogDebug(deb
         submitClusterStatsReadback();
         submitFogVBufferReadback(scene);
         submitVirtualTextureFeedbackReadback(renderWidth, renderHeight);
+        submitStandardVirtualTextureFeedbackReadback();
         if (m_depthPyramidMaxComputeActive && m_hiZPyramidTextures[0].valid() && m_hiZPyramidTextures[1].valid()) {
             m_hiZPyramidIndex ^= 1u;
             m_hiZHistoryValid = true;
@@ -15858,6 +16242,8 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
         }
     }
     releaseVirtualTextureFeedback();
+    releaseStandardVirtualTextureFeedback();
+    m_virtualTextureCache.shutdown(resources);
     m_renderGraph.shutdown(resources);
     m_postProcessChain.shutdown(resources);
     releaseGBufferTextures();
@@ -15874,6 +16260,10 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     if (m_lightmapSampler.valid()) {
         resources.destroyUniform(m_lightmapSampler);
         m_lightmapSampler = {};
+    }
+    if (m_vtPageTableSampler.valid()) {
+        resources.destroyUniform(m_vtPageTableSampler);
+        m_vtPageTableSampler = {};
     }
     m_shaderLibrary.shutdown(resources);
     m_graphMaterialSystem.shutdown(resources);
@@ -16434,6 +16824,7 @@ void ForwardRenderer::shutdown(gfx::ResourceManager& resources) {
     m_debugBinder.shutdown(resources);
     m_fogBinder.shutdown(resources);
     m_contactBinder.shutdown(resources);
+    m_virtualTextureBinder.shutdown(resources);
     m_opaqueDrawList.clear();
     m_forwardOpaqueDrawList.clear();
     m_bakedGIDrawList.clear();

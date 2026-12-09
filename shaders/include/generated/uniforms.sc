@@ -177,4 +177,10 @@ uniform vec4 u_postprocess_motionBlurParams2;
 // Prepass
 uniform vec4 u_prepass_depthPyramidParams;
 
+// VirtualTexture
+uniform vec4 u_virtualtexture_params;
+uniform vec4 u_virtualtexture_layer;
+uniform vec4 u_virtualtexture_flags;
+uniform vec4 u_virtualtexture_cache;
+
 #endif // HBG_GENERATED_UNIFORMS_SC

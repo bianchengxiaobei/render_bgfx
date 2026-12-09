@@ -123,6 +123,10 @@ class RenderGraph {
 
     bool compile();
     bool execute(gfx::Encoder& encoder, gfx::ResourceManager& resources);
+    // Offsets the render graph view ids so several renderer instances can
+    // submit in the same bgfx frame. The backbuffer pass must use a unique id
+    // per instance when multiple instances write the backbuffer.
+    void setViewIdBase(bgfx::ViewId viewBase, bgfx::ViewId backbufferView);
 
     void shutdown(gfx::ResourceManager& resources);
 
@@ -248,6 +252,8 @@ class RenderGraph {
     std::vector<BufferResource> m_buffers;
     std::vector<Pass> m_passes;
     std::vector<bgfx::ViewId> m_passViewIds;
+    bgfx::ViewId m_viewIdBase = kRenderGraphViewBase;
+    bgfx::ViewId m_backbufferView = kRenderGraphBackbufferView;
     std::vector<PooledTexture> m_pooledTextures;
     std::vector<PooledFramebuffer> m_pooledFramebuffers;
     std::vector<PooledBuffer> m_pooledBuffers;

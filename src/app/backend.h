@@ -66,6 +66,7 @@ struct ShadowOverrides {
     std::optional<float> maxDistance;
     std::optional<uint32_t> cascadeCount;
     std::optional<uint32_t> atlasSize;
+    std::optional<render::ShadowAtlasFormat> atlasFormat;
     std::optional<uint32_t> maxRequests;
     std::optional<uint32_t> directionalResolution;
     std::optional<uint32_t> pointResolution;
@@ -150,6 +151,8 @@ struct AppOptions {
     bool verbose = false;
     bool bgfxDebug = false;
     bool gfxTest = false;
+    bool virtualTextureTest = false;
+    bool virtualTextureResidentTest = false;
     bool vfxSpike = false;
     bool sgSpike = false;
     bool sgPreview = false;

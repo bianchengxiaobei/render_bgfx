@@ -651,6 +651,9 @@ void applyShadowOverrides(const ShadowOverrides& overrides, render::ShadowSettin
     if (overrides.atlasSize) {
         settings.atlasSize = *overrides.atlasSize;
     }
+    if (overrides.atlasFormat) {
+        settings.atlasFormat = *overrides.atlasFormat;
+    }
     if (overrides.maxRequests) {
         settings.maxRequests = *overrides.maxRequests;
     }
@@ -772,6 +775,14 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
         }
         if (arg == "--gfx-test") {
             result.options.gfxTest = true;
+            continue;
+        }
+        if (arg == "--virtual-texture-test") {
+            result.options.virtualTextureTest = true;
+            continue;
+        }
+        if (arg == "--virtual-texture-resident-test") {
+            result.options.virtualTextureResidentTest = true;
             continue;
         }
         if (arg == "--vfx-spike") {
@@ -2038,6 +2049,17 @@ CommandLineResult parseCommandLine(int argc, const char* const* argv) {
             }
             continue;
         }
+        if (const auto value = optionValue(arg, "--shadow-atlas-format")) {
+            render::ShadowAtlasFormat format;
+            if (!render::parseShadowAtlasFormat(*value, format)) {
+                HBG_LOGE("invalid --shadow-atlas-format value '{}' (expected auto, d24s8, d32f or d16)",
+                         *value);
+                result.ok = false;
+            } else {
+                result.options.shadowOverrides.atlasFormat = format;
+            }
+            continue;
+        }
         if (const auto value = optionValue(arg, "--shadow-max-requests")) {
             int count = 0;
             if (!parseInt(*value, count) || count < 1 || count > static_cast<int>(render::kMaxShadowRequests)) {
@@ -2865,6 +2887,8 @@ const char* usage() {
            "  --verbose                                         Enable debug logging (including bgfx trace)\n"
            "  --bgfx-debug                                      Enable bgfx debug/validation layers\n"
            "  --gfx-test                                        Run the M0.2 resource/draw smoke test and exit\n"
+           "  --virtual-texture-test                            Run the RM-240 4K standard-material VT smoke and exit\n"
+           "  --virtual-texture-resident-test                   Run the RM-260 1K full-residency 0-diff VT smoke and exit\n"
            "  --vfx-spike                                       Run the VFX V0 GPU spike and exit\n  --sg-spike                                        Run the Shader Graph SG-0 spike and exit\n  --sg-preview                                      Run SG-0 and serve the MJPEG preview\n  --sg-asset=<path>                                 SG-0 .sgb asset (default: tests/shadergraph/assets/spike.sgb)\n  --sg-token=<value>                                SG-0 preview token (default: random)\n  --sg-port=<port>                                  SG preview/editor port (default: 8777)\n  --sg-editor=<path>                                Open the SG-4 local editor host and serve HTTP\n  --sg-root=<dir>                                   Editor sandbox root (default: current directory)\n  --sg-web-root=<dir>                               Optional static editor frontend root\n  --vfx-reference[=<asset.vfxb>]                     Run the 1024-particle VFX GPU/CPU reference check and exit\n  --vfx-event-reference[=<asset.vfxb>]               Run the GPU event/prefix-sum reference check and exit\n  --vfx-cpu-event-reference[=<asset.vfxb>]           Run the CPU event attribute/prefix reference check and exit\n  --vfx-reference-graph=<effect.vfx.json>           Graph used by --vfx-reference for the CPU reference\n  --vfx-editor=<effect.vfx.json>                    Open the V2 graph editor with a loaded scene\n  --vfx-editor-compile                              Compile the editor graph and exit (CI smoke)\n  --vfx-editor-preview                              Compile unsaved graph to a preview .vfxb and exit\n  --vfx-shaderc=<path>                              shaderc used by editor compile (env: HBG_SHADERC)\n  --vfx-bgfx-src=<path>                             bgfx source root for editor compile (env: HBG_BGFX_SOURCE_DIR)\n  --vfx-shader-pack=<path>                          optional shader include root for editor compile\n"
            "  --vfx / --vfx-test / --no-vfx                     Enable/disable VFX runtime for the scene\n"
            "  --vfx-instancing                                  Group compatible scene VFX instances onto one simulation and batch visible draws\n"
@@ -2906,6 +2930,7 @@ const char* usage() {
            "  --shadow-cascades=<1..4>                          Directional cascade count (default 4)\n"
            "  --shadow-cascade-fade=<0..1>                      Cascade distance fade border (default 0.1)\n"
            "  --shadow-atlas-size=<1024|2048|4096>              Shadow atlas size (default 2048)\n"
+           "  --shadow-atlas-format=<auto|d24s8|d32f|d16>        Shadow atlas depth format override\n"
            "  --shadow-max-requests=<1..128>                    Maximum shadow requests (default 64)\n"
            "  --shadow-directional-resolution=<256..4096>       Directional cascade resolution (default 1024)\n"
            "  --shadow-point-resolution=<256..4096>             Point face resolution (default 256)\n"

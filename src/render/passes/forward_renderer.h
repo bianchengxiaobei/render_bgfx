@@ -15,6 +15,7 @@
 #include "render/lighting/light_list_builder.h"
 #include "render/lightmap/lightmap.h"
 #include "render/material/material_system.h"
+#include "render/material/virtual_texture_cache.h"
 #include "render/passes/deferred_variant.h"
 #include "render/passes/forward_lighting.h"
 #include "render/pipeline/frame_settings.h"
@@ -277,6 +278,25 @@ class ForwardRenderer {
                              float intensity = 1.0f, float rotationDegrees = 0.0f);
     void resize(uint16_t width, uint16_t height);
     void shutdown(gfx::ResourceManager& resources);
+    // Offscreen presentation target. When valid the final image is written into
+    // this texture instead of the swap chain; the renderer still renders at the
+    // requested width/height, which must match the target size.
+    void setBackbufferTarget(gfx::TextureHandle target) { m_backbufferTarget = target; }
+    gfx::TextureHandle backbufferTarget() const { return m_backbufferTarget; }
+    // Sub-rectangle of the swap chain used when the backbuffer target is
+    // invalid (split-screen viewports). Zero size means the full backbuffer.
+    void setBackbufferViewport(uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+        m_backbufferViewportX = x;
+        m_backbufferViewportY = y;
+        m_backbufferViewportWidth = width;
+        m_backbufferViewportHeight = height;
+    }
+    void setBackbufferViewportClear(bool clear) { m_backbufferViewportClear = clear; }
+    bool backbufferViewportClear() const { return m_backbufferViewportClear; }
+    // Offsets the render graph view ids so several renderer instances can submit
+    // in the same bgfx frame. The backbuffer view id must be unique per instance
+    // when more than one renderer writes the swap chain in a frame.
+    void setViewIdBase(bgfx::ViewId viewBase, bgfx::ViewId backbufferView);
 
     void render(RenderScene& scene, uint16_t width, uint16_t height, float time);
     void setExternalVideoPassCallback(ExternalVideoPassCallback callback);
@@ -327,6 +347,16 @@ class ForwardRenderer {
     void setWireframe(bool enabled) { m_wireframe = enabled; }
     void setRenderScale(float scale);
     float renderScale() const { return m_renderScale; }
+    // Drops temporal/exposure history (camera cuts, upscaler switches and
+    // dynamic-resolution changes). The next frame starts from the current
+    // color buffer.
+    void resetHistory();
+    // HDR10 device output. The final pass encodes linear scene + the SDR
+    // UI/video overlay to BT.2020/PQ; pass an invalid overlay handle to use the
+    // transparent fallback. SDR rendering ignores these fields.
+    void setHdrOutput(bool enabled, float paperWhiteNits = 203.0f,
+                      float maxLuminanceNits = 1000.0f, gfx::TextureHandle overlay = {});
+    bool hdrOutputActive() const { return m_hdrOutputEnabled; }
     void setViewJitter(bool enabled) { m_jitterEnabled = enabled; }
     bool viewJitter() const { return m_jitterEnabled; }
     void setSettings(const PipelineSettings& pipelineSettings, const FrameSettings& frameSettings);
@@ -397,6 +427,16 @@ class ForwardRenderer {
     const shader::ShaderLibrary& shaderLibrary() const { return m_shaderLibrary; }
     MaterialSystem& materialSystem() { return m_materialSystem; }
     const MaterialSystem& materialSystem() const { return m_materialSystem; }
+
+    // Pages reported by the standard-material VT feedback pass (render/4
+    // RGBA8, two-frame delayed readback). textureIndex indexes
+    // RenderScene::virtualTextures.
+    const std::vector<VirtualTextureFeedbackPage>& virtualTextureFeedback() const {
+        return m_vtFeedbackPages;
+    }
+    const VirtualTextureCache::Stats& standardVirtualTextureStats() const {
+        return m_virtualTextureCache.stats();
+    }
 
   private:
     void renderFrame(RenderScene& scene, uint16_t width, uint16_t height, float time);
@@ -792,6 +832,15 @@ class ForwardRenderer {
     void addVirtualTextureFeedbackClearPass(RenderGraph& graph, RenderGraphTextureHandle feedback);
     void submitVirtualTextureFeedbackReadback(uint16_t width, uint16_t height);
     void pollVirtualTextureFeedbackReadback();
+    bool ensureStandardVirtualTextureFeedback(uint16_t renderWidth, uint16_t renderHeight);
+    void releaseStandardVirtualTextureFeedback();
+    void addStandardVirtualTextureFeedbackPass(RenderGraph& graph, const RenderScene& scene);
+    void renderStandardVirtualTextureFeedback(gfx::Encoder& encoder, bgfx::ViewId view,
+                                              gfx::FrameBufferHandle frameBuffer,
+                                              const RenderScene& scene);
+    void submitStandardVirtualTextureFeedbackReadback();
+    void pollStandardVirtualTextureFeedbackReadback();
+    void bindStandardVirtualTexture(gfx::Encoder& encoder, int textureIndex);
     void renderBakedGIDraws(gfx::Encoder& encoder, bgfx::ViewId view, const DrawList& list,
                             const RenderScene& scene);
     void renderBakedGIPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
@@ -967,7 +1016,8 @@ class ForwardRenderer {
     void renderDebugGBufferPass(gfx::Encoder& encoder, bgfx::ViewId view, gfx::FrameBufferHandle frameBuffer,
                                 const std::array<gfx::TextureHandle, 5>& gbuffer, gfx::TextureHandle depth,
                                 DebugDisplayMode debugMode);
-    void renderPresentation(gfx::Encoder& encoder, bgfx::ViewId view, gfx::TextureHandle color,
+    void renderPresentation(gfx::Encoder& encoder, bgfx::ViewId view,
+                            gfx::FrameBufferHandle frameBuffer, gfx::TextureHandle color,
                             gfx::TextureHandle depth, gfx::TextureHandle lightData, gfx::TextureHandle lightList,
                             gfx::TextureHandle normal, gfx::TextureHandle motionVector, gfx::TextureHandle depthPyramid,
                             gfx::TextureHandle directionalShadow, gfx::TextureHandle punctualShadow,
@@ -982,9 +1032,13 @@ class ForwardRenderer {
     gfx::ResourceManager* m_resources = nullptr;
     MaterialSystem m_materialSystem;
     GraphMaterialSystem m_graphMaterialSystem;
+    VirtualTextureCache m_virtualTextureCache;
+    gfx::generated::VirtualTextureUniformBinder m_virtualTextureBinder;
+    std::vector<VirtualTextureFeedbackPage> m_vtFeedbackPages;
     RenderGraph m_renderGraph{"Forward Renderer"};
     shader::ShaderLibrary m_shaderLibrary;
     MaterialSamplers m_materialSamplers;
+    gfx::UniformHandle m_vtPageTableSampler;
     lightmap::LightmapSet m_lightmapSet;
     gfx::UniformHandle m_lightmapSampler;
     gfx::generated::GlobalUniformBinder m_globalBinder;
@@ -1438,12 +1492,25 @@ class ForwardRenderer {
     mutable bool m_deferredFallbackLogged = false;
     mutable bool m_decalFallbackLogged = false;
     float m_renderScale = 1.0f;
+    bool m_hdrOutputEnabled = false;
+    float m_hdrPaperWhiteNits = 203.0f;
+    float m_hdrMaxLuminanceNits = 1000.0f;
+    gfx::TextureHandle m_hdrOverlay;
     bool m_preserveHistoryOnScaleChange = false;
     float m_lastRenderTime = 0.0f;
     double m_postProcessWallTotalMs = 0.0;
     uint32_t m_postProcessWallFrames = 0;
     uint16_t m_width = 0;
     uint16_t m_height = 0;
+    gfx::TextureHandle m_backbufferTarget;
+    uint16_t m_backbufferViewportX = 0;
+    uint16_t m_backbufferViewportY = 0;
+    uint16_t m_backbufferViewportWidth = 0;
+    uint16_t m_backbufferViewportHeight = 0;
+    bool m_backbufferViewportClear = true;
+    bgfx::ViewId m_viewIdBase = kRenderGraphViewBase;
+    bgfx::ViewId m_backbufferViewId = kRenderGraphBackbufferView;
+    bool m_viewIdBaseApplied = false;
     uint16_t m_depthPyramidMipCount = 1;
     uint8_t m_colorPyramidMipCount = 1;
     uint8_t m_refractionColorPyramidMipCount = 1;
@@ -1484,6 +1551,19 @@ class ForwardRenderer {
     uint32_t m_vtFeedbackLastSubmitFrame = 0;
     bool m_vtFeedbackReadbackPending = false;
     bool m_vtFeedbackLogged = false;
+
+    gfx::TextureHandle m_stdVtFeedbackColor;
+    gfx::TextureHandle m_stdVtFeedbackDepth;
+    gfx::TextureHandle m_stdVtFeedbackReadback;
+    gfx::FrameBufferHandle m_stdVtFeedbackFrameBuffer;
+    std::vector<uint8_t> m_stdVtFeedbackReadbackData;
+    uint16_t m_stdVtFeedbackWidth = 0;
+    uint16_t m_stdVtFeedbackHeight = 0;
+    uint32_t m_stdVtFeedbackSubmitFrame = 0;
+    uint32_t m_stdVtFeedbackLastSubmitFrame = 0;
+    bool m_stdVtFeedbackReadbackPending = false;
+    bool m_stdVtFeedbackLogged = false;
+    bool m_virtualTextureErrorLogged = false;
     uint32_t m_frameIndex = 0;
     bool m_hasLastRenderTime = false;
     bool m_valid = false;

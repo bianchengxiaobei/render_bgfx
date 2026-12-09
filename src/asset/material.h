@@ -90,6 +90,9 @@ struct Material {
     TextureRef occlusionTexture;
     TextureRef emissiveTexture;
     TextureRef distortionTexture;
+    // Index into RenderScene::virtualTextures. -1 keeps the standard texture
+    // path; >= 0 selects the dedicated virtual-texture forward pass.
+    int virtualTexture = -1;
 
     std::string diffusionProfile;
     bool maskMapPacked = true;
@@ -160,6 +163,7 @@ struct MaterialKey {
     float distortionBlurRemapMax = 0.0f;
     int distortionImage = -1;
     int distortionUv = 0;
+    int virtualTexture = -1;
     int baseColorImage = -1;
     int baseColorUv = 0;
     int metallicRoughnessImage = -1;

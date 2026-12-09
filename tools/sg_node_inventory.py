@@ -3,7 +3,7 @@
 
 Usage:
   py -3 tools/sg_node_inventory.py
-  py -3 tools/sg_node_inventory.py --unity-root E:/Learn/Graphics/Packages/com.unity.shadergraph
+  py -3 tools/sg_node_inventory.py --unity-root <path-to-com.unity.shadergraph>
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-DEFAULT_UNITY_ROOT = Path(r"E:/Learn/Graphics/Packages/com.unity.shadergraph")
 TITLE_RE = re.compile(r'\[Title\("([^"]*)"\s*,\s*"([^"]*)"(?:\s*,\s*"([^"]*)")?\)\]')
 TITLE_EXPR_RE = re.compile(r'\[Title\("([^"]*)"\s*,\s*"([^"]*)"\s*,\s*([A-Za-z_][\w\.]*)\)\]')
 CONST_TITLE_RE = re.compile(r'(?:DefaultNodeTitle|const\s+string\s+\w*Title)\s*=\s*"([^"]*)"')
@@ -193,7 +192,7 @@ def render(
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--unity-root", type=Path, default=DEFAULT_UNITY_ROOT)
+    parser.add_argument("--unity-root", type=Path, required=True)
     parser.add_argument(
         "--output",
         type=Path,

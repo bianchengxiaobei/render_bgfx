@@ -43,6 +43,8 @@ class ShaderLibrary {
     struct BackendFiles {
         PassFiles forward;
         PassFiles forwardAdvanced;
+        PassFiles forwardVirtualTexture;
+        PassFiles virtualTextureFeedback;
         PassFiles forwardInstanced;
         PassFiles bindlessForward;
         PassFiles bakedGI;

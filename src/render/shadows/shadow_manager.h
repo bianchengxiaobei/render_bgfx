@@ -103,9 +103,13 @@ class ShadowManager {
 
     bool update(const RenderScene& scene, const ViewConstants& view, const Camera& camera, LightBuilder& lightBuilder);
     bool valid() const { return !m_requests.empty(); }
+    bool atlasReady() const {
+        return m_directionalTexture.valid() && m_punctualTexture.valid() && m_areaTexture.valid();
+    }
     const std::vector<ShadowRequest>& requests() const { return m_requests; }
     const GpuShadowContextData& contextData() const { return m_contextData; }
     const ShadowSettings& settings() const { return m_settings; }
+    ShadowAtlasFormat atlasFormat() const { return m_atlasFormat; }
     Vec4 cascadeSplits() const { return m_cascadeSplits; }
     uint32_t directionalRequestCount() const { return m_directionalRequestCount; }
     uint32_t punctualRequestCount() const { return m_punctualRequestCount; }
@@ -235,6 +239,7 @@ class ShadowManager {
     std::vector<ShadowRequest> m_requests;
     GpuShadowContextData m_contextData;
     ShadowSettings m_settings;
+    ShadowAtlasFormat m_atlasFormat = ShadowAtlasFormat::Auto;
     Vec4 m_cascadeSplits{};
     std::array<uint64_t, kMaxShadowRequests> m_directionalRequestHashes{};
     std::array<bool, kMaxShadowRequests> m_directionalRequestCacheValid{};

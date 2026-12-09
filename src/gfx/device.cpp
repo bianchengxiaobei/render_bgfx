@@ -63,6 +63,8 @@ bool Device::init(const DeviceDesc& desc) {
 
     m_initialized = true;
     m_resetFlags = init.reset;
+    m_width = desc.width;
+    m_height = desc.height;
 
     m_resources = std::make_unique<ResourceManager>();
     m_resources->init();
@@ -95,10 +97,32 @@ void Device::resize(uint16_t width, uint16_t height) {
     bgfx::SwapChain swapChain;
     swapChain.width = width;
     swapChain.height = height;
-    swapChain.flags = BGFX_SWAP_CHAIN_NONE;
+    swapChain.flags = m_hdr10 ? BGFX_SWAP_CHAIN_HDR10 : BGFX_SWAP_CHAIN_NONE;
+    swapChain.formatColor = m_hdr10 ? bgfx::TextureFormat::RGB10A2 : bgfx::TextureFormat::RGBA8;
 
+    m_width = width;
+    m_height = height;
     bgfx::reset(m_resetFlags, &swapChain);
-    HBG_LOGD("swap chain resized to {}x{}", width, height);
+    HBG_LOGD("swap chain resized to {}x{} (hdr10={})", width, height, m_hdr10 ? "true" : "false");
+}
+
+bool Device::setHdr10Enabled(bool enabled) {
+    if (!m_initialized) {
+        return false;
+    }
+    if (m_hdr10 == enabled) {
+        return true;
+    }
+
+    bgfx::SwapChain swapChain;
+    swapChain.width = m_width;
+    swapChain.height = m_height;
+    swapChain.flags = enabled ? BGFX_SWAP_CHAIN_HDR10 : BGFX_SWAP_CHAIN_NONE;
+    swapChain.formatColor = enabled ? bgfx::TextureFormat::RGB10A2 : bgfx::TextureFormat::RGBA8;
+    bgfx::reset(m_resetFlags, &swapChain);
+    m_hdr10 = enabled;
+    HBG_LOGI("swap chain output: {}", enabled ? "RGB10A2 HDR10/PQ" : "RGBA8 SDR");
+    return true;
 }
 
 const bgfx::Caps* Device::caps() const {
